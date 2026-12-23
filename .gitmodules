@@ -1,0 +1,20 @@
+[submodule "Agent-S"]
+	path = Agent-S
+	url = https://github.com/calvingunther66/Agent-S.git
+	branch = main
+[submodule "AutoCua"]
+	path = AutoCua
+	url = https://github.com/calvingunther66/AutoCua.git
+	branch = main
+[submodule "deskdive"]
+	path = deskdive
+	url = https://github.com/calvingunther66/deskdive.git
+	branch = main
+[submodule "freefall"]
+	path = freefall
+	url = https://github.com/calvingunther66/freefall.git
+	branch = main
+[submodule "skyfall"]
+	path = skyfall
+	url = https://github.com/calvingunther66/skyfall.git
+	branch = main
