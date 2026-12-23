@@ -139,7 +139,9 @@ skymac/
 
 **Changing a submodule.** Commit on a `skymac` branch of the fork, keep it small, and move the pin
 here. Offer general fixes upstream. The first needed change is in skyfall: publish `SkyfallCore` as a
-library and move `SkyfallError` out of `SkyfallLiteRT`, so the core works without the local model.
+library, and move the model engine in `Model.swift` (`FfiModel`, `spawnModel`) behind the `Model`
+protocol so the core works without the local model. Only that file needs `SkyfallLiteRT`: with the
+import removed from the six other files that have it, the module still compiles.
 
 **macOS version.** Start at macOS 27, which skyfall needs as shipped. The base supports macOS 14, so
 this can be lowered later by making the local model and Apple speech optional.
