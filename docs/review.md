@@ -15,11 +15,11 @@ were run; see [What was tested](#what-was-tested). Benchmark numbers are the aut
 | Minimum macOS | 14 | 27 | 14 | not stated (Electron needs 13) | 11 (voice app: 26) |
 | Reads the screen with | Live capture + accessibility | Accessibility first, then OCR and vision | Accessibility, front window | Accessibility + OCR | Screenshots only |
 | Works without your pointer | **Yes** (background mode) | No | No | **Yes** (Agent screen) | No |
-| Planner | Any model, streamed line by line | Local Gemma only | Claude Code, Codex, DeepSeek | 12 providers | Any model, five swappable roles |
+| Planner | Any model, streamed line by line | Local Gemma only | Claude Code, Codex, DeepSeek | 12 providers | Any model in five swappable roles, or the Claude app over MCP |
 | Fully on-device option | Yes, with Ollama and similar | **Always** | Yes, with Ollama | Yes, with Ollama | Yes, with Ollama and similar |
 | Voice | Push to talk, live duplex | Hands-free, wake phrase, push to talk | None | None | Wake phrase, hotkey, live |
 | Risk check before acting | Yes, but in the Python side | **Yes, in the app** | Yes, but approves whole shell commands | **None in code** | Yes, with a gap for clicks by position |
-| MCP | Server | Server | Client | None | Server |
+| MCP | Server | Server | Client | None | Server, with setup for the Claude app and Claude Code |
 | Test declarations | ~1,040 Swift and Rust, plus pytest | ~800 | ~610 | None automated | ~1,700 |
 
 ## freefall: the best base
@@ -117,14 +117,23 @@ Python that still depend on Python objects.
 - It refuses Electron apps, and Chromium browsers start with a separate, signed-out profile.
 - It is compiled on the user's Mac at run time. skymac must ship it prebuilt and signed.
 
-## deskdive: the best discipline around control
+## deskdive: the best workflow with Claude
 
-A Rust program that is command line, background service, MCP server and overlay in one. This fork adds
-the macOS voice panel, glass HUD and orange pointer.
+A Rust program that is command line, background service, MCP server and overlay in one. This fork has
+substantial macOS work on top, and it is the only one of the five that already works end to end with the
+Claude app:
+
+- **Speech in.** `DeskDive.app` transcribes on the Mac and opens your words in a Claude chat or a Claude
+  Code session. `deskdive listen` feeds a running Claude Code session after "hey Claude".
+- **Desktop control out.** `deskdive connect claude-desktop` gives Claude chats and Cowork six desktop tools
+  over MCP. `--shared` lets several Claude sessions use one desktop session.
+- **Learned from use.** Refusals tell the model what to do next, unchanged pictures are skipped, a Stop
+  survives restarts, and only a person can lift it.
 
 **Worth taking**
-- **The voice panel and HUD look** from this fork: `macos/DeskDive/` (SwiftUI) and
-  `src/overlay/macos/stage.m`.
+- **That whole workflow**: the voice panel and shortcuts (`macos/DeskDive/`, SwiftUI), the MCP behaviour
+  (`src/mcp.rs`), and `connect`, which edits Claude's settings and keeps a backup.
+- **The HUD look**: `src/overlay/macos/stage.m`.
 - **Protected-input rules** (`src/desktop/macos/protected.rs`): typing is blocked when a password field
   has focus or focus cannot be read, and is re-checked for every character.
 - **Takeover rules**: tells your input, its own and other programs' apart.

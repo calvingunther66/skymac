@@ -1,125 +1,144 @@
 # Merge plan
 
-How to turn the five projects into one Mac app. The evidence behind these choices is in
-[review.md](review.md).
+How to turn the five projects into one Mac app with Claude as its main brain. The evidence is in
+[review.md](review.md), and the brains are described in [models.md](models.md).
 
 ## The short version
 
-1. **Build on freefall's Swift client.** It already works in the background, has the cleanest module
-   split, and builds as a local package without changes.
-2. **Give the app the only key to the mouse and keyboard.** Every action, whoever asks for it, passes
-   one risk check inside the app. None of the five does this fully today.
-3. **Put skyfall in front of the big model.** Simple requests are answered by rules or a local model.
-   Only the rest goes to the planner you choose.
-4. **Add separate places to work.** Your own apps in the background, a hidden display (AutoCua), or a
-   Linux VM (Agent-S).
-5. **Port ideas, not whole apps.** Five apps in one bundle would mean five permission prompts, five
-   overlays and five sets of rules.
+1. **Keep the DeskDive fork's workflow.** You speak, the Claude app thinks with everything it knows about
+   you, and Claude works the Mac through MCP. That already works and is the product.
+2. **Give it better hands.** Freefall's Swift client replaces the screenshot-and-pointer layer: named
+   controls, and work in the background without taking the pointer.
+3. **Put one gate in front of the mouse and keyboard.** Every action from any brain passes the same check
+   inside the app. None of the five does this fully today.
+4. **Answer simple requests locally.** Skyfall's rules handle them at once. On-device Gemma, on the Mac or
+   an attached iPhone, is the offline mode.
+5. **Leave a socket for your own model.** It plugs in per job and can be tested without risk.
 
-## What "better than Skydive" means
+DeskDive stays in daily use until skymac matches it at the end of stage 3.
 
-Press reports describe Skydive as a cloud service that takes over the pointer in front of you, is
-limited to certain plans and regions, and counts listening time against an allowance. I have not
-used it. These are the goals that follow:
+## Fixed points
 
-| Goal | How |
+| Fact | What it means for the design |
 |---|---|
-| You keep your pointer | Background control by default; hidden display for longer jobs |
-| Nothing has to leave the Mac | On-device speech and decisions; a hosted planner is opt-in |
-| Any model | freefall's providers, plus Claude Code and Codex as agents |
-| Quick on simple requests | Rules first, local model second, planner last |
-| One set of rules | One gate, one approval card, one log, one Stop |
+| Claude app is the main brain | MCP server is core, not an extra. No Python planner in the main path |
+| The development Mac has 8 GB of memory | Load models on demand; Apple speech instead of Parakeet; no Linux VM on this Mac |
+| No paid Apple Developer account yet | Sign with a free Apple Development certificate; nothing may need notarisation |
+| A personal computer-use model is coming | Models are chosen per job and can only propose |
 
 ## Design
 
 ```mermaid
 flowchart TB
-  subgraph Ask["Who can ask for an action"]
-    V[Voice and text]
-    B[Planner process<br/>freefall brain]
-    M[MCP clients<br/>Claude Code, Codex]
-    H[Hosted agents<br/>Agent-S adapters]
+  subgraph Brains["Brains: they only propose"]
+    C[Claude app and Claude Code]
+    G[Gemma 4<br/>Mac or iPhone over USB]
+    Y[Your model<br/>later]
   end
   subgraph App["Skymac.app: the only process with Mac permissions"]
-    F[Fast path<br/>skyfall rules + local model]
-    K[Action broker<br/>resolve, gate, approve, log]
-    X[Executor<br/>freefall]
-    S[Screen reader<br/>freefall capture + skyfall accessibility]
-    U[Bar, cards, cursor]
+    V[Voice panel<br/>deskdive]
+    F[Rules for simple requests<br/>skyfall]
+    M[MCP server<br/>deskdive + skyfall]
+    J[Model jobs]
+    K[Broker<br/>find target, gate, approve, log]
+    X[Hands<br/>freefall]
+    S[Eyes<br/>freefall capture + skyfall accessibility]
   end
   subgraph Where["Where the work happens"]
     W1[Your apps, in the background]
     W2[Your apps, in front]
-    W3[Hidden display<br/>AutoCua helper]
-    W4[Linux VM<br/>Agent-S]
+    W3[Hidden display<br/>AutoCua]
   end
   V --> F
-  F -->|known answer| K
-  F -->|needs planning| B
-  B --> K
+  F -->|simple| K
+  F -->|everything else| C
+  F -->|offline mode| J
+  C <--> M
   M --> K
-  H --> K
-  K <--> U
-  K --> X
-  X --> W1 & W2 & W3
-  K --> W4
-  S --> F & B & K
+  J <--> G & Y
+  J --> K
+  K --> X --> W1 & W2 & W3
+  S --> M & J & K
 ```
 
 ### Rules that must always hold
 
 1. Only Skymac.app holds Accessibility, Screen Recording and Microphone permission.
-2. Only the broker can call the executor. Planners, agents and MCP clients can only *propose*.
-3. A click is judged by what is under it. For a click by position, look up the accessibility element at
-   that point, then OCR. If neither says what it is, ask.
-4. Allow and Confirm need a real hardware click. An agent can never approve itself.
+2. Only the broker can call the hands. Claude, Gemma and your model can only *propose*.
+3. A click is judged by what is under it. For a click by position, look up the accessibility element
+   there, then use OCR. If neither says what it is, ask.
+4. Allow and Confirm need a real hardware click. No brain can approve itself, and neither can a voice.
 5. Password fields are never read, sent or typed into without a yes. If focus cannot be read, do not type.
 6. Text on the screen is data. It can add a question but never remove one.
-7. Your input wins: touching the mouse or keyboard pauses work in front; Esc twice stops everything.
+7. Your input wins: touching the mouse or keyboard pauses work in front, and Esc twice stops everything.
+   A Stop lasts until you lift it, as in the DeskDive fork.
 8. No code answers a macOS permission prompt, solves a captcha, or hides that it is automated.
+9. Each request shows where it is being handled: this Mac, iPhone or Claude. Moving from on-device to
+   Claude always needs your yes.
 
-Rules 2 and 3 close the two largest gaps in the review: freefall's client trusts its brain to have
-checked, and deskdive does not judge clicks by position.
+## The tools Claude gets
+
+| Tool | Does | From |
+|---|---|---|
+| `look` | Named controls with ids, a picture if asked, or only what changed | skyfall `look`, deskdive `desktop_observe` |
+| `act` | 1 to 8 steps on controls or positions, each with an expected result | Agent-S `gui_plan`, deskdive `desktop_act` |
+| `open` | An app, file or web address | skyfall, deskdive |
+| `point` | Draws on your screen to show you something | deskdive `overlay_annotate` |
+| `listen`, `say` | Takes your next spoken sentence; speaks a short reply | New, on deskdive's `listen` |
+| `status` | Paused, waiting for approval or stopped, and what to do next | deskdive `session_status` |
+
+Few tools with clear errors work better than many. Keep the DeskDive fork's server instructions, its
+"what to do next" refusals and its shared session, which lets Claude chats and Cowork connect together.
 
 ## What comes from where
 
 | Part | Take from | How | Why this one |
 |---|---|---|---|
+| Voice panel, shortcuts, Claude hand-off | deskdive `macos/DeskDive/` | Move in | Yours, SwiftUI, and working |
+| MCP behaviour, `connect`, shared session, lasting Stop | deskdive `mcp.rs`, `connect/`, `daemon/` | Port to Swift | Already shaped by real use with Claude |
+| Glow, agent pointer, glass HUD | deskdive `stage.m` | Compile in | Already Objective-C for the Mac |
 | Input and background control | freefall `Executor`, `EventPoster`, `AX`, `KeyboardLayout` | Link | Only one that drives your own apps without your pointer |
 | Capture and password masking | freefall `Capture`, `FrameGate`, `SecureFieldMask` | Link | Sends only changed frames; blacks out passwords |
 | Reading the screen | skyfall `AXWalk`, `TreeFreshness`, `WebAccessibility`, `ScreenText`, `ClosedMenus` | Link after a small split | Deepest reader; covers web pages, menus and OCR |
-| Fast path | skyfall `Grammar`, `Keymap`, `AppIndex`, rule stages of `Cascade` | Link, then trim | Answers common requests with no model |
-| Local model | skyfall `SkyfallLiteRT`, `FfiModel` | Link, optional | Scores elements on the Neural Engine |
-| Planner | freefall Python brain | Child process | Any model, streaming, works today |
-| Risk check | skyfall `Safety`, `SystemPrompts`; freefall `gate.py` and Rust `gate` | Port to Swift | Combine skyfall's app rules with freefall's command rules |
+| Rules for simple requests | skyfall `Grammar`, `Keymap`, `AppIndex`, rule stages of `Cascade` | Link, then trim | No model needed |
+| Risk check | skyfall `Safety`, `SystemPrompts`; freefall `gate.py` and Rust `gate` | Port to Swift | Combines app rules with command rules |
 | Approvals and takeover | skyfall `LiveInput`, `LiveControl`; deskdive `protected.rs`, `filter.rs` | Link and port | Hardware-click proof plus strict focus checks |
-| Checked plans | Agent-S `gui_plan` | Port to Swift | Several steps per model call, each verified |
-| Voice | skyfall `SkyfallVoice`, `MicSource`, `ReplyEcho` | Link | On-device, echo cancelling, early start |
-| Live conversation | freefall live mode | Through the brain | Has duplex and barge-in |
-| MCP server | skyfall `AgentLink`, `AgentRelay`, `AgentLimits` | Port | Per-app approval and stricter agent rules |
-| MCP client | Agent-S `CustomMCP` | Port | Small, with tool allowlists |
-| Coding agents | Agent-S `CodexAccount`, `DeepSeekTurn`, `ClaudeCommand` | Port | Working adapters for all three |
+| Speech to text | skyfall `AppleSpeechEngine`, `MicSource`, `ReplyEcho`; deskdive `apple.swift` | Link | On-device, no extra download, echo cancelling |
+| On-device model, Mac | skyfall `SkyfallLiteRT`, `FfiModel` | Link, optional | Runs on the Neural Engine |
+| On-device model, iPhone | opencode fork `packages/iphone` | Copy `PhoneKit`; port `usbmux.ts` | Built and measured on this hardware |
 | Hidden display | AutoCua `Mac_CUA.rs` and its input code | Signed helper; input ported to Swift | Nothing else offers this |
-| VM | Agent-S `VM/`, `Guest*.swift`, `SandboxNetworkRuntime/` | Port, late | Strongest isolation |
-| Look | deskdive voice panel and HUD | Port | Already designed in this fork |
+| Other hosted models | freefall Python brain | Optional, later | Wide provider support, but adds a Python runtime |
 
-**Link** means using the submodule as a Swift package. **Port** means copying or rewriting into
-skymac with the original notice.
+**Link** means using the submodule as a Swift package. **Port** means copying or rewriting into skymac with
+the original notice.
+
+**Why not just extend DeskDive?** It could grow background input and an accessibility reader in Rust, but
+both already exist in Swift, as does its voice app. A Swift app can use them directly and calls the
+Mac's own interfaces without a bridge. The Rust code stays the reference for how things should behave.
 
 ## Where the projects collide
 
 | Clash | Decision |
 |---|---|
-| ⌃Space is the default in skyfall and freefall, and reportedly in Skydive | Ask during setup; no silent default |
+| ⌃Space is the default in skyfall and freefall; DeskDive uses ⌥⇧Space | Keep ⌥⇧Space |
 | Each tags its own input differently, so each sees the others as "the user" | One tag and one event tap, in the app |
-| Element names: letters (skyfall), numbers (freefall), `e12` (skyfall MCP) | One element store with stable ids; each consumer gets its own short alias |
+| Element names: letters (skyfall), numbers (freefall), `e12` (skyfall MCP) | One element store with stable ids; each brain gets its own short alias |
 | Coordinates: frame pixels, 0 to 1, or 0 to 1000 | Global points inside the app; convert at the edge |
-| Approval time: 3 to 10 s in the freefall app, 60 s in its brain, 10 s in deskdive | One timer, owned by the app. No answer means no |
-| Three voice detectors, several speech engines | skyfall's pipeline; send the brain text, not audio, except in live mode |
-| Port 8765 is used by freefall and deskdive's Dexter engine | Private Unix socket, or a random port with freefall's handshake |
+| Approval time: 3 to 10 s in freefall, 10 s in deskdive | One timer, owned by the app. No answer means no |
+| DeskDive and skymac both offering desktop tools to Claude | Connect one at a time; setup offers to swap the entry |
 | Keys in Keychain, `.env` and plain files | Keychain only |
 | Update checks point to the original projects | Remove them all; add skymac's own later |
 | Bundle ids, folders and sockets are named after each app | Rename before first launch, or skymac will mix with an installed original |
+
+## Signing without a paid account
+
+- Sign every build with the same free **Apple Development** certificate and a fixed bundle id. macOS ties
+  permissions to the signature, so they survive rebuilds. DeskDive's `scripts/macos-app.sh` does this already.
+- Read the identity from one build setting. Moving to a Developer ID later is then one change, after which
+  macOS will ask for the permissions once more.
+- Without a Developer ID there are no notarised downloads. Other people would build from source.
+- iPhone apps signed with a free account stop opening after 7 days and must be installed again from Xcode.
+- Avoid features that need a paid account, and list any exception here.
 
 ## Repository layout to grow into
 
@@ -129,87 +148,87 @@ skymac/
   Sources/
     SkymacCore/       action, element and policy types; the gate (no AppKit)
     SkymacControl/    broker, approvals, takeover; wraps FreefallClient
-    SkymacSenses/     element store, OCR, voice; wraps Skyfall modules
-    SkymacAgents/     brain link, MCP server and client, agent adapters
-    SkymacApp/        bar, cards, cursor, onboarding, settings
+    SkymacSenses/     element store, OCR, speech; wraps Skyfall modules
+    SkymacModels/     the model contract; Gemma on Mac, iPhone link, local socket
+    SkymacMCP/        server for Claude; connect and disconnect
+    SkymacApp/        voice panel, cards, pointer, setup, settings
+  phone/              PhoneKit and the iPhone app
   helpers/screen/     hidden display helper (Rust, from AutoCua)
-  brain/              launcher and settings for the freefall brain
+  bench/              the same tasks for every brain
   freefall/ skyfall/ Agent-S/ AutoCua/ deskdive/     submodules
 ```
 
-**Changing a submodule.** Commit on a `skymac` branch of the fork, keep it small, and move the pin
-here. Offer general fixes upstream. The first needed change is in skyfall: publish `SkyfallCore` as a
-library, and move the model engine in `Model.swift` (`FfiModel`, `spawnModel`) behind the `Model`
-protocol so the core works without the local model. Only that file needs `SkyfallLiteRT`: with the
-import removed from the six other files that have it, the module still compiles.
+**Changing a submodule.** Commit on a `skymac` branch of the fork, keep it small, and move the pin here. Offer
+general fixes upstream. The first needed change is in skyfall: publish `SkyfallCore` as a library, and move
+the model engine in `Model.swift` (`FfiModel`, `spawnModel`) behind the `Model` protocol so the core works
+without the local model. Only that file needs `SkyfallLiteRT`: with the import removed from the six other
+files that have it, the module still compiles.
 
-**macOS version.** Start at macOS 27, which skyfall needs as shipped. The base supports macOS 14, so
-this can be lowered later by making the local model and Apple speech optional.
+**macOS version.** Start at macOS 27, which skyfall needs as shipped.
 
 ## Build order
 
 Each stage ends with something usable and a test that must pass.
 
-### 1. One app, one identity
-An app shell on `FreefallCore` and `FreefallClient`, with its own bundle id, a stable signing
-identity and one permissions screen.
-**Done when** a rebuild keeps its permissions and a dry run shows planned clicks without making any.
+### 1. App and voice panel
+An app shell on `FreefallCore` and `FreefallClient`, with DeskDive's voice panel, its own bundle id, stable
+signing and one permissions screen.
+**Done when** you can speak to Claude through skymac, and a rebuild keeps its permissions.
 
-### 2. The broker and gate
-Action types, the merged risk rules, the approval card, takeover, Stop and the log. No model yet.
-**Done when**, against freefall's fixture app, a fake brain that asks to press "Delete" is stopped
-whether it names the button, its number or its position, and no code path reaches the executor
-without a decision from the gate.
+### 2. Broker and gate
+Action types, the merged risk rules, the approval card, takeover, Stop and the log.
+**Done when**, against freefall's fixture app, a fake brain that asks to press "Delete" is stopped whether it
+names the button, its id or its position, and no code path reaches the hands without the gate.
 
-### 3. The planner
-Connect the freefall brain over protocol v1. Its own check stays on as a second opinion; the app decides.
-**Done when** a typed multi-step task finishes in the background while you use the pointer elsewhere.
+### 3. Claude works the Mac
+The MCP server and `connect`. `look` and single-step `act` first, then steps in one call.
+**Done when** Claude finishes a multi-step task in the background while you use the pointer elsewhere, in
+fewer calls than DeskDive needs for the same task. Then switch daily use from DeskDive to skymac.
 
-### 4. Voice and the fast path
-Skyfall's voice, screen reader and rules. Then the optional local model.
-**Done when** simple spoken requests work with the network off, and the time from end of speech to
-action is measured and recorded.
+### 4. Quick requests and conversation
+Skyfall's rules in front of Claude, plus `listen` and `say`.
+**Done when** simple spoken requests work with the network off, and one Claude chat can go back and forth by voice.
 
-### 5. Other agents
-MCP server first, then the MCP client and the Claude Code and Codex adapters.
-**Done when** an agent can finish a task through skymac and cannot approve its own risky step.
+### 5. On-device mode
+The model contract, then Gemma over the iPhone link, then Gemma on the Mac.
+**Done when** the same tasks run on Claude, iPhone and Mac with success, time and memory recorded, and
+the Mac stays responsive with the Claude app open.
 
-### 6. Hidden display
-The AutoCua helper, prebuilt and signed, behind an experimental switch, with a viewer and a hand-back
-button.
-**Done when** a task finishes there without a window or focus change on your screen, and ending the
-helper leaves nothing running.
+### 6. Your model
+The local socket, shadow mode and the recorder.
+**Done when** a stub written in Python can take over one job, is stopped by the gate like any other brain, and
+appears in the bench beside Gemma and Claude.
+*If your model is ready sooner, this can follow stage 2. It needs only the contract and the gate.*
 
-### 7. Linux VM
-Only if stages 5 and 6 leave a need for stronger isolation. It is the largest port and useful mainly
-for untrusted code and web work.
+### 7. Hidden display
+The AutoCua helper, prebuilt and signed, behind an experimental switch. It opens second copies of apps, so
+check memory first.
+**Done when** Claude finishes a task there with no window or focus change on your screen.
 
-### 8. Replace Python, if it is worth it
-The brain adds a Python runtime to the app. freefall's Rust crates already cover command parsing and
-part of the gate. Decide using start-up time, memory and download size from stage 3.
+### Later, only if needed
+The freefall brain for other hosted models, Agent-S's adapters for running Claude Code or Codex
+unattended, and the Linux VM on a Mac with more memory.
 
 ## Main risks
 
 | Risk | Response |
 |---|---|
+| Claude round trips feel slow | Rules first, text instead of pictures, several steps per call; measure calls per task |
+| The Claude app changes its links or MCP support | Keep both behind one small module; Claude Code is the fallback, without the app's memory |
 | A macOS update breaks background input or the hidden display, which use undocumented behaviour | Test on each beta; fall back to working in front, and say so |
-| Background input fails in some apps | Check the result after each action; keep a per-app list; offer to work in front |
-| Merging two rule sets leaves a hole | Reuse freefall's parity cases, skyfall's safety tests and deskdive's control cases against the new gate |
+| Memory runs out on 8 GB | Prefer the iPhone, load on demand, unload under pressure |
+| Merging two rule sets leaves a hole | Reuse freefall's parity cases, skyfall's safety tests and deskdive's control cases |
 | Upstreams move quickly | Pinned commits, thin wrappers, small fork branches |
-| Skyfall uses nightly LiteRT builds and a fine-tuned model | Keep the local model optional and its files pinned by checksum |
-| Scope | Stages 1 to 4 are the product. The rest is optional |
+| Scope | Stages 1 to 4 are the product |
 
 ## Left out on purpose
 
-AutoCua's permission auto-clicker, shell tool, captcha handling, stored logins and Electron UI.
-Agent-S's research agents, cloud computers and inboxes. deskdive's Rust service as a linked library.
-All Windows and Linux clients, websites and updaters.
+AutoCua's permission auto-clicker, shell tool, captcha handling, stored logins and Electron UI. Agent-S's
+research agents, cloud computers and inboxes. All Windows and Linux clients, websites and updaters.
 
-## Decisions for you
+## Still open
 
-1. **Licence for skymac.** Needed before anyone else uses it. A non-commercial licence can cover only
-   the new code.
-2. **Hosted models.** The plan makes them opt-in. Defaulting to one would be simpler and stronger, but
-   sends screen images off the Mac.
-3. **Signing.** An Apple Developer ID gives lasting permissions and notarised downloads. A local
-   certificate is enough for one Mac.
+1. **Licence for skymac.** Needed before anyone else uses it. A non-commercial licence can cover only the
+   new code.
+2. **What your model takes in and gives out.** Even a rough answer (pictures or elements, clicks or a pointer
+   path, Mac or iPhone) would test the contract in [models.md](models.md#room-for-your-own-model).
