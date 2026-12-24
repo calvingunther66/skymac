@@ -71,7 +71,9 @@ public enum Gate {
         if case .open(let what) = action { return open(what) }
         if let why = offLimits(app) { return .deny(why) }
         switch action {
-        case .press: return press(target)
+        case .press:
+            if app.bundleID == "com.apple.calculator", let target, target.dialog == nil, clearsASum(target) { return .allow }
+            return press(target)
         case .type(let text): return type(text, target, app)
         case .keys(let keys): return press(keys, target, app)
         case .scroll: return .allow
@@ -94,6 +96,12 @@ public enum Gate {
     }
 
     // MARK: Pressing
+
+    /// The keys of Apple's Calculator, not its history.
+    private static func clearsASum(_ target: ActionTarget) -> Bool {
+        target.role == "AXButton" && !target.names.isEmpty
+            && target.names.allSatisfy { ["all clear", "clear", "clear entry", "delete", "ac", "c"].contains($0.lowercased()) }
+    }
 
     private static func press(_ target: ActionTarget?) -> Verdict {
         guard let target else { return .ask("skymac cannot tell what is there") }

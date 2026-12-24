@@ -31,6 +31,15 @@ import Testing
         #expect(asks(Gate.judge(.press, on: button("Go", id: "btnDeleteAll"), in: notes)))
     }
 
+    @Test func clearingASumIsNotDeleting() {
+        let calculator = AppContext(name: "Calculator", bundleID: "com.apple.calculator")
+        #expect(Gate.judge(.press, on: button("All Clear"), in: calculator) == .allow)
+        #expect(asks(Gate.judge(.press, on: button("Clear History"), in: calculator)))
+        #expect(asks(Gate.judge(.press, on: button("Clear", dialog: "Clear the history?"), in: calculator)))
+        #expect(asks(Gate.judge(.press, on: button("All Clear"), in: notes)))
+        #expect(asks(Gate.judge(.press, on: button("All Clear"), in: AppContext(name: "Calculator", bundleID: "com.example.fake"))))
+    }
+
     @Test func whatHasNoNameAsks() {
         #expect(asks(Gate.judge(.press, on: nil, in: notes)))
         #expect(asks(Gate.judge(.press, on: button(""), in: notes)))
