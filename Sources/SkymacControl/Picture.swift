@@ -33,7 +33,8 @@ extension Hands {
             try await Task.sleep(for: .milliseconds(350))
         }
         guard var secret else { throw PictureError.mayShowPassword }
-        secret += secureFrames(of: app)
+        guard let fields = await secureFrames(of: app) else { throw PictureError.mayShowPassword }
+        secret += fields
 
         let settings = SCStreamConfiguration()
         let scale = min(1280 / max(window.frame.width, window.frame.height), 2)

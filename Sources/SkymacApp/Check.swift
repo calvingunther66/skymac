@@ -51,7 +51,7 @@ enum Check {
             Task {
                 let listener = Listener()
                 Task {
-                    try await Task.sleep(for: .seconds(15))
+                    try? await Task.sleep(for: .seconds(15))
                     listener.stop()
                 }
                 print("Microphone: \(Listener.microphone ?? "none")")
@@ -76,24 +76,28 @@ enum Check {
                 print("\(permission.title): \(permission.isGranted ? "allowed" : "not allowed")")
             }
         case .dryRun(let name, let control):
-            do {
-                guard let app = DryRun.apps().first(where: { $0.name == name }) else {
-                    throw DryRunError.appGone
+            Task {
+                do {
+                    guard let app = DryRun.apps().first(where: { $0.name == name }) else {
+                        throw DryRunError.appGone
+                    }
+                    let dryRun = DryRun()
+                    guard
+                        let element = try await dryRun.controls(of: app).first(where: {
+                            $0.name == control || $0.identifier == control
+                        })
+                    else { throw DryRunError.notFound(control) }
+                    let click = try dryRun.plan(element)
+                    print("Would click “\(element.name)” (\(element.role)) in \(click.app)")
+                    click.events.forEach { print("  \($0)") }
+                    print("Events sent: \(dryRun.sentEvents)")
+                } catch {
+                    print("Failed: \(error.localizedDescription)")
+                    exit(1)
                 }
-                let dryRun = DryRun()
-                guard
-                    let element = try dryRun.controls(of: app).first(where: {
-                        $0.name == control || $0.identifier == control
-                    })
-                else { throw DryRunError.notFound(control) }
-                let click = try dryRun.plan(element)
-                print("Would click “\(element.name)” (\(element.role)) in \(click.app)")
-                click.events.forEach { print("  \($0)") }
-                print("Events sent: \(dryRun.sentEvents)")
-            } catch {
-                print("Failed: \(error.localizedDescription)")
-                exit(1)
+                exit(0)
             }
+            NSApplication.shared.run()
         }
         exit(0)
     }

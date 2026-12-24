@@ -3,6 +3,17 @@ import FreefallClient
 import FreefallCore
 import SkymacCore
 
+/// What a brain is shown of an app.
+public struct Reading: Sendable {
+    public var lines: [String]
+    /// There are more controls than the limit.
+    public var isCut = false
+    /// Part of a list is scrolled out of view.
+    public var hasHidden = false
+    /// The app was too slow to read all of it.
+    public var isLate = false
+}
+
 /// Reads one app's window and gives each control an id that stays the same while the
 /// control does.
 @MainActor
@@ -26,34 +37,32 @@ final class ScreenReader {
     func element(_ id: String) -> Known? { known[id] }
 
     /// One line per control: id, role, name, value and state.
-    func read(_ app: NSRunningApplication, limit: Int) -> (lines: [String], truncated: Bool) {
+    func read(_ app: NSRunningApplication, limit: Int) async -> Reading {
+        let result = await WindowReader.read(app.processIdentifier, limit: limit)
         if known.count > 3000 { (ids, known) = ([:], [:]) }
         var lines: [String] = []
-        var truncated = false
-        for display in Displays.all() {
-            let table = ElementReader.table(of: app, mapping: Self.pixels(of: display), limit: limit)
-            truncated = truncated || table.truncated
-            for entry in table.entries {
-                let key = Key(node: entry.ref)
-                let id = ids[key] ?? "e\(next)"
-                if ids[key] == nil {
-                    ids[key] = id
-                    next += 1
-                }
-                known[id] = Known(id: id, node: entry.ref, snapshot: entry.snapshot)
-                if let line = Self.line(id, entry) { lines.append(line) }
+        for item in result.items {
+            let entry = item.entry
+            let key = Key(node: entry.ref)
+            let id = ids[key] ?? "e\(next)"
+            if ids[key] == nil {
+                ids[key] = id
+                next += 1
             }
+            known[id] = Known(id: id, node: entry.ref, snapshot: entry.snapshot)
+            if let line = Self.line(id, item) { lines.append(line) }
         }
-        return (lines, truncated)
+        return Reading(lines: lines, isCut: result.isCut, hasHidden: result.hasHidden, isLate: result.isLate)
     }
 
-    private static func line(_ id: String, _ entry: ElementEntry<AXNode>) -> String? {
-        let info = entry.info
-        let secure = entry.ref.isSecure
+    private static func line(_ id: String, _ item: WindowReader.Item) -> String? {
+        guard !item.isRepeated else { return nil }
+        let info = item.entry.info
+        let secure = info.role == "AXSecureTextField"
         var names = [info.title, info.label, info.placeholder, info.help].compactMap(\.self).filter { !$0.isEmpty }
-        if names.isEmpty, entry.actionable, !secure, !entry.ref.isText { names = Self.inner(entry.ref) }
+        if names.isEmpty, !item.inside.isEmpty { names = [item.inside.joined(separator: " ")] }
         let value = secure ? nil : info.value.flatMap { $0.isEmpty || names.contains($0) ? nil : $0 }
-        guard entry.actionable || value != nil || !names.isEmpty else { return nil }
+        guard item.entry.actionable || value != nil || !names.isEmpty else { return nil }
         let role = info.role.replacingOccurrences(of: "AX", with: "").lowercased()
         var line = "\(id) \(secure ? "password field" : role)"
         if let name = names.first { line += " \(quote(name, 120))" }

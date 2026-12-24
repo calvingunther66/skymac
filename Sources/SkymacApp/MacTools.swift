@@ -33,7 +33,7 @@ final class MacTools: ToolHost {
         guard let app = hands.app(named: name) else {
             return ToolReply("\(name ?? "That app") is not running. Open it with act. \(running)", isError: true)
         }
-        var reply = show(app, limit: arguments["limit"] as? Int ?? 150)
+        var reply = await show(app, limit: arguments["limit"] as? Int ?? 150)
         if name == nil { reply.text += "\n" + running }
         if !reply.isError, arguments["picture"] as? Bool == true {
             do {
@@ -45,14 +45,16 @@ final class MacTools: ToolHost {
         return reply
     }
 
-    private func show(_ app: NSRunningApplication, limit: Int = 150) -> ToolReply {
+    private func show(_ app: NSRunningApplication, limit: Int = 150) async -> ToolReply {
         let name = app.localizedName ?? "App"
         do {
-            let (lines, truncated) = try hands.look(at: app, limit: limit)
-            let titles = hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
+            let reading = try await hands.look(at: app, limit: limit)
+            let titles = await hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
             var text = "\(name)\(app.isActive ? " (in front)" : ""). Windows: \(titles.isEmpty ? "none on this desktop" : titles).\n"
-            text += lines.isEmpty ? "No controls to list." : lines.joined(separator: "\n")
-            if truncated { text += "\nThere is more. Scroll, or use a higher limit." }
+            text += reading.lines.isEmpty ? "No controls to list." : reading.lines.joined(separator: "\n")
+            if reading.isLate { text += "\nThe app answered slowly, so this is only a part. Look again if you need the rest." }
+            if reading.isCut { text += "\nThere is more. Use a higher limit." }
+            if reading.hasHidden { text += "\nSome of it is out of view. Scroll to see more." }
             return ToolReply(text)
         } catch { return ToolReply("\(name): \(error.localizedDescription)", isError: true) }
     }
@@ -94,7 +96,7 @@ final class MacTools: ToolHost {
         var text = report.joined(separator: "\n")
         if let app, !hands.isStopped {
             try? await Task.sleep(for: .milliseconds(250))
-            text += "\n\nNow: " + show(app).text
+            text += "\n\nNow: " + (await show(app).text)
         }
         return ToolReply(text, isError: failed)
     }
@@ -108,7 +110,7 @@ final class MacTools: ToolHost {
                     NSWorkspace.shared.runningApplications.first { $0.bundleURL == browser }
                 }
                 : hands.app(named: what)
-            if let app, app.isFinishedLaunching, !hands.windowTitles(of: app).isEmpty { return app }
+            if let app, app.isFinishedLaunching, await !hands.windowTitles(of: app).isEmpty { return app }
             try? await Task.sleep(for: .milliseconds(250))
         }
         return isLink ? nil : hands.app(named: what)

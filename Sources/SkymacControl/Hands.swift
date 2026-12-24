@@ -82,20 +82,24 @@ public final class Hands {
             }
     }
 
-    public func look(at app: NSRunningApplication, limit: Int = 150) throws(HandsError) -> (lines: [String], truncated: Bool) {
+    public func look(at app: NSRunningApplication, limit: Int = 150) async throws(HandsError) -> Reading {
         guard AXPermission.trusted else { throw .needsAccessibility }
         if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
-        return reader.read(app, limit: min(max(limit, 20), 400))
+        return await reader.read(app, limit: min(max(limit, 20), 400))
     }
 
-    public func windowTitles(of app: NSRunningApplication) -> [String] {
-        AXNode.application(pid: app.processIdentifier).windows.map(\.title).filter { !$0.isEmpty }
+    public func windowTitles(of app: NSRunningApplication) async -> [String] {
+        let pid = app.processIdentifier
+        return await away { AXNode.application(pid: pid).windows.map(\.title).filter { !$0.isEmpty } }
     }
 
-    func secureFrames(of app: NSRunningApplication) -> [CGRect] {
-        Displays.all().flatMap { display in
-            ElementReader.table(of: app, mapping: ScreenReader.pixels(of: display), limit: 400).entries
-                .filter { $0.ref.isSecure }.compactMap(\.ref.frame)
+    /// Nil if the whole window could not be read.
+    func secureFrames(of app: NSRunningApplication) async -> [CGRect]? {
+        let result = await WindowReader.read(app.processIdentifier, limit: 1300)
+        guard !result.isLate, !result.isCut else { return nil }
+        return result.items.filter { $0.entry.info.role == "AXSecureTextField" }.map {
+            let frame = $0.entry.snapshot.frame
+            return CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
         }
     }
 
@@ -125,14 +129,14 @@ public final class Hands {
         guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
 
         let resolved: Resolved
-        do { resolved = try resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
+        do { resolved = try await resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
         let context = Self.context(app)
         if let refusal = await permit(resolved.action, resolved.target, context, says: resolved.says) { return refusal }
         if let busy = await waitForPerson(in: app) { return busy }
 
         // The person took time to answer, or typed: it must still be the same thing.
         let now: Resolved
-        do { now = try resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
+        do { now = try await resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
         guard now.target == resolved.target, now.says == resolved.says else {
             return .failed("what is there has changed. Look again.")
         }
@@ -171,14 +175,16 @@ public final class Hands {
 
     // MARK: From a step to what is on the screen
 
-    private func resolve(_ step: Step, in app: NSRunningApplication) throws(HandsError) -> Resolved {
+    private func resolve(_ step: Step, in app: NSRunningApplication) async throws(HandsError) -> Resolved {
+        let pid = app.processIdentifier
         switch step {
         case .press(let id):
             let item = try find(id, in: app)
             return press(item.node, item.snapshot)
         case .click(let point):
             // What is pressed is what was judged: the control under the point, not the point.
-            var hit = AXNode.application(pid: app.processIdentifier).elementOrDeepest(at: point)
+            let deepest = await away { AXNode.application(pid: pid).elementOrDeepest(at: point) }
+            var hit = deepest
             for _ in 0..<5 {
                 guard let node = hit, !node.isText, !AXNode.pressRoles.contains(node.role) else { break }
                 hit = node.parent
@@ -187,7 +193,7 @@ public final class Hands {
                 return press(node, snapshot)
             }
             let (x, y, mapping) = try pixel(point)
-            let under = AXNode.application(pid: app.processIdentifier).elementOrDeepest(at: point).map(ScreenReader.target)
+            let under = deepest.map(ScreenReader.target)
             return Resolved(action: .press, target: under.flatMap { $0.names.isEmpty ? nil : $0 }, says: "click \(Self.name(under)) at \(Int(point.x)), \(Int(point.y))") {
                 [executor] in executor.execute(.click(x: x, y: y, button: .left, count: 1), mapping: mapping)
             }

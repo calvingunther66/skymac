@@ -52,20 +52,17 @@ public final class DryRun {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    public func controls(of app: RunningApp) throws(DryRunError) -> [ScreenElement] {
-        listed = [:]
+    public func controls(of app: RunningApp) async throws(DryRunError) -> [ScreenElement] {
         guard AXPermission.trusted else { throw .needsAccessibility }
         guard let process = NSRunningApplication(processIdentifier: app.id), !process.isTerminated
         else { throw .appGone }
+        let result = await WindowReader.read(process.processIdentifier, limit: 150)
+        listed = [:]
         var found: [ScreenElement] = []
-        // The reader leaves out what is not on the display it is given.
-        for display in Displays.all() {
-            let table = ElementReader.table(of: process, mapping: Self.pixels(of: display))
-            for entry in table.entries where entry.actionable {
-                let id = found.count + 1
-                found.append(ScreenElement(id: id, info: entry.info, snapshot: entry.snapshot))
-                listed[id] = Listed(app: app, node: entry.ref, snapshot: entry.snapshot)
-            }
+        for item in result.items where item.entry.actionable {
+            let (id, entry) = (found.count + 1, item.entry)
+            found.append(ScreenElement(id: id, info: entry.info, snapshot: entry.snapshot))
+            listed[id] = Listed(app: app, node: entry.ref, snapshot: entry.snapshot)
         }
         return found
     }
