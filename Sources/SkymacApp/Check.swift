@@ -13,7 +13,7 @@ enum Check {
     /// `--ask TEXT`: gives Claude a request as if it was spoken, and prints the answer. This
     /// one acts, through the gate.
     case ask(String)
-    /// `--hear WORD`: listens for 10 s. Prints how loud it was and whether the word was
+    /// `--hear WORD`: listens for 15 s. Prints how loud it was and whether the word was
     /// heard, but nothing else that was said.
     case hear(String)
 
@@ -51,15 +51,20 @@ enum Check {
             Task {
                 let listener = Listener()
                 Task {
-                    try await Task.sleep(for: .seconds(10))
+                    try await Task.sleep(for: .seconds(15))
                     listener.stop()
                 }
+                print("Microphone: \(Listener.microphone ?? "none")")
+                let start = Date.now
+                func log(_ what: String) { print(Date.now.timeIntervalSince(start).formatted(.number.precision(.fractionLength(1))), what) }
                 var (loudest, count, heard) = (0.0, 0, false)
                 for await event in listener.events {
                     switch event {
                     case .level(let level): (loudest, count) = (max(loudest, level), count + 1)
+                        if count % 10 == 0 { log("\(count) readings, loudest \(loudest.formatted(.number.precision(.fractionLength(2))))") }
                     case .partial(let text), .utterance(let text): heard = heard || text.localizedCaseInsensitiveContains(word)
-                    default: print(event)
+                        log("\(text.split(separator: " ").count) words")
+                    default: log("\(event)")
                     }
                 }
                 print("Loudest \(loudest.formatted(.number.precision(.fractionLength(2)))) of 1, \(count) readings. “\(word)” heard: \(heard)")

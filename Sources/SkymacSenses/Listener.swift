@@ -33,7 +33,7 @@ public final class Listener: Sendable {
     private let task: Task<Void, Never>
 
     /// After sleep or an audio restart the engine can run and deliver nothing.
-    private static let stalled = Duration.seconds(5)
+    private static let stalled = Duration.seconds(2)
     /// Real microphones always have some noise. Bluetooth needs a moment to start.
     private static let deaf = Duration.milliseconds(1500)
     private static let levelInterval = Duration.milliseconds(60)
@@ -63,6 +63,9 @@ public final class Listener: Sendable {
     }
 
     public func stop() { task.cancel() }
+
+    /// The microphone that would be used now.
+    public static var microphone: String? { InputDevice.best()?.name }
 
     deinit { task.cancel() }
 
