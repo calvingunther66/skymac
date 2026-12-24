@@ -5,8 +5,9 @@ alternatives to OpenAI Skydive. You talk or type, Claude decides with everything
 you, and skymac does the work without taking your pointer away. Simple requests and an offline mode run on
 your own devices.
 
-**Status: planning.** This repository holds the five projects as submodules, a review of each, and
-the merge plan. There is no skymac app yet.
+**Status: stage 1 of 7.** `Skymac.app` takes a spoken or typed request and opens it in the Claude app. It
+can also show where it would click, without clicking. It cannot control the Mac yet. The five projects are
+here as submodules, with a review of each and the merge plan.
 
 | Submodule | Upstream | Mostly | Role in skymac |
 |---|---|---|---|
@@ -36,8 +37,22 @@ git submodule update --remote freefall   # or any other
 git add freefall && git commit
 ```
 
+## Build and run
+
+Needs macOS 27, Xcode 27 and a free Apple Development certificate (Xcode > Settings > Accounts).
+
+```sh
+scripts/build-app.sh            # makes build/Skymac.app; --install puts it in ~/Applications
+scripts/test.sh                 # SKYMAC_SPEECH_TEST=1 adds a 15 s speech test
+open build/Skymac.app
+```
+
+The first launch shows which permissions skymac needs. Only you can grant them. They stay after a rebuild
+as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` picks another certificate.
+The shortcut is ⌥⇧Space, or ⌃⇧Space while DeskDive is installed, since DeskDive uses the first.
+
 ## Licences
 
 Every submodule keeps its own licence: MIT (freefall, skyfall, AutoCua), Apache-2.0 (Agent-S), and
-MIT or Apache-2.0 (DeskDive). Code copied into skymac must keep the original notices. See
-[Licences](docs/review.md#licences). skymac's own files have no licence yet.
+MIT or Apache-2.0 (DeskDive). Code copied into skymac keeps the original notices, listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). See [Licences](docs/review.md#licences). skymac's own files have no licence yet.

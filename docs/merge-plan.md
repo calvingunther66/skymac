@@ -120,7 +120,7 @@ Mac's own interfaces without a bridge. The Rust code stays the reference for how
 
 | Clash | Decision |
 |---|---|
-| ⌃Space is the default in skyfall and freefall; DeskDive uses ⌥⇧Space | Keep ⌥⇧Space |
+| ⌃Space is the default in skyfall and freefall; DeskDive uses ⌥⇧Space | Keep ⌥⇧Space. While DeskDive is installed skymac starts with ⌃⇧Space, or one press would open both |
 | Each tags its own input differently, so each sees the others as "the user" | One tag and one event tap, in the app |
 | Element names: letters (skyfall), numbers (freefall), `e12` (skyfall MCP) | One element store with stable ids; each brain gets its own short alias |
 | Coordinates: frame pixels, 0 to 1, or 0 to 1000 | Global points inside the app; convert at the edge |
@@ -175,10 +175,27 @@ An app shell on `FreefallCore` and `FreefallClient`, with DeskDive's voice panel
 signing and one permissions screen.
 **Done when** you can speak to Claude through skymac, and a rebuild keeps its permissions.
 
+*Found while building:* DeskDive ends each utterance with the speech analyzer's `finalize`. On macOS 27.4 that
+damages what is heard next and can hang, so skymac waits for the analyzer to settle by itself. DeskDive's
+`listen` has the same problem.
+
+macOS 27.4 shows the Accessibility permission as "System & App Protection Override". Apps are added there with +,
+and after one refusal macOS stops asking without saying so. Its settings also mention access to single apps
+(`kTCCServiceAccessibilityPerTarget`), which could suit skymac better than control of everything. Not looked into yet.
+
+**Sending without the user.** The user wants skymac to press Send in Claude itself, out of sight. Tried on
+macOS 27.4: Accessibility pressed Send without the pointer, but the `claude://` link brings Claude to the front
+even when opened in the background. A virtual display (`CGVirtualDisplay`, private) at the corner of the main
+screen held a test app's window out of sight, and its button could be pressed there. Not yet tried with Claude's
+window. The press is an action like any other, so it goes through the gate, and only if the message field holds
+exactly what skymac wrote.
+
 ### 2. Broker and gate
 Action types, the merged risk rules, the approval card, takeover, Stop and the log.
 **Done when**, against freefall's fixture app, a fake brain that asks to press "Delete" is stopped whether it
 names the button, its id or its position, and no code path reaches the hands without the gate.
+
+*Note:* the fixture app has Send, Archive and Confirm buttons but no Delete, so this needs a second fixture.
 
 ### 3. Claude works the Mac
 The MCP server and `connect`. `look` and single-step `act` first, then steps in one call.
