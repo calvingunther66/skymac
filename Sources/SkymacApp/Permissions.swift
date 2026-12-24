@@ -42,7 +42,9 @@ enum Permission: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Lets macOS ask. It asks once for each; after that only System Settings helps.
+    /// Lets macOS ask, and opens System Settings when it will not. For Accessibility it
+    /// stays silent after one refusal and does not say so, so Settings always opens. The
+    /// request still matters: it puts skymac in the list there.
     @MainActor
     func request() async {
         switch self {
@@ -55,6 +57,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .accessibility:
             // The value of kAXTrustedCheckOptionPrompt, which Swift 6 cannot read safely.
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            if !isGranted { openSettings() }
         case .screenRecording:
             if !CGRequestScreenCaptureAccess() { openSettings() }
         }
@@ -110,9 +113,17 @@ struct PermissionsView: View {
                     }
                 }
             }
-            Text("macOS may ask you to reopen skymac after a change.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                Text("In System Settings, turn on Skymac. If it is not in the list, drag it there from Finder. macOS may ask you to reopen skymac.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                }
+                .controlSize(.small)
+            }
         }
         .padding(24)
         .frame(width: 520)

@@ -57,6 +57,14 @@ import Testing
 }
 
 @Suite struct ClaudeLinkTests {
+    @Test func aChatIsToldToUseThisMac() {
+        let message = Destination.chat.message("Open my email")
+        #expect(message.hasPrefix("Open my email\n\n"))
+        #expect(message.contains("skymac tools"))
+        #expect(Destination.chat.message("").isEmpty)
+        #expect(Destination.code.message("Fix the tests") == "Fix the tests")
+    }
+
     @Test func opensAChatWithTheWords() {
         #expect(
             Destination.chat.link("1 + 1 & more?").absoluteString

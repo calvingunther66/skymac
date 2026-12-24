@@ -7,6 +7,20 @@ import AppKit
 enum Destination: Sendable {
     case chat, code
 
+    /// What Claude reads. A bare "open my email" does not say that it is about this Mac,
+    /// so a chat gets that after the request. Claude Code gets the words as they are.
+    func message(_ request: String) -> String {
+        guard self == .chat, !request.isEmpty else { return request }
+        return """
+            \(request)
+
+            (Sent from skymac on my Mac. If this asks you to do, open, find or look at \
+            something, do it on this Mac's screen with the skymac tools. If you do not have \
+            those, use the DeskDive tools. If it is only a question, just answer it. It may be \
+            transcribed speech, so allow for misheard words.)
+            """
+    }
+
     /// The routes the Claude app's own Services and Dock menu use.
     func link(_ text: String) -> URL {
         var link = URLComponents()
@@ -27,6 +41,7 @@ enum Destination: Sendable {
     @MainActor
     @discardableResult
     func open(_ text: String) -> Bool {
-        NSWorkspace.shared.open(link(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        NSWorkspace.shared.open(
+            link(message(text.trimmingCharacters(in: .whitespacesAndNewlines))))
     }
 }
