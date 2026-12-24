@@ -137,7 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.close = { [weak self] in self?.finish() }
         model.stopListening = { [weak self] in self?.stopListening() }
         model.send = { [weak self, weak model] destination in
-            guard let self, let model else { return }
+            // Return can reach the text field and the button. Only the first one counts.
+            guard let self, let model, self.model === model else { return }
             model.cancelCountdown()
             if destination.open(model.text) {
                 finish()
