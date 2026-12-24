@@ -70,6 +70,7 @@ final class VoicePanel: NSPanel {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let shared = AppDelegate()
 
+    private var agent: Agent?
     private var settings: VoiceSettings?
     private var statusMenu: StatusMenu?
     private var panel: VoicePanel?
@@ -82,18 +83,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_: Notification) {
+        do { agent = try Agent() } catch { NSLog("skymac's tools did not start: \(error)") }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
         statusMenu = StatusMenu(
             talk: { [weak self] in self?.talk() },
+            stop: { [weak self] in self?.agent?.stop() },
             dryRun: { [weak self] in self?.dryRun.show() },
             permissions: { [weak self] in self?.permissions.show() })
+        agent?.onChange = { [weak self] in self?.statusMenu?.show(self?.agent?.current) }
     }
 
     /// Opened by a person, and not to run a shortcut or at login.
     func applicationOpenUntitledFile(_: NSApplication) -> Bool {
         guard !launchedAtLogin else { return true }
-        // The first time, say what is needed before macOS asks for it.
-        if UserDefaults.standard.bool(forKey: "sawPermissions") {
+        // The first time, say what is needed before macOS asks for it. Without
+        // Accessibility nothing can be done, so say that before listening.
+        if UserDefaults.standard.bool(forKey: "sawPermissions"), Permission.accessibility.isGranted {
             talk()
         } else {
             UserDefaults.standard.set(true, forKey: "sawPermissions")
@@ -107,7 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    func applicationWillTerminate(_: Notification) { listener?.stop() }
+    func applicationWillTerminate(_: Notification) {
+        listener?.stop()
+        agent?.close()
+    }
 
     private var launchedAtLogin: Bool {
         let event = NSAppleEventManager.shared().currentAppleEvent
@@ -119,16 +127,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The shortcut that starts listening also finishes.
     private func hotKey() {
         guard let model else { return talk() }
-        if model.hasText { model.send(.chat) } else { model.close() }
+        if model.hasText { model.send(.agent) } else { model.close() }
     }
 
     /// For actions that bring their own text.
     func hand(_ text: String, to destination: Destination) throws {
         finish()
-        guard destination.open(text) else { throw ClaudeMissing() }
+        guard deliver(text, to: destination) else { throw ClaudeMissing() }
+    }
+
+    /// False if there is no Claude to take it.
+    private func deliver(_ text: String, to destination: Destination) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch destination {
+        case .code: return NSWorkspace.shared.open(Destination.codeLink(text))
+        case .agent:
+            guard let agent, ClaudeCode.program != nil else { return false }
+            if !text.isEmpty { agent.ask(text) }
+            return true
+        }
     }
 
     func talk() {
+        agent?.quiet()
         if let panel {
             panel.show()
             return
@@ -140,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Return can reach the text field and the button. Only the first one counts.
             guard let self, let model, self.model === model else { return }
             model.cancelCountdown()
-            if destination.open(model.text) {
+            if deliver(model.text, to: destination) {
                 finish()
             } else {
                 stopListening()

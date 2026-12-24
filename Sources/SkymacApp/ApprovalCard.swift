@@ -71,7 +71,7 @@ final class ApprovalCard {
     }
 }
 
-private struct CardView: View {
+struct CardView: View {
     let question: Question
     let answer: (Bool) -> Void
 

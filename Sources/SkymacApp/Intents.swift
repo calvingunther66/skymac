@@ -5,7 +5,7 @@ import AppIntents
 struct TalkToClaude: AppIntent {
     static let title: LocalizedStringResource = "Talk to Claude"
     static let description = IntentDescription(
-        "Listens to you, then opens the Claude app with what you said.")
+        "Listens to you, lets Claude do it on this Mac, and speaks the answer.")
 
     @MainActor
     func perform() async throws -> some IntentResult {
@@ -17,7 +17,7 @@ struct TalkToClaude: AppIntent {
 struct AskClaude: AppIntent {
     static let title: LocalizedStringResource = "Ask Claude"
     static let description = IntentDescription(
-        "Opens a new chat in the Claude app with your text ready to send.")
+        "Lets Claude do what the text says on this Mac, and speaks the answer.")
 
     @Parameter(title: "Text", inputOptions: .init(multiline: true))
     var text: String
@@ -26,7 +26,7 @@ struct AskClaude: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        try AppDelegate.shared.hand(text, to: .chat)
+        try AppDelegate.shared.hand(text, to: .agent)
         return .result()
     }
 }
@@ -52,7 +52,7 @@ struct StartClaudeCode: AppIntent {
 
 struct ClaudeMissing: Error, CustomLocalizedStringResourceConvertible {
     var localizedStringResource: LocalizedStringResource {
-        "The Claude app isn’t installed. Get it from claude.com/download."
+        "Claude isn’t installed. Get it from claude.com/download."
     }
 }
 
