@@ -16,8 +16,8 @@ enum Destination: Sendable {
 
             (Sent from skymac on my Mac. If this asks you to do, open, find or look at \
             something, do it on this Mac's screen with the skymac tools. If you do not have \
-            those, use the DeskDive tools. If it is only a question, just answer it. It may be \
-            transcribed speech, so allow for misheard words.)
+            those, say so, and do not use a connector instead. If it is only a question, just \
+            answer it. It may be transcribed speech, so allow for misheard words.)
             """
     }
 

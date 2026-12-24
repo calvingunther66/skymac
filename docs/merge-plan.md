@@ -183,6 +183,13 @@ macOS 27.4 shows the Accessibility permission as "System & App Protection Overri
 and after one refusal macOS stops asking without saying so. Its settings also mention access to single apps
 (`kTCCServiceAccessibilityPerTarget`), which could suit skymac better than control of everything. Not looked into yet.
 
+**Sending without the user.** The user wants skymac to press Send in Claude itself, out of sight. Tried on
+macOS 27.4: Accessibility pressed Send without the pointer, but the `claude://` link brings Claude to the front
+even when opened in the background. A virtual display (`CGVirtualDisplay`, private) at the corner of the main
+screen held a test app's window out of sight, and its button could be pressed there. Not yet tried with Claude's
+window. The press is an action like any other, so it goes through the gate, and only if the message field holds
+exactly what skymac wrote.
+
 ### 2. Broker and gate
 Action types, the merged risk rules, the approval card, takeover, Stop and the log.
 **Done when**, against freefall's fixture app, a fake brain that asks to press "Delete" is stopped whether it
