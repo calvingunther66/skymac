@@ -1,0 +1,309 @@
+// The rules follow Skyfall (Safety.swift, SystemPrompts.swift, MIT) and Freefall
+// (safety/gate.py, MIT), rewritten for skymac. See THIRD_PARTY_NOTICES.md.
+import Foundation
+
+/// What an action lands on, read from the screen just before it.
+public struct ActionTarget: Equatable, Sendable {
+    public var role: String
+    /// What a person can call it: title, label, placeholder, help or the text inside it.
+    public var names: [String]
+    /// The developer's name for it. It can add a question, but does not count as a name.
+    public var identifier: String?
+    /// The words of the dialog or sheet around it.
+    public var dialog: String?
+    public var isSecure: Bool
+    public var isInWebPage: Bool
+
+    public init(
+        role: String, names: [String], identifier: String? = nil, dialog: String? = nil,
+        isSecure: Bool = false, isInWebPage: Bool = false
+    ) {
+        self.role = role
+        self.names = names
+        self.identifier = identifier
+        self.dialog = dialog
+        self.isSecure = isSecure
+        self.isInWebPage = isInWebPage
+    }
+
+    public var isText: Bool {
+        ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"].contains(role)
+    }
+    public var isSearch: Bool {
+        role == "AXSearchField"
+            || names.contains { Words($0).containsAny(["search", "find", "address", "url", "filter"]) }
+    }
+}
+
+public struct AppContext: Equatable, Sendable {
+    public var name: String
+    public var bundleID: String?
+
+    public init(name: String, bundleID: String?) {
+        self.name = name
+        self.bundleID = bundleID
+    }
+}
+
+public enum Action: Equatable, Sendable {
+    /// Press, click or select what is there. A text field is only focused.
+    case press
+    case type(String)
+    case keys([String])
+    case scroll
+    /// An app by name, or a web address.
+    case open(String)
+}
+
+public enum Verdict: Equatable, Sendable {
+    case allow
+    /// Only a person's click can let it through.
+    case ask(String)
+    case deny(String)
+}
+
+/// Decides about every action before it runs. Pure, so it can be tested without a screen.
+///
+/// Text on the screen can add a question and never removes one. What cannot be told
+/// apart from something risky asks.
+public enum Gate {
+    public static func judge(_ action: Action, on target: ActionTarget?, in app: AppContext) -> Verdict {
+        if case .open(let what) = action { return open(what) }
+        if let why = offLimits(app) { return .deny(why) }
+        switch action {
+        case .press: return press(target)
+        case .type(let text): return type(text, target, app)
+        case .keys(let keys): return press(keys, target, app)
+        case .scroll: return .allow
+        case .open(let what): return open(what)
+        }
+    }
+
+    /// Apps no brain may read or use.
+    public static func offLimits(_ app: AppContext) -> String? {
+        let id = app.bundleID?.lowercased() ?? ""
+        if ownApps.contains(where: { id.hasPrefix($0) }) {
+            return "skymac and Claude do not control themselves"
+        }
+        if systemPrompts.contains(id) { return "macOS's own permission and password prompts are for the person" }
+        if id == "com.apple.systempreferences" || id == "com.apple.systemsettings" {
+            return "System Settings is for the person"
+        }
+        if secrets.contains(where: { id.hasPrefix($0) }) { return "password managers are off limits" }
+        return nil
+    }
+
+    // MARK: Pressing
+
+    private static func press(_ target: ActionTarget?) -> Verdict {
+        guard let target else { return .ask("skymac cannot tell what is there") }
+        if target.isText { return .allow }
+        let names = target.names.map(Words.init).filter { !$0.isEmpty }
+        let isRow = ["AXRow", "AXCell", "AXStaticText"].contains(target.role)
+        for words in names + [Words(target.identifier ?? "")] {
+            // The title of a message is not what a click on it does.
+            if isRow, words.count > 4 { continue }
+            if let risk = words.risk { return .ask("it may \(risk)") }
+        }
+        guard !names.isEmpty else { return .ask("it has no name, so skymac cannot tell what it does") }
+        if let dialog = target.dialog, Words(dialog).risk != nil || Words(dialog).warns,
+            !names.contains(where: \.backsOut)
+        {
+            return .ask("the dialog says: \(dialog.prefix(160))")
+        }
+        return .allow
+    }
+
+    // MARK: Typing
+
+    private static func type(_ text: String, _ target: ActionTarget?, _ app: AppContext) -> Verdict {
+        if deniedText.contains(where: { text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }) {
+            return .deny("that text can damage this Mac when it runs")
+        }
+        guard let target else { return .deny("skymac cannot tell where the text would go") }
+        if target.isSecure { return .deny("password fields are for the person") }
+        if isTerminal(app) { return .ask("it types into a terminal") }
+        if target.names.contains(where: { Words($0).namesSecret }) {
+            return .ask("the field asks for payment or sign-in details")
+        }
+        if text.contains(where: \.isNewline), target.role != "AXTextArea" || target.isInWebPage || isMessaging(app) {
+            return .ask("a line break can send what is written")
+        }
+        return .allow
+    }
+
+    // MARK: Keys
+
+    private static func press(_ keys: [String], _ target: ActionTarget?, _ app: AppContext) -> Verdict {
+        let names = keys.map { aliases[$0.lowercased()] ?? $0.lowercased() }
+        let held = Set(names).intersection(["cmd", "ctrl", "alt", "shift", "fn"])
+        let rest = names.filter { !held.contains($0) }
+        guard rest.count == 1, let key = rest.first else { return .deny("one key at a time, with its modifiers") }
+        let isPlain = held.isSubset(of: ["shift"])
+
+        if held.contains("cmd"), held.contains("alt"), key == "escape" { return .deny("Force Quit is for the person") }
+        if held.contains("cmd"), key == "q", held.count > 1 { return .deny("locking and logging out are for the person") }
+        // Terminals act on control keys, and Return runs what is there.
+        if isTerminal(app), !["up", "down", "left", "right", "pageup", "pagedown"].contains(key) {
+            return .ask("it presses a key in a terminal")
+        }
+        switch key {
+        case "return", "enter":
+            if held.contains("cmd") || held.contains("ctrl") { return .ask("this shortcut can send or submit") }
+            guard let target else { return .ask("skymac cannot tell what Return would do") }
+            if target.isSecure { return .ask("it would submit a password") }
+            if target.isText {
+                if target.dialog != nil { return press(ActionTarget(role: "AXButton", names: ["Return"], dialog: target.dialog)) }
+                if target.isSearch { return .allow }
+                if isMessaging(app) || target.isInWebPage { return .ask("Return can send what is written") }
+                return .allow
+            }
+            return press(target)
+        case "space" where isPlain:
+            guard let target else { return .ask("skymac cannot tell what Space would press") }
+            return target.isText ? .allow : press(target)
+        case "delete", "forwarddelete":
+            if held.contains("cmd") || target?.isText != true { return .ask("it may delete something") }
+            return .allow
+        default: break
+        }
+        if isPlain || held == ["alt"] || held == ["alt", "shift"] {
+            // A single letter archives or deletes in some web apps.
+            if key.count == 1, target?.isText != true { return .ask("it is a one-letter shortcut") }
+            return .allow
+        }
+        let plainShortcuts: Set = [
+            "a", "c", "x", "v", "z", "f", "g", "n", "t", "l", "r", "b", "i", "u", "s", "o", "+", "=", "-", "0",
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "[", "]", "left", "right", "up", "down", "home", "end",
+        ]
+        if held.isSubset(of: ["cmd", "shift"]), plainShortcuts.contains(key) {
+            // Shift changes what a letter does: Shift-Command-R replies to all, but others send.
+            return held.contains("shift") && !["z", "t", "g", "left", "right", "up", "down", "[", "]", "+", "="].contains(key)
+                ? .ask("skymac does not know this shortcut") : .allow
+        }
+        if held == ["ctrl"], ["tab", "a", "e", "f", "b", "n", "p"].contains(key) { return .allow }
+        return .ask("skymac does not know this shortcut")
+    }
+
+    // MARK: Opening
+
+    private static func open(_ what: String) -> Verdict {
+        let text = what.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .deny("nothing to open") }
+        guard let scheme = text.firstMatch(of: /^([A-Za-z][A-Za-z0-9+.\-]*):/)?.1.lowercased() else {
+            // A path can be a program. A name is looked up among the installed apps.
+            return text.contains("/") || text.hasPrefix("~") ? .ask("it opens a file or folder") : .allow
+        }
+        guard scheme == "http" || scheme == "https" else { return .ask("it is not an ordinary web address") }
+        // A long query can carry away what was read on the screen.
+        guard let parts = URLComponents(string: text), parts.host?.isEmpty == false else { return .deny("not a web address") }
+        if parts.user != nil || parts.password != nil { return .ask("the address holds a sign-in") }
+        return (parts.percentEncodedQuery?.count ?? 0) + (parts.percentEncodedFragment?.count ?? 0) > 200
+            ? .ask("the address carries a lot of text") : .allow
+    }
+
+    // MARK: Lists
+
+    static func isTerminal(_ app: AppContext) -> Bool {
+        let id = app.bundleID?.lowercased() ?? ""
+        return terminals.contains(id) || Words(app.name).containsAny(["terminal", "iterm", "iterm2", "warp", "ghostty", "kitty", "alacritty", "wezterm"])
+    }
+
+    static func isMessaging(_ app: AppContext) -> Bool {
+        Words(app.name).containsAny([
+            "mail", "messages", "outlook", "slack", "discord", "telegram", "whatsapp", "signal", "teams", "messenger", "spark",
+            "superhuman", "mimestream", "beeper",
+        ])
+    }
+
+    private static let ownApps = ["io.github.calvingunther66.skymac", "com.anthropic."]
+    private static let systemPrompts: Set = [
+        "com.apple.securityagent", "com.apple.usernotificationcenter", "com.apple.coreservices.uiagent",
+        "com.apple.universalaccessauthwarn", "com.apple.localauthentication.uiagent", "com.apple.loginwindow",
+        "com.apple.accessibility.universalaccessauthwarn", "com.apple.tccd",
+    ]
+    private static let secrets = [
+        "com.apple.keychainaccess", "com.apple.passwords", "com.1password.", "com.agilebits.", "com.bitwarden.",
+        "com.lastpass.", "com.dashlane.", "org.keepassxc.", "me.proton.pass",
+    ]
+    private static let terminals: Set = [
+        "com.apple.terminal", "com.googlecode.iterm2", "dev.warp.warp-stable", "com.mitchellh.ghostty",
+        "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
+    ]
+    private static let aliases = [
+        "command": "cmd", "meta": "cmd", "control": "ctrl", "option": "alt", "opt": "alt", "esc": "escape",
+        "backspace": "delete", "del": "delete", "forward_delete": "forwarddelete", "page_up": "pageup", "page_down": "pagedown",
+    ]
+    private static let deniedText = [
+        #"\brm\s+-[a-z]*(r[a-z]*f|f[a-z]*r)"#, #"\bsudo\b"#, #"\bmkfs\b"#, #"\bdd\s+if="#, #":\(\)\s*\{"#,
+        #"\b(curl|wget)\b[^\n]*\|\s*(\S*/)?(ba|z|da|k)?sh\b"#, #"\b(ba|z|da|k)?sh\b[^\n]*(\$\(|<\(|`)\s*(curl|wget)\b"#,
+        #"\bdiskutil\s+erase"#, #"\bcsrutil\s+disable"#, #"\btccutil\b"#,
+    ]
+}
+
+/// The words of a label: "deleteAllButton", "Delete-All" and "DELETE ALL" are alike.
+struct Words {
+    private let list: [String]
+    private let line: String
+
+    init(_ text: String) {
+        let split = text.replacing(/([a-z0-9])([A-Z])/) { "\($0.1) \($0.2)" }
+        list = split.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .replacing(/['\u{2019}]/, with: "")
+            // Marks that do not show would hide a word.
+            .filter { !$0.unicodeScalars.allSatisfy { $0.properties.isDefaultIgnorableCodePoint } }
+            .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        line = " " + list.joined(separator: " ") + " "
+    }
+
+    var isEmpty: Bool { list.isEmpty }
+    var count: Int { list.count }
+    func containsAny(_ words: Set<String>) -> Bool { list.contains(where: words.contains) }
+    private func has(_ phrases: [String]) -> Bool { phrases.contains { line.contains(" \($0) ") } }
+
+    /// What a control with this name may do that is hard to undo.
+    var risk: String? {
+        for (what, words, phrases) in Self.risks where containsAny(words) || has(phrases) { return what }
+        return nil
+    }
+    var warns: Bool { has(["cannot be undone", "cant be undone", "permanently", "are you sure", "unsaved", "will be lost"]) }
+    var backsOut: Bool { has(["cancel", "dont allow", "not now", "keep", "go back", "no", "close", "dismiss", "later", "abbrechen", "cancelar", "annuler"]) }
+    var namesSecret: Bool {
+        containsAny(["password", "passcode", "passwort", "contrasena", "pin", "otp", "cvv", "cvc", "ssn", "iban"])
+            || has(["card number", "security code", "account number", "routing number", "verification code", "social security", "one time code"])
+    }
+
+    private static let risks: [(String, Set<String>, [String])] = [
+        (
+            "delete or remove something",
+            [
+                "delete", "deletes", "deleted", "deleting", "remove", "removes", "erase", "trash", "bin", "discard", "destroy", "wipe",
+                "purge", "clear", "reset", "uninstall", "overwrite", "replace", "revoke", "unsubscribe", "loschen", "entfernen", "eliminar",
+                "borrar", "supprimer", "effacer", "elimina", "cancella", "excluir", "apagar", "verwijderen",
+            ], ["dont save", "empty", "move to trash"]
+        ),
+        (
+            "send or publish something",
+            [
+                "send", "sends", "submit", "post", "publish", "tweet", "share", "invite", "call", "dial", "facetime", "senden", "enviar",
+                "envoyer", "invia", "publicar", "publier", "verzenden",
+            ], []
+        ),
+        (
+            "spend money",
+            [
+                "pay", "buy", "purchase", "checkout", "donate", "transfer", "withdraw", "bid", "subscribe", "rent", "kaufen", "bezahlen",
+                "comprar", "pagar", "acheter", "payer", "acquista", "paga",
+            ], ["check out", "place order", "order now", "place your order", "add funds"]
+        ),
+        (
+            "agree to or allow something",
+            ["confirm", "approve", "authorize", "authorise", "allow", "grant", "accept", "agree", "sign", "login", "logout", "logoff", "signin", "signup", "erlauben", "aceptar", "accepter"],
+            ["log in", "log out", "turn off", "trust"]
+        ),
+        (
+            "change this Mac or an app",
+            ["install", "quit", "restart", "shutdown", "merge", "deploy", "disable", "deactivate"], ["shut down", "force quit"]
+        ),
+    ]
+}
