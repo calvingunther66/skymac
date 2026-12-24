@@ -22,13 +22,22 @@ let package = Package(
             ]),
         // Microphone and on-device speech.
         .target(name: "SkymacSenses"),
+        // Claude's tools: the protocol and a socket. It knows nothing about the screen.
+        .target(name: "SkymacMCP"),
+        // The small program Claude starts, which talks to the app.
+        .executableTarget(name: "skymac-mcp"),
+        // Starts Claude Code without skymac's permissions.
+        .target(name: "SkymacSpawn"),
         .executableTarget(
-            name: "SkymacApp", dependencies: ["SkymacCore", "SkymacControl", "SkymacSenses"]),
+            name: "SkymacApp",
+            dependencies: ["SkymacCore", "SkymacControl", "SkymacSenses", "SkymacMCP", "SkymacSpawn"]),
         // A window with buttons that only count, for the tests.
         .executableTarget(name: "SkymacFixture"),
         .testTarget(name: "SkymacCoreTests", dependencies: ["SkymacCore"]),
+        .testTarget(name: "SkymacMCPTests", dependencies: ["SkymacMCP"]),
         .testTarget(name: "SkymacSensesTests", dependencies: ["SkymacSenses"]),
         .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture"]),
-        .testTarget(name: "SkymacAppTests", dependencies: ["SkymacApp", "SkymacSenses"]),
+        .testTarget(
+            name: "SkymacAppTests", dependencies: ["SkymacApp", "SkymacControl", "SkymacSenses"]),
     ]
 )

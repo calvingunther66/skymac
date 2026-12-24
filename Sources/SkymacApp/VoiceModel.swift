@@ -115,7 +115,7 @@ final class VoiceModel {
     private func startCountdown() {
         cancelCountdown()
         sendingAt = .now.addingTimeInterval(Self.graceSeconds)
-        countdown = after(Self.grace) { $0.send(.chat) }
+        countdown = after(Self.grace) { $0.send(.agent) }
     }
 
     private func closeAfterSilence() {

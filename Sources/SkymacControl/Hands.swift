@@ -88,6 +88,17 @@ public final class Hands {
         return reader.read(app, limit: min(max(limit, 20), 400))
     }
 
+    public func windowTitles(of app: NSRunningApplication) -> [String] {
+        AXNode.application(pid: app.processIdentifier).windows.map(\.title).filter { !$0.isEmpty }
+    }
+
+    func secureFrames(of app: NSRunningApplication) -> [CGRect] {
+        Displays.all().flatMap { display in
+            ElementReader.table(of: app, mapping: ScreenReader.pixels(of: display), limit: 400).entries
+                .filter { $0.ref.isSecure }.compactMap(\.ref.frame)
+        }
+    }
+
     static func context(_ app: NSRunningApplication) -> AppContext {
         AppContext(name: app.localizedName ?? "", bundleID: app.bundleIdentifier)
     }

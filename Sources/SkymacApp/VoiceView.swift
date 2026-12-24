@@ -104,7 +104,7 @@ struct VoiceView: View {
             .lineLimit(1...5)
             .focused($isWriting)
             .onAppear { isWriting = true }
-            .onSubmit { model.send(.chat) }
+            .onSubmit { model.send(.agent) }
     }
 
     /// A failure takes over the line, except when there are words to rescue.
@@ -122,7 +122,7 @@ struct VoiceView: View {
         case .listening, .typing: "What should Claude do?"
         case .finished: "Stopped listening"
         case .failed(.microphone): "skymac can’t hear you"
-        case .failed(.claudeMissing): "The Claude app isn’t installed"
+        case .failed(.claudeMissing): "Claude Code isn’t installed"
         case .failed(.other): "Transcription stopped"
         }
     }
@@ -131,13 +131,13 @@ struct VoiceView: View {
         switch model.phase {
         case .starting: "Opening the microphone"
         case .downloading: "macOS downloads it once for each language"
-        case .listening where model.sendingAt != nil: "Opening Claude. Keep talking to add more."
+        case .listening where model.sendingAt != nil: "Asking Claude. Keep talking to add more."
         case .listening: "Listening"
         case .typing: "The microphone is off"
-        case .finished where model.sendingAt != nil: "Opening Claude"
+        case .finished where model.sendingAt != nil: "Asking Claude"
         case .finished: "Stopped listening. Your words are ready to send."
         case .failed(.microphone): "Allow the microphone in System Settings"
-        case .failed(.claudeMissing): "Install it from claude.com/download, then try again"
+        case .failed(.claudeMissing): "Install it from claude.com/claude-code, then try again"
         case .failed(.other(let reason)): reason
         }
     }
@@ -181,7 +181,7 @@ struct VoiceView: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Start a Claude Code session with this (⌘Return)")
                 Button {
-                    model.send(.chat)
+                    model.send(.agent)
                 } label: {
                     KeyHint(title: "Ask Claude", keys: "↩")
                 }
@@ -189,7 +189,7 @@ struct VoiceView: View {
                 .overlay { Countdown(end: model.sendingAt) }
                 .clipShape(.capsule)
                 .keyboardShortcut(.defaultAction)
-                .help("Open a Claude chat with this (Return)")
+                .help("Let Claude do this in the background (Return)")
             }
         }
     }
@@ -248,7 +248,7 @@ private struct SettingsMenu: View {
 
     var body: some View {
         Menu {
-            Toggle("Open Claude When I Pause", isOn: $model.sendsOnPause)
+            Toggle("Send When I Pause", isOn: $model.sendsOnPause)
             Picker("Keyboard Shortcut", selection: $settings.hotKey) {
                 ForEach(HotKey.Choice.allCases, id: \.self) { Text($0.title).tag($0) }
             }

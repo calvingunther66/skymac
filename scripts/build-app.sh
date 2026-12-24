@@ -36,7 +36,9 @@ if [ -z "$identity" ]; then
 fi
 
 # The check keeps Freefall's input code out of every target but SkymacControl.
-swift build -c release --product SkymacApp --explicit-target-dependency-import-check error
+for product in SkymacApp skymac-mcp; do
+  swift build -c release --product $product --explicit-target-dependency-import-check error
+done
 products=$(swift build -c release --show-bin-path)
 
 work=build/work
@@ -44,7 +46,8 @@ app=$work/Skymac.app
 rm -rf "$work"
 mkdir -p "$work" "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/SkymacApp" "$app/Contents/MacOS/Skymac"
-strip -x "$app/Contents/MacOS/Skymac"
+cp "$products/skymac-mcp" "$app/Contents/MacOS/skymac-mcp"
+strip -x "$app/Contents/MacOS/Skymac" "$app/Contents/MacOS/skymac-mcp"
 
 # Shortcuts and Spotlight read the app's actions from this.
 sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -73,6 +76,7 @@ plutil -insert CFBundleShortVersionString -string "$version" "$plist"
 plutil -insert CFBundleVersion -string "$version" "$plist"
 cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 
+codesign --force --identifier "$id.mcp" --sign "$identity" "$app/Contents/MacOS/skymac-mcp"
 codesign --force --identifier "$id" --sign "$identity" "$app"
 codesign --verify --strict "$app"
 
