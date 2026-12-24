@@ -55,12 +55,12 @@ import Testing
         model.receive(.failed(.microphoneDenied))
         #expect(model.phase == .failed(.microphone))
     }
-}
 
-@Suite struct ClaudeLinkTests {
-    @Test func opensACodeSessionWithTheWords() {
-        #expect(Destination.codeLink("1 + 1 & more?").absoluteString == "claude://code/new?q=1%20%2B%201%20%26%20more?")
-        #expect(Destination.codeLink("").absoluteString == "claude://code/new")
+    @Test func aSilentMicrophoneIsNamed() {
+        let model = model()
+        model.receive(.switched(from: "AirPods"))
+        #expect(model.phase == .starting)
+        #expect(model.silentMicrophone == "AirPods")
     }
 }
 

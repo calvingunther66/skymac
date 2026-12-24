@@ -11,7 +11,7 @@ https://github.com/lymvista/DeskDive, from the fork https://github.com/calvingun
 |---|---|---|
 | `Sources/SkymacApp/App.swift` | `macos/DeskDive/App.swift` | Listens in-process; menu bar item, permissions and dry-run windows; no feed mode |
 | `Sources/SkymacApp/VoiceModel.swift`, `VoiceView.swift` | `macos/DeskDive/`, same names | Typing; no feed or wake phrase |
-| `Sources/SkymacApp/Claude.swift`, `Settings.swift`, `Intents.swift` | `macos/DeskDive/`, same names | Names and default shortcut; requests go to Claude Code in the background |
+| `Sources/SkymacApp/Settings.swift`, `Intents.swift` | `macos/DeskDive/`, same names | Names and default shortcut; requests go to Claude Code in the background |
 | `Sources/SkymacMCP/Server.swift` | `src/mcp.rs` | New code; the instructions follow DeskDive's |
 | `Sources/SkymacSenses/SpeechSession.swift` | `src/models/speech/apple.swift` | A Swift interface instead of a C one |
 | `Sources/SkymacSenses/Utterance.swift`, `Listener.swift` | `src/listen.rs` | Rewritten in Swift; no wake phrase |

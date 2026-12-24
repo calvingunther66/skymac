@@ -127,25 +127,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The shortcut that starts listening also finishes.
     private func hotKey() {
         guard let model else { return talk() }
-        if model.hasText { model.send(.agent) } else { model.close() }
+        if model.hasText { model.send() } else { model.close() }
     }
 
     /// For actions that bring their own text.
-    func hand(_ text: String, to destination: Destination) throws {
+    func hand(_ text: String) throws {
         finish()
-        guard deliver(text, to: destination) else { throw ClaudeMissing() }
+        guard deliver(text) else { throw ClaudeMissing() }
     }
 
     /// False if there is no Claude to take it.
-    private func deliver(_ text: String, to destination: Destination) -> Bool {
+    private func deliver(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch destination {
-        case .code: return NSWorkspace.shared.open(Destination.codeLink(text))
-        case .agent:
-            guard let agent, ClaudeCode.program != nil else { return false }
-            if !text.isEmpty { agent.ask(text) }
-            return true
-        }
+        guard let agent, ClaudeCode.program != nil else { return false }
+        if !text.isEmpty { agent.ask(text) }
+        return true
     }
 
     func talk() {
@@ -157,11 +153,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = VoiceModel()
         model.close = { [weak self] in self?.finish() }
         model.stopListening = { [weak self] in self?.stopListening() }
-        model.send = { [weak self, weak model] destination in
+        model.send = { [weak self, weak model] in
             // Return can reach the text field and the button. Only the first one counts.
             guard let self, let model, self.model === model else { return }
             model.cancelCountdown()
-            if deliver(model.text, to: destination) {
+            if deliver(model.text) {
                 finish()
             } else {
                 stopListening()

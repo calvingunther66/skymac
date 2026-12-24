@@ -11,6 +11,7 @@ final class Microphone: @unchecked Sendable {
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
     private var isStopped = false
+    private var device: InputDevice?
 
     init() { (frames, out) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(500)) }
 
@@ -18,6 +19,16 @@ final class Microphone: @unchecked Sendable {
 
     /// For when the engine runs but delivers nothing, as after sleep.
     func restart() { queue.async { self.reopen(attempts: 5) } }
+
+    /// For when the device sends only zeros, as AirPods sometimes do. Returns the silent
+    /// one's name, or nil if there is no other microphone.
+    func useAnother() -> String? {
+        queue.sync {
+            guard !isStopped, let device, device.markSilent() else { return nil }
+            reopen(attempts: 5)
+            return device.name
+        }
+    }
 
     func stop() {
         queue.sync {
@@ -30,6 +41,8 @@ final class Microphone: @unchecked Sendable {
     private func open() throws {
         let engine = AVAudioEngine()
         let input = engine.inputNode
+        device = InputDevice.best()
+        if let device { try input.auAudioUnit.setDeviceID(device.id) }
         let hardware = input.inputFormat(forBus: 0)
         guard hardware.sampleRate > 0, hardware.channelCount > 0 else {
             throw SpeechFailure("No microphone is connected.")
