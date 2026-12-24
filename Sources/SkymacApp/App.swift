@@ -96,8 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opened by a person, and not to run a shortcut or at login.
     func applicationOpenUntitledFile(_: NSApplication) -> Bool {
         guard !launchedAtLogin else { return true }
-        // The first time, say what is needed before macOS asks for it.
-        if UserDefaults.standard.bool(forKey: "sawPermissions") {
+        // The first time, say what is needed before macOS asks for it. Without
+        // Accessibility nothing can be done, so say that before listening.
+        if UserDefaults.standard.bool(forKey: "sawPermissions"), Permission.accessibility.isGranted {
             talk()
         } else {
             UserDefaults.standard.set(true, forKey: "sawPermissions")

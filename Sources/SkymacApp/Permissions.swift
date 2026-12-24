@@ -113,7 +113,7 @@ struct PermissionsView: View {
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text("If macOS opens System Settings and Skymac is not in the list, click + there and choose it. macOS may ask you to reopen skymac.")
+                Text("In System Settings, click + and choose Skymac. If it is in the list and still not allowed here, remove it there with − first. Then quit skymac and open it again.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
