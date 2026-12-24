@@ -194,6 +194,10 @@ stages 3 and 4, read "Claude Code".
   every other tool is refused, since nobody is there to be asked.
 - It is started without skymac's permissions (`responsibility_spawnattrs_setdisclaim`, not in Apple's public
   headers), so rule 1 holds. If that call is missing, it does not start.
+- The panel has one Send button. The button and shortcut that opened the Claude app are gone.
+- AirPods were found to send only zeros at times, and AVAudioEngine then opened the Mac's microphone without any
+  sound. So skymac prefers the Mac's own microphone over Bluetooth, opens it with a capture session, and moves on
+  or says so if a microphone sends only zeros.
 - A virtual display (`CGVirtualDisplay`, private) also worked: it held a test app's window out of sight, and
   Accessibility could press its button. This helps stage 7, with no Rust helper.
 

@@ -56,6 +56,7 @@ typed is not in it. Escape twice, or **Stop** in the menu bar, stops the work.
 
 The first launch shows which permissions skymac needs. Only you can grant them. They stay after a rebuild
 as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` picks another certificate.
+With Bluetooth headphones, skymac listens with the Mac's own microphone and changes nothing about playback.
 The shortcut is ⌥⇧Space, or ⌃⇧Space while DeskDive is installed, since DeskDive uses the first.
 
 ## Licences
