@@ -24,8 +24,11 @@ let package = Package(
         .target(name: "SkymacSenses"),
         .executableTarget(
             name: "SkymacApp", dependencies: ["SkymacCore", "SkymacControl", "SkymacSenses"]),
+        // A window with buttons that only count, for the tests.
+        .executableTarget(name: "SkymacFixture"),
+        .testTarget(name: "SkymacCoreTests", dependencies: ["SkymacCore"]),
         .testTarget(name: "SkymacSensesTests", dependencies: ["SkymacSenses"]),
-        .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore"]),
+        .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture"]),
         .testTarget(name: "SkymacAppTests", dependencies: ["SkymacApp", "SkymacSenses"]),
     ]
 )
