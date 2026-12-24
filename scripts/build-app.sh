@@ -3,7 +3,11 @@
 #
 #   scripts/build-app.sh [--install]
 #
-# --install puts it in ~/Applications. Otherwise it stays in build/.
+# --install moves it to ~/Applications. Otherwise it stays in build/.
+#
+# The app is put together elsewhere and moved into place once it is signed. macOS ties a
+# permission to the app as it is at that moment: granted to a half-built one, it fits no
+# finished build.
 #
 # SKYMAC_SIGN_IDENTITY names the signing certificate, and is the only signing
 # setting. The default is the first Apple Development one. macOS ties permissions to
@@ -36,8 +40,8 @@ swift build -c release --product SkymacApp --explicit-target-dependency-import-c
 products=$(swift build -c release --show-bin-path)
 
 work=build/work
-app=build/Skymac.app
-rm -rf "$work" "$app"
+app=$work/Skymac.app
+rm -rf "$work"
 mkdir -p "$work" "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$products/SkymacApp" "$app/Contents/MacOS/Skymac"
 strip -x "$app/Contents/MacOS/Skymac"
@@ -72,13 +76,12 @@ cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 codesign --force --identifier "$id" --sign "$identity" "$app"
 codesign --verify --strict "$app"
 
+final=build/Skymac.app
 if [ -n "$install" ]; then
+  final=$HOME/Applications/Skymac.app
   mkdir -p "$HOME/Applications"
-  # Replaced in one step, so a failed copy never leaves half an app.
-  rm -rf "$HOME/Applications/.Skymac.app.new"
-  cp -R "$app" "$HOME/Applications/.Skymac.app.new"
-  rm -rf "$HOME/Applications/Skymac.app"
-  mv "$HOME/Applications/.Skymac.app.new" "$HOME/Applications/Skymac.app"
-  app=$HOME/Applications/Skymac.app
+  rm -rf build/Skymac.app
 fi
-echo "Built $app"
+rm -rf "$final"
+mv "$app" "$final"
+echo "Built $final"
