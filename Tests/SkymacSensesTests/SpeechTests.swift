@@ -5,21 +5,6 @@ import Testing
 @testable import SkymacSenses
 
 @Suite struct SpeechTests {
-    @Test func resamplesToSixteenKilohertzMono() throws {
-        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800))
-        buffer.frameLength = 4800
-        let channels = try #require(buffer.floatChannelData)
-        for channel in 0..<2 {
-            for i in 0..<4800 { channels[channel][i] = sin(Float(i) * 0.05) * 0.5 }
-        }
-        let resampler = Resampler()
-        let count = (0..<10).map { _ in resampler.convert(buffer) }.reduce(0) { $0 + $1.count }
-        // Up to 25 ms stays inside the converter.
-        #expect((15_600...16_000).contains(count))
-        #expect(loudness(resampler.convert(buffer)) > 0.8)
-    }
-
     /// Uses the system speech model and no microphone. SKYMAC_SPEECH_TEST=1 runs it.
     @Test(
         .enabled(if: ProcessInfo.processInfo.environment["SKYMAC_SPEECH_TEST"] == "1"),
@@ -65,11 +50,12 @@ import Testing
         say.arguments = ["-v", "Samantha", "--data-format=LEI16@16000", "-o", file.path, text]
         try say.run()
         say.waitUntilExit()
-        let audio = try AVAudioFile(forReading: file)
+        let audio = try AVAudioFile(forReading: file, commonFormat: .pcmFormatInt16, interleaved: true)
         let buffer = try #require(
             AVAudioPCMBuffer(
                 pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)))
         try audio.read(into: buffer)
-        return Resampler().convert(buffer)
+        let samples = try #require(buffer.int16ChannelData)
+        return Array(UnsafeBufferPointer(start: samples[0], count: Int(buffer.frameLength)))
     }
 }

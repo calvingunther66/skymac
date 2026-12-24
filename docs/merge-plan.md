@@ -183,19 +183,44 @@ macOS 27.4 shows the Accessibility permission as "System & App Protection Overri
 and after one refusal macOS stops asking without saying so. Its settings also mention access to single apps
 (`kTCCServiceAccessibilityPerTarget`), which could suit skymac better than control of everything. Not looked into yet.
 
-**Sending without the user.** The user wants skymac to press Send in Claude itself, out of sight. Tried on
-macOS 27.4: Accessibility pressed Send without the pointer, but the `claude://` link brings Claude to the front
-even when opened in the background. A virtual display (`CGVirtualDisplay`, private) at the corner of the main
-screen held a test app's window out of sight, and its button could be pressed there. Not yet tried with Claude's
-window. The press is an action like any other, so it goes through the gate, and only if the message field holds
-exactly what skymac wrote.
+**Changed on 2026-12-23: Claude Code instead of the Claude app.** The Claude app needs its window, a press on
+Send and a new chat for every request, and its `claude://` link comes to the front even when opened in the
+background. The user wants to speak and hear the answer, and nothing else. So skymac runs `claude -p` itself, out
+of sight, and speaks what it says. The app's memory is the one loss. The user plans to keep a live copy of their
+memories in the Agent Hub, which Claude Code can already read. Where this document says "the Claude app" for
+stages 3 and 4, read "Claude Code".
+
+- Claude Code gets skymac's tools, web search and reading the Agent Hub. It has no shell or file tools, and
+  every other tool is refused, since nobody is there to be asked.
+- It is started without skymac's permissions (`responsibility_spawnattrs_setdisclaim`, not in Apple's public
+  headers), so rule 1 holds. If that call is missing, it does not start.
+- The panel has one Send button. The button and shortcut that opened the Claude app are gone.
+- AirPods were found to send only zeros at times, and AVAudioEngine then opened the Mac's microphone without any
+  sound. So skymac prefers the Mac's own microphone over Bluetooth, opens it with a capture session, and moves on
+  or says so if a microphone sends only zeros.
+- Reading a window runs away from the main thread, in one call per control, leaves out rows that are scrolled
+  away and stops after 3 s. Freefall's reader took 55 s for a mailbox with 1900 messages, and froze skymac's menu
+  and the answer for that time.
+- The model is Claude Haiku 5.5, to spare the user's plan. Of the user's claude.ai connectors only the Agent Hub loads,
+  through `allowedMcpServers`. All of them together made each request 270,000 tokens; it is now about 4,000.
+- Answers play on a named device, never Bluetooth, because a sound from the Mac pulls AirPods away from the phone.
+  Nothing is said when the request was only to open something.
+- A virtual display (`CGVirtualDisplay`, private) also worked: it held a test app's window out of sight, and
+  Accessibility could press its button. This helps stage 7, with no Rust helper.
 
 ### 2. Broker and gate
 Action types, the merged risk rules, the approval card, takeover, Stop and the log.
 **Done when**, against freefall's fixture app, a fake brain that asks to press "Delete" is stopped whether it
 names the button, its id or its position, and no code path reaches the hands without the gate.
 
-*Note:* the fixture app has Send, Archive and Confirm buttons but no Delete, so this needs a second fixture.
+*Note:* the fixture app has Send, Archive and Confirm buttons but no Delete, so skymac has its own,
+`Sources/SkymacFixture`.
+
+*As built:* `Hands.swift` holds the only executor that can act, and its one entry point asks the gate every time. A
+click by position is turned into the control under it, which is then judged and pressed. If that has no name,
+skymac asks; it does not read the screen with OCR yet. System Settings, password managers, macOS prompts, Claude
+and skymac itself are off limits. A password field is never typed into, even with a yes. Work in an app waits
+while the person uses that same app. A second running copy of an app under the same name is refused.
 
 ### 3. Claude works the Mac
 The MCP server and `connect`. `look` and single-step `act` first, then steps in one call.

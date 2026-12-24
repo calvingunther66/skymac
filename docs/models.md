@@ -44,7 +44,9 @@ or Claude Code session would not have the app's memory.
 
 Each call to Claude is a full round trip, so fewer and better calls matter more than faster clicks.
 
-**Limits.** Sending the first message needs Return in the Claude app: the link only fills in the text.
+**Changed.** skymac now runs Claude Code in the background instead. See stage 1 in [merge-plan.md](merge-plan.md).
+
+**Limits of the Claude app.** Sending the first message needs Return there: the link only fills in the text.
 Approvals stay on the Mac, so a chat started from a phone cannot approve a risky step.
 
 ## On-device Gemma

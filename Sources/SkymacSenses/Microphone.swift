@@ -1,23 +1,40 @@
 import AVFoundation
 
-/// The system's input as 16 kHz mono samples. `frames` ends when the microphone
-/// is gone for good.
-final class Microphone: @unchecked Sendable {
+/// Sound as 16 kHz mono samples. `frames` ends when the microphone is gone for good.
+///
+/// A capture session opens only the device it is given. AVAudioEngine also opens the
+/// system's own choice, and after AirPods it could run and deliver nothing.
+final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     let frames: AsyncStream<[Int16]>
     private let out: AsyncStream<[Int16]>.Continuation
 
     // Everything below is used on this queue only.
     private let queue = DispatchQueue(label: "skymac.microphone")
-    private var engine: AVAudioEngine?
-    private var observer: NSObjectProtocol?
+    private let samples = DispatchQueue(label: "skymac.microphone.samples")
+    private var session: AVCaptureSession?
+    private var observers: [NSObjectProtocol] = []
     private var isStopped = false
+    private var device: InputDevice?
 
-    init() { (frames, out) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(500)) }
+    override init() {
+        (frames, out) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(500))
+        super.init()
+    }
 
     func start() throws { try queue.sync { try open() } }
 
-    /// For when the engine runs but delivers nothing, as after sleep.
+    /// For when it runs but delivers nothing, as after sleep.
     func restart() { queue.async { self.reopen(attempts: 5) } }
+
+    /// For when the device sends only zeros. Returns the silent one's name, or nil if there
+    /// is no other microphone.
+    func useAnother() -> String? {
+        queue.sync {
+            guard !isStopped, let device, device.markSilent() else { return nil }
+            reopen(attempts: 5)
+            return device.name
+        }
+    }
 
     func stop() {
         queue.sync {
@@ -28,38 +45,41 @@ final class Microphone: @unchecked Sendable {
     }
 
     private func open() throws {
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let hardware = input.inputFormat(forBus: 0)
-        guard hardware.sampleRate > 0, hardware.channelCount > 0 else {
-            throw SpeechFailure("No microphone is connected.")
+        guard let chosen = InputDevice.best() else { throw SpeechFailure("No microphone is connected.") }
+        let session = AVCaptureSession()
+        let input = try AVCaptureDeviceInput(device: chosen.device)
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: SpeechSession.format.sampleRate, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        output.setSampleBufferDelegate(self, queue: samples)
+        guard session.canAddInput(input), session.canAddOutput(output) else {
+            throw SpeechFailure("\(chosen.name) cannot be used.")
         }
-        let resampler = Resampler()
-        // Without a format the tap takes the one that arrives, so it cannot mismatch.
-        try input.installAudioTap(onBus: 0, bufferSize: 1024, format: nil) { [out] buffer, _ in
-            let samples = resampler.convert(AVAudioPCMBuffer(copying: buffer))
-            if !samples.isEmpty { out.yield(samples) }
-        }
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            input.removeTap(onBus: 0)
-            throw error
-        }
-        self.engine = engine
-        // Headphones connecting or leaving stop the engine.
-        observer = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [weak self] _ in self?.restart() }
+        session.addInput(input)
+        session.addOutput(output)
+        session.startRunning()
+        guard session.isRunning else { throw SpeechFailure("\(chosen.name) did not start.") }
+        self.session = session
+        device = chosen
+        // Headphones leave, or another app takes the device over.
+        observers = [
+            NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) {
+                [weak self] _ in self?.restart()
+            },
+            NotificationCenter.default.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: chosen.device, queue: nil) {
+                [weak self] _ in self?.restart()
+            },
+        ]
     }
 
     private func close() {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        session?.stopRunning()
+        session = nil
     }
 
     private func reopen(attempts: Int) {
@@ -72,34 +92,10 @@ final class Microphone: @unchecked Sendable {
             queue.asyncAfter(deadline: .now() + 1) { self.reopen(attempts: attempts - 1) }
         }
     }
-}
 
-/// Used from one audio thread at a time.
-final class Resampler: @unchecked Sendable {
-    private var converter: AVAudioConverter?
-
-    func convert(_ buffer: AVAudioPCMBuffer) -> [Int16] {
-        if converter?.inputFormat != buffer.format {
-            converter = AVAudioConverter(from: buffer.format, to: SpeechSession.format)
-            // Microphone arrays have no speaker layout to mix down from, and Core
-            // Audio can answer with silence. The first channel is enough for speech.
-            if buffer.format.channelCount > 1 { converter?.channelMap = [0] }
-        }
-        guard let converter else { return [] }
-        let ratio = SpeechSession.format.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
-        guard
-            let output = AVAudioPCMBuffer(
-                pcmFormat: SpeechSession.format, frameCapacity: capacity)
-        else { return [] }
-        var isUsed = false
-        var problem: NSError?
-        converter.convert(to: output, error: &problem) { _, status in
-            status.pointee = isUsed ? .noDataNow : .haveData
-            defer { isUsed = true }
-            return isUsed ? nil : buffer
-        }
-        guard problem == nil, let samples = output.int16ChannelData else { return [] }
-        return Array(UnsafeBufferPointer(start: samples[0], count: Int(output.frameLength)))
+    func captureOutput(_: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from _: AVCaptureConnection) {
+        guard let data = try? buffer.dataBuffer?.dataBytes() else { return }
+        let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+        if !samples.isEmpty { out.yield(samples) }
     }
 }

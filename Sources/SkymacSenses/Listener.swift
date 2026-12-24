@@ -5,7 +5,10 @@ import AVFoundation
 public enum VoiceEvent: Sendable, Equatable {
     /// macOS is fetching the speech model for this language.
     case downloading
+    /// The microphone sends sound and the words will be understood.
     case ready
+    /// The microphone with this name sent nothing, so the Mac's own is used.
+    case switched(from: String)
     /// Loudness from 0 to 1.
     case level(Double)
     /// All of the current utterance so far.
@@ -30,7 +33,9 @@ public final class Listener: Sendable {
     private let task: Task<Void, Never>
 
     /// After sleep or an audio restart the engine can run and deliver nothing.
-    private static let stalled = Duration.seconds(5)
+    private static let stalled = Duration.seconds(2)
+    /// Real microphones always have some noise. Bluetooth needs a moment to start.
+    private static let deaf = Duration.milliseconds(1500)
     private static let levelInterval = Duration.milliseconds(60)
 
     public init(locale: Locale = .current, hints: [String] = ["skymac", "Claude"]) {
@@ -48,7 +53,8 @@ public final class Listener: Sendable {
                 }
                 defer { microphone.stop() }
                 try await Self.listen(
-                    to: microphone.frames, restart: microphone.restart, locale, hints, out)
+                    to: microphone.frames, restart: microphone.restart,
+                    another: microphone.useAnother, locale, hints, out)
             } catch {
                 out.yield(.failed(error))
             }
@@ -57,6 +63,9 @@ public final class Listener: Sendable {
     }
 
     public func stop() { task.cancel() }
+
+    /// The microphone that would be used now.
+    public static var microphone: String? { InputDevice.best()?.name }
 
     deinit { task.cancel() }
 
@@ -81,7 +90,8 @@ public final class Listener: Sendable {
 
     /// `sound` is 16 kHz mono in real time. `restart` is called when it stalls.
     static func listen(
-        to sound: AsyncStream<[Int16]>, restart: () -> Void, _ locale: Locale, _ hints: [String],
+        to sound: AsyncStream<[Int16]>, restart: () -> Void,
+        another: () -> String? = { nil }, _ locale: Locale, _ hints: [String],
         _ out: AsyncStream<VoiceEvent>.Continuation
     ) async throws(VoiceFailure) {
         let (inputs, feed) = AsyncStream<Input>.makeStream()
@@ -117,6 +127,9 @@ public final class Listener: Sendable {
         var shown = ""
         var lastSound = clock.now
         var lastLevel = clock.now
+        var isReady = false
+        var hearsSound = false
+        var silentSince: ContinuousClock.Instant?
         for await input in inputs {
             let now = clock.now
             switch input {
@@ -124,7 +137,9 @@ public final class Listener: Sendable {
                 guard from == session else { continue }
                 switch event {
                 case .downloading: out.yield(.downloading)
-                case .ready: if session == 1 { out.yield(.ready) }
+                case .ready:
+                    if session == 1, hearsSound { out.yield(.ready) }
+                    isReady = true
                 case .partial(let text): utterance.partial(text, at: now)
                 case .settled(let text): utterance.settle(text, at: now)
                 case .failed(let reason): throw .other(reason)
@@ -132,6 +147,20 @@ public final class Listener: Sendable {
             case .microphoneLost: throw .other("The microphone was disconnected.")
             case .sound(let samples):
                 lastSound = now
+                if !hearsSound {
+                    if samples.contains(where: { $0 != 0 }) {
+                        hearsSound = true
+                        if isReady { out.yield(.ready) }
+                    } else if now >= (silentSince ?? now) + deaf {
+                        guard let silent = another() else {
+                            throw .other("The microphone sends no sound. Choose another in System Settings > Sound > Input.")
+                        }
+                        silentSince = nil
+                        out.yield(.switched(from: silent))
+                    } else if silentSince == nil {
+                        silentSince = now
+                    }
+                }
                 speech.push(samples)
                 if now >= lastLevel + levelInterval {
                     lastLevel = now

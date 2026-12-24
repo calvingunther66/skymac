@@ -1,0 +1,143 @@
+import AppKit
+import SkymacControl
+import SwiftUI
+
+/// Asks before a risky step. Only a click made with a mouse or trackpad says yes: not a
+/// key, a voice, Accessibility or input that a program sent. No answer means no.
+@MainActor
+final class ApprovalCard {
+    static let seconds = 45.0
+    private static var open: ApprovalCard?
+
+    private let panel: NSPanel
+    private var answer: CheckedContinuation<Bool, Never>?
+    private var timer: Task<Void, Never>?
+
+    static func ask(_ question: Question) async -> Bool {
+        // One question at a time. A second one while the first waits is refused.
+        guard open == nil else { return false }
+        let card = ApprovalCard(question)
+        open = card
+        defer { open = nil }
+        return await card.run()
+    }
+
+    /// Stop also answers no.
+    static func dismiss() { open?.finish(false) }
+
+    private init(_ question: Question) {
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .screenSaver
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.title = "skymac asks"
+        // No brain sees the question, so none can write about it.
+        panel.sharingType = .none
+        let shown = Date.now
+        let host = NSHostingView(
+            rootView: CardView(question: question) { [weak self] yes in
+                // A click meant for what was there before the card does not count.
+                if yes, shown.timeIntervalSinceNow > -0.6 { return }
+                self?.finish(yes)
+            }
+            .voiceSurface().padding(24).fixedSize())
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+    }
+
+    private func run() async -> Bool {
+        let mouse = NSEvent.mouseLocation
+        if let area = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? .main)?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.maxY - panel.frame.height - 24))
+        }
+        panel.orderFrontRegardless()
+        return await withCheckedContinuation { continuation in
+            answer = continuation
+            timer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.seconds))
+                if !Task.isCancelled { self?.finish(false) }
+            }
+        }
+    }
+
+    private func finish(_ yes: Bool) {
+        timer?.cancel()
+        panel.orderOut(nil)
+        answer?.resume(returning: yes)
+        answer = nil
+    }
+}
+
+struct CardView: View {
+    let question: Question
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Let Claude \(question.what)?").font(.system(size: 17, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("In \(question.app). skymac asks because \(question.why).")
+                    .font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                RealButton(title: "Don’t Allow", prominent: false) { answer(false) }.frame(width: 120, height: 34)
+                RealButton(title: "Allow", prominent: true) { answer(true) }.frame(width: 100, height: 34)
+            }
+        }
+        .padding(20)
+        .frame(width: 440, alignment: .leading)
+    }
+}
+
+/// A button that only a person's own click presses.
+private struct RealButton: NSViewRepresentable {
+    let title: String
+    let prominent: Bool
+    let action: () -> Void
+
+    func makeNSView(context _: Context) -> RealButtonView { RealButtonView(title, prominent, action) }
+    func updateNSView(_: RealButtonView, context _: Context) {}
+}
+
+final class RealButtonView: NSView {
+    private let title: String
+    private let prominent: Bool
+    private let action: () -> Void
+    private var isDown = false { didSet { needsDisplay = true } }
+
+    init(_ title: String, _ prominent: Bool, _ action: @escaping () -> Void) {
+        (self.title, self.prominent, self.action) = (title, prominent, action)
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+    override func accessibilityPerformPress() -> Bool { false }
+    override func mouseDown(with event: NSEvent) { isDown = RealClick.made(event) }
+    override func mouseUp(with event: NSEvent) {
+        let pressed = isDown && RealClick.made(event) && bounds.contains(convert(event.locationInWindow, from: nil))
+        isDown = false
+        if pressed { action() }
+    }
+
+    override func draw(_: NSRect) {
+        let fill = prominent ? NSColor(Color.agentFill) : NSColor.labelColor.withAlphaComponent(0.12)
+        (isDown ? fill.blended(withFraction: 0.2, of: .black) ?? fill : fill).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        let text = NSAttributedString(
+            string: title,
+            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: prominent ? NSColor.white : .labelColor])
+        let size = text.size()
+        text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+    }
+}

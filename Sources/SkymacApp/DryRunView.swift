@@ -77,8 +77,13 @@ struct DryRunView: View {
 
     private func list() {
         (controls, selection, plan, problem) = ([], nil, nil, nil)
-        guard let app else { return }
-        do throws(DryRunError) { controls = try dryRun.controls(of: app) } catch { problem = error }
+        guard let chosen = app else { return }
+        Task {
+            do throws(DryRunError) {
+                let found = try await dryRun.controls(of: chosen)
+                if app == chosen { controls = found }
+            } catch { problem = error }
+        }
     }
 
     private func showPlan() {

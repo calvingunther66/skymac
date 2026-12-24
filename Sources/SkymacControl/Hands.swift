@@ -1,0 +1,330 @@
+import AppKit
+import FreefallClient
+import FreefallCore
+import SkymacCore
+
+/// One thing a brain may ask for.
+public enum Step: Equatable, Sendable {
+    case press(id: String)
+    /// Global points, with the origin at the top left of the main display.
+    case click(CGPoint)
+    /// Into a field, or where the cursor is.
+    case type(String, id: String?, replacing: Bool)
+    case keys([String])
+    /// Lines down and right, over a control or the middle of the window.
+    case scroll(id: String?, down: Int, right: Int)
+    case wait(seconds: Double)
+    case open(String, show: Bool)
+}
+
+/// What a person is asked before a risky step.
+public struct Question: Equatable, Sendable {
+    public let app: String
+    public let what: String
+    public let why: String
+}
+
+public enum StepResult: Equatable, Sendable {
+    case done(String)
+    /// Refused, declined, stopped or failed, with what to do next.
+    case failed(String)
+}
+
+/// The only code in skymac that can act on the Mac.
+///
+/// The executor is private, and `run` is the only way to it: every step is resolved to what
+/// is on the screen now, judged by the gate, and asked about if the gate says so. Brains
+/// propose steps. They have no way round this.
+@MainActor
+public final class Hands {
+    public typealias Approver = @MainActor (Question) async -> Bool
+
+    private let executor = Executor(mode: .background)
+    private let reader = ScreenReader()
+    private let approve: Approver
+    private let log: ActionLog
+    private let tap = UserInputTap(clock: SessionClock())
+    private var lastActive = Date.distantPast
+    private var tapping = false
+
+    /// Set by Stop, and only cleared by the person.
+    public private(set) var isStopped = false
+    public var onStop: () -> Void = {}
+
+    public init(log: ActionLog, approve: @escaping Approver) {
+        self.log = log
+        self.approve = approve
+        AXUIElementSetMessagingTimeout(AXNode.systemWide.element, 1)
+        tap.onDecision = { [weak self] decision, _ in
+            // Escape twice stops skymac only while it is at work, and otherwise belongs to the app in front.
+            guard decision == .killAll, let self else { return }
+            tap.resetKillSwitch()
+            if lastActive.timeIntervalSinceNow > -30 { stop() }
+        }
+    }
+
+    public func stop() {
+        isStopped = true
+        executor.releaseAll()
+        onStop()
+    }
+
+    public func resume() { isStopped = false }
+
+    // MARK: Looking
+
+    /// The app a brain named, or the one in front. Nil if it is not running.
+    public func app(named name: String?) -> NSRunningApplication? {
+        guard let name, !name.isEmpty else { return Apps.frontmost }
+        return Apps.find(name)
+            ?? NSWorkspace.shared.runningApplications.first {
+                $0.activationPolicy == .regular && ($0.localizedName ?? "").localizedCaseInsensitiveContains(name)
+            }
+    }
+
+    public func look(at app: NSRunningApplication, limit: Int = 150) async throws(HandsError) -> Reading {
+        guard AXPermission.trusted else { throw .needsAccessibility }
+        if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
+        return await reader.read(app, limit: min(max(limit, 20), 400))
+    }
+
+    public func windowTitles(of app: NSRunningApplication) async -> [String] {
+        let pid = app.processIdentifier
+        return await away { AXNode.application(pid: pid).windows.map(\.title).filter { !$0.isEmpty } }
+    }
+
+    /// Nil if the whole window could not be read.
+    func secureFrames(of app: NSRunningApplication) async -> [CGRect]? {
+        let result = await WindowReader.read(app.processIdentifier, limit: 1300)
+        guard !result.isLate, !result.isCut else { return nil }
+        return result.items.filter { $0.entry.info.role == "AXSecureTextField" }.map {
+            let frame = $0.entry.snapshot.frame
+            return CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
+        }
+    }
+
+    static func context(_ app: NSRunningApplication) -> AppContext {
+        AppContext(name: app.localizedName ?? "", bundleID: app.bundleIdentifier)
+    }
+
+    // MARK: Acting
+
+    private struct Resolved {
+        let action: Action
+        let target: ActionTarget?
+        /// For the card and the log. Typed text is not in the log.
+        let says: String
+        let perform: @MainActor () -> ExecOutcome
+    }
+
+    public func run(_ step: Step, in app: NSRunningApplication?) async -> StepResult {
+        guard !isStopped else { return .failed("stopped: the person pressed Stop. Do not go on. Wait for a new request.") }
+        guard AXPermission.trusted else { return .failed(HandsError.needsAccessibility.localizedDescription) }
+        if case .wait(let seconds) = step {
+            try? await Task.sleep(for: .seconds(min(max(seconds, 0), 10)))
+            return .done("waited")
+        }
+        watch()
+        if case .open(let what, let show) = step { return await open(what, show: show) }
+        guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
+
+        let resolved: Resolved
+        do { resolved = try await resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
+        let context = Self.context(app)
+        if let refusal = await permit(resolved.action, resolved.target, context, says: resolved.says) { return refusal }
+        if let busy = await waitForPerson(in: app) { return busy }
+
+        // The person took time to answer, or typed: it must still be the same thing.
+        let now: Resolved
+        do { now = try await resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
+        guard now.target == resolved.target, now.says == resolved.says else {
+            return .failed("what is there has changed. Look again.")
+        }
+        executor.targetApp = app.bundleIdentifier ?? app.localizedName
+        let outcome = now.perform()
+        return finish(outcome, resolved.says, context)
+    }
+
+    /// Nil when it may go ahead.
+    private func permit(_ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String) async -> StepResult? {
+        switch Gate.judge(action, on: target, in: app) {
+        case .allow: return nil
+        case .deny(let why):
+            log.write(app: app.name, step: says, verdict: "denied", detail: why)
+            return .failed("not allowed: \(why). Do not try another way.")
+        case .ask(let why):
+            let yes = await approve(Question(app: app.name, what: says, why: why))
+            log.write(app: app.name, step: says, verdict: yes ? "approved" : "declined", detail: why)
+            lastActive = .now
+            guard !isStopped else { return .failed("stopped: the person pressed Stop.") }
+            return yes ? nil : .failed("the person did not approve: \(says). Do not try another way. Tell them what is left.")
+        }
+    }
+
+    private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext) -> StepResult {
+        lastActive = .now
+        log.write(app: app.name, step: says, verdict: outcome.ok ? "done" : "failed", detail: outcome.error ?? outcome.via)
+        if outcome.ok { return .done(says) }
+        switch outcome.error {
+        case "secure_field": return .failed("that is a password field, or the focus cannot be read. The person has to type there.")
+        case "stale_target", "off_target_element": return .failed("that control has changed. Look again.")
+        case "element_disabled": return .failed("that control is disabled.")
+        case let error: return .failed("it did not work (\(error ?? "unknown")). Look again, or try another control.")
+        }
+    }
+
+    // MARK: From a step to what is on the screen
+
+    private func resolve(_ step: Step, in app: NSRunningApplication) async throws(HandsError) -> Resolved {
+        let pid = app.processIdentifier
+        switch step {
+        case .press(let id):
+            let item = try find(id, in: app)
+            return press(item.node, item.snapshot)
+        case .click(let point):
+            // What is pressed is what was judged: the control under the point, not the point.
+            let deepest = await away { AXNode.application(pid: pid).elementOrDeepest(at: point) }
+            var hit = deepest
+            for _ in 0..<5 {
+                guard let node = hit, !node.isText, !AXNode.pressRoles.contains(node.role) else { break }
+                hit = node.parent
+            }
+            if let node = hit, node.isText || AXNode.pressRoles.contains(node.role), let snapshot = ElementReader.snapshot(node) {
+                return press(node, snapshot)
+            }
+            let (x, y, mapping) = try pixel(point)
+            let under = deepest.map(ScreenReader.target)
+            return Resolved(action: .press, target: under.flatMap { $0.names.isEmpty ? nil : $0 }, says: "click \(Self.name(under)) at \(Int(point.x)), \(Int(point.y))") {
+                [executor] in executor.execute(.click(x: x, y: y, button: .left, count: 1), mapping: mapping)
+            }
+        case .type(let text, let id, let replacing):
+            let app = AXNode.application(pid: app.processIdentifier)
+            let node: AXNode
+            if let id { node = try find(id, in: app.pid).node } else if let focused = app.focused { node = focused } else { throw .noFocus }
+            guard node.isText || node.isSecure || id == nil else { throw .notAField }
+            guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
+            let target = ScreenReader.target(node)
+            let shown = text.count > 200 ? text.prefix(200) + "…" : text
+            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))") { [executor] in
+                let mapping = Self.mapping(snapshot)
+                if replacing {
+                    let focus = executor.executeElement(.focusElement(n: 1), node: node, expected: snapshot, mapping: mapping)
+                    guard focus.ok else { return focus }
+                    let all = executor.execute(.press(keys: ["cmd", "a"]), mapping: mapping)
+                    guard all.ok else { return all }
+                }
+                return executor.executeElement(.typeElement(n: 1, text: text), node: node, expected: snapshot, mapping: mapping)
+            }
+        case .keys(let keys):
+            let focused = AXNode.application(pid: app.processIdentifier).focused
+            let target = focused.map(ScreenReader.target)
+            return Resolved(action: .keys(keys), target: target, says: "press \(keys.joined(separator: "+")) on \(Self.name(target))") { [executor] in
+                executor.execute(.press(keys: keys), mapping: ScreenReader.pixels(of: Displays.main))
+            }
+        case .scroll(let id, let down, let right):
+            var frame: CGRect?
+            if let id { frame = try find(id, in: app).node.frame } else {
+                let node = AXNode.application(pid: app.processIdentifier)
+                frame = node.windows.first?.frame
+            }
+            guard let frame else { throw .gone }
+            let (x, y, mapping) = try pixel(CGPoint(x: frame.midX, y: frame.midY))
+            return Resolved(action: .scroll, target: nil, says: "scroll") { [executor] in
+                executor.execute(.scroll(x: x, y: y, dx: right, dy: down), mapping: mapping)
+            }
+        case .open, .wait: throw .gone
+        }
+    }
+
+    private func press(_ node: AXNode, _ snapshot: ElementSnapshot) -> Resolved {
+        let target = ScreenReader.target(node)
+        return Resolved(action: .press, target: target, says: "press \(Self.name(target))") { [executor] in
+            executor.executeElement(.pressElement(n: 1), node: node, expected: snapshot, mapping: Self.mapping(snapshot))
+        }
+    }
+
+    private func find(_ id: String, in app: NSRunningApplication) throws(HandsError) -> ScreenReader.Known {
+        try find(id, in: app.processIdentifier)
+    }
+
+    private func find(_ id: String, in pid: pid_t) throws(HandsError) -> ScreenReader.Known {
+        guard let item = reader.element(id), item.node.pid == pid else { throw .unknown(id) }
+        if ElementCheck.changed(item.snapshot, ElementReader.snapshot(item.node)) != nil { throw .gone }
+        return item
+    }
+
+    private func pixel(_ point: CGPoint) throws(HandsError) -> (Int, Int, Mapping) {
+        guard let display = Displays.containing(point) else { throw .offScreen }
+        let mapping = ScreenReader.pixels(of: display)
+        guard let pixel = mapping.toShot(point.x, point.y) else { throw .offScreen }
+        return (pixel.x, pixel.y, mapping)
+    }
+
+    private static func mapping(_ snapshot: ElementSnapshot) -> Mapping {
+        let middle = CGPoint(x: snapshot.frame[0] + snapshot.frame[2] / 2, y: snapshot.frame[1] + snapshot.frame[3] / 2)
+        return ScreenReader.pixels(of: Displays.containing(middle) ?? Displays.main)
+    }
+
+    private static func name(_ target: ActionTarget?) -> String {
+        guard let name = target?.names.first else { return "something without a name" }
+        return "“\(name.count > 80 ? name.prefix(80) + "…" : name)”"
+    }
+
+    // MARK: Opening
+
+    private func open(_ what: String, show: Bool) async -> StepResult {
+        let context = AppContext(name: what, bundleID: nil)
+        if let refusal = await permit(.open(what), nil, context, says: "open \(what)") { return refusal }
+        executor.targetApp = nil
+        // An app that is off limits stays so under any name.
+        if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) { return .failed("not allowed: \(why).") }
+        executor.mode = show ? .drive : .background
+        defer { executor.mode = .background }
+        return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
+    }
+
+    // MARK: The person comes first
+
+    /// Work in an app waits while the person is using that same app.
+    private func waitForPerson(in app: NSRunningApplication) async -> StepResult? {
+        for _ in 0..<40 {
+            guard !isStopped else { return .failed("stopped: the person pressed Stop.") }
+            let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+            if Apps.frontmost?.processIdentifier != app.processIdentifier || idle > 0.8 { return nil }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return .failed("the person is using that app. Wait a little, then look again.")
+    }
+
+    private func watch() {
+        lastActive = .now
+        if !tapping { tapping = tap.start() }
+    }
+}
+
+public enum HandsError: LocalizedError, Equatable {
+    case needsAccessibility, gone, noFocus, notAField, offScreen
+    case unknown(String)
+    case offLimits(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .needsAccessibility: "skymac needs Accessibility permission. Ask the person to turn it on in System Settings."
+        case .gone: "that control has changed or is gone. Look again."
+        case .noFocus: "nothing has the cursor. Name a field."
+        case .notAField: "that is not a text field."
+        case .offScreen: "that point is not on a display."
+        case .unknown(let id): "there is no \(id) in that app. Look again and use an id from the result."
+        case .offLimits(let why): "not allowed: \(why)."
+        }
+    }
+}
+
+/// True for a click a person made with a mouse or trackpad, and not one any program sent.
+public enum RealClick {
+    public static func made(_ event: NSEvent?) -> Bool {
+        guard let event, [.leftMouseUp, .leftMouseDown].contains(event.type), let cg = event.cgEvent else { return false }
+        return !InjectedInput.isOurs(cg) && cg.getIntegerValueField(.eventSourceUnixProcessID) == 0
+            && cg.getIntegerValueField(.eventSourceStateID) == Int64(CGEventSourceStateID.hidSystemState.rawValue)
+    }
+}

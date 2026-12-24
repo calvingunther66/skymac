@@ -25,13 +25,15 @@ final class VoiceModel {
     var text = ""
     /// Recent loudness, oldest first, each from 0 to 1.
     private(set) var levels = [Double](repeating: 0, count: 5)
+    /// The microphone that sent nothing, if the Mac's own is used instead.
+    private(set) var silentMicrophone: String?
     /// Set while a pause is about to send the text.
     private(set) var sendingAt: Date?
 
     var sendsOnPause: Bool {
         didSet { UserDefaults.standard.set(sendsOnPause, forKey: "sendsOnPause") }
     }
-    var send: (Destination) -> Void = { _ in }
+    var send: () -> Void = {}
     var close: () -> Void = {}
     /// Closes the microphone and keeps the panel.
     var stopListening: () -> Void = {}
@@ -59,6 +61,7 @@ final class VoiceModel {
         case .ready:
             phase = .listening
             closeAfterSilence()
+        case .switched(let name): silentMicrophone = name
         case .level(let level):
             levels.removeFirst()
             levels.append(min(max(level, 0), 1))
@@ -115,7 +118,7 @@ final class VoiceModel {
     private func startCountdown() {
         cancelCountdown()
         sendingAt = .now.addingTimeInterval(Self.graceSeconds)
-        countdown = after(Self.grace) { $0.send(.chat) }
+        countdown = after(Self.grace) { $0.send() }
     }
 
     private func closeAfterSilence() {
