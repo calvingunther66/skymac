@@ -43,7 +43,7 @@ final class Agent {
         halt()
         hands.resume()
         current = request
-        if speaking { NSSound(named: "Tink")?.play() }
+        if speaking { voice.chime() }
         work = Task {
             let answer: String
             do { answer = try await self.answer(request) } catch {
@@ -51,7 +51,7 @@ final class Agent {
             }
             guard !Task.isCancelled else { return }
             current = nil
-            if speaking { voice.say(answer) }
+            if speaking, !ClaudeCode.isSilent(answer) { voice.say(answer) }
         }
     }
 
@@ -85,18 +85,4 @@ final class Agent {
         voice.quiet()
         if current != nil { current = nil }
     }
-}
-
-@MainActor
-final class Voice {
-    private let speaker = AVSpeechSynthesizer()
-
-    func say(_ text: String) {
-        // Marks that Claude was asked to leave out sound odd when read.
-        let plain = text.replacing(/[*_`#]+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !plain.isEmpty else { return }
-        speaker.speak(AVSpeechUtterance(string: plain))
-    }
-
-    func quiet() { speaker.stopSpeaking(at: .immediate) }
 }
