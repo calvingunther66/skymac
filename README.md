@@ -5,8 +5,8 @@ alternatives to OpenAI Skydive. You talk or type, Claude decides with everything
 you, and skymac does the work without taking your pointer away. Simple requests and an offline mode run on
 your own devices.
 
-**Status: stage 3 of 7.** You press the shortcut and speak. Claude Code does the task in the background with
-skymac's tools, and skymac speaks the answer. It asks with a card before anything is sent, deleted or paid
+**Status: stage 3 of 7.** You press the shortcut and speak. Claude Code (Haiku 5.5) does the task in the background
+with skymac's tools, and skymac speaks the answer, unless you only asked to open something. It asks with a card before anything is sent, deleted or paid
 for. The five projects are here as submodules, with a review of each and the merge plan.
 
 | Submodule | Upstream | Mostly | Role in skymac |
@@ -56,7 +56,8 @@ typed is not in it. Escape twice, or **Stop** in the menu bar, stops the work.
 
 The first launch shows which permissions skymac needs. Only you can grant them. They stay after a rebuild
 as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` picks another certificate.
-With Bluetooth headphones, skymac listens with the Mac's own microphone and changes nothing about playback.
+With Bluetooth headphones, skymac listens with the Mac's own microphone and answers through its own speakers, so
+AirPods can stay with the phone.
 The shortcut is ⌥⇧Space, or ⌃⇧Space while DeskDive is installed, since DeskDive uses the first.
 
 ## Licences

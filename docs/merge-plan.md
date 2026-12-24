@@ -198,6 +198,13 @@ stages 3 and 4, read "Claude Code".
 - AirPods were found to send only zeros at times, and AVAudioEngine then opened the Mac's microphone without any
   sound. So skymac prefers the Mac's own microphone over Bluetooth, opens it with a capture session, and moves on
   or says so if a microphone sends only zeros.
+- Reading a window runs away from the main thread, in one call per control, leaves out rows that are scrolled
+  away and stops after 3 s. Freefall's reader took 55 s for a mailbox with 1900 messages, and froze skymac's menu
+  and the answer for that time.
+- The model is Claude Haiku 5.5, to spare the user's plan. Of the user's claude.ai connectors only the Agent Hub loads,
+  through `allowedMcpServers`. All of them together made each request 270,000 tokens; it is now about 4,000.
+- Answers play on a named device, never Bluetooth, because a sound from the Mac pulls AirPods away from the phone.
+  Nothing is said when the request was only to open something.
 - A virtual display (`CGVirtualDisplay`, private) also worked: it held a test app's window out of sight, and
   Accessibility could press its button. This helps stage 7, with no Rust helper.
 
