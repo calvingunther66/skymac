@@ -5,9 +5,9 @@ alternatives to OpenAI Skydive. You talk or type, Claude decides with everything
 you, and skymac does the work without taking your pointer away. Simple requests and an offline mode run on
 your own devices.
 
-**Status: stage 1 of 7.** `Skymac.app` takes a spoken or typed request and opens it in the Claude app. It
-can also show where it would click, without clicking. It cannot control the Mac yet. The five projects are
-here as submodules, with a review of each and the merge plan.
+**Status: stage 3 of 7.** You press the shortcut and speak. Claude Code does the task in the background with
+skymac's tools, and skymac speaks the answer. It asks with a card before anything is sent, deleted or paid
+for. The five projects are here as submodules, with a review of each and the merge plan.
 
 | Submodule | Upstream | Mostly | Role in skymac |
 |---|---|---|---|
@@ -39,13 +39,20 @@ git add freefall && git commit
 
 ## Build and run
 
-Needs macOS 27, Xcode 27 and a free Apple Development certificate (Xcode > Settings > Accounts).
+Needs macOS 27, Xcode 27, a free Apple Development certificate (Xcode > Settings > Accounts) and
+[Claude Code](https://claude.com/claude-code), signed in.
 
 ```sh
 scripts/build-app.sh            # makes build/Skymac.app; --install puts it in ~/Applications
-scripts/test.sh                 # SKYMAC_SPEECH_TEST=1 adds a 15 s speech test
+scripts/test.sh                 # see below for the tests that need more
 open build/Skymac.app
 ```
+
+These settings add tests: `SKYMAC_SPEECH_TEST=1` (15 s of speech), `SKYMAC_LIVE_TEST=1` (acts on skymac's own
+test app, needs Accessibility for the terminal) and `SKYMAC_CLAUDE_TEST=1` (uses your Claude plan).
+
+skymac keeps a log of what it did in `~/Library/Application Support/io.github.calvingunther66.skymac/`. What was
+typed is not in it. Escape twice, or **Stop** in the menu bar, stops the work.
 
 The first launch shows which permissions skymac needs. Only you can grant them. They stay after a rebuild
 as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` picks another certificate.
