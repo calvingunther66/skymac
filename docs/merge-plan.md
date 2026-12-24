@@ -179,6 +179,10 @@ signing and one permissions screen.
 damages what is heard next and can hang, so skymac waits for the analyzer to settle by itself. DeskDive's
 `listen` has the same problem.
 
+macOS 27.4 shows the Accessibility permission as "System & App Protection Override". Apps are added there with +,
+and after one refusal macOS stops asking without saying so. Its settings also mention access to single apps
+(`kTCCServiceAccessibilityPerTarget`), which could suit skymac better than control of everything. Not looked into yet.
+
 ### 2. Broker and gate
 Action types, the merged risk rules, the approval card, takeover, Stop and the log.
 **Done when**, against freefall's fixture app, a fake brain that asks to press "Delete" is stopped whether it

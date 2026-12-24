@@ -21,7 +21,7 @@ enum Permission: String, CaseIterable, Identifiable {
     var reason: String {
         switch self {
         case .microphone: "To hear a request. Speech becomes text on this Mac and is not kept."
-        case .accessibility: "To find buttons and fields by name, and later to use them for you."
+        case .accessibility: "To find buttons and fields by name, and later to use them for you. macOS 27.4 lists it as System & App Protection Override."
         case .screenRecording: "To see what has no name on the screen. Nothing uses it yet."
         }
     }
@@ -43,8 +43,7 @@ enum Permission: String, CaseIterable, Identifiable {
     }
 
     /// Lets macOS ask, and opens System Settings when it will not. For Accessibility it
-    /// stays silent after one refusal and does not say so, so Settings always opens. The
-    /// request still matters: it puts skymac in the list there.
+    /// stays silent after one refusal and does not say so, so Settings always opens.
     @MainActor
     func request() async {
         switch self {
@@ -114,7 +113,7 @@ struct PermissionsView: View {
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text("In System Settings, turn on Skymac. If it is not in the list, drag it there from Finder. macOS may ask you to reopen skymac.")
+                Text("If macOS opens System Settings and Skymac is not in the list, click + there and choose it. macOS may ask you to reopen skymac.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
