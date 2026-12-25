@@ -67,7 +67,19 @@ public enum Verdict: Equatable, Sendable {
 /// Text on the screen can add a question and never removes one. What cannot be told
 /// apart from something risky asks.
 public enum Gate {
-    public static func judge(_ action: Action, on target: ActionTarget?, in app: AppContext) -> Verdict {
+    /// `knowsHistory`: the brain has read the screen history in this conversation. A web page
+    /// could have told it to pass that on, so text that goes to the web asks first.
+    public static func judge(_ action: Action, on target: ActionTarget?, in app: AppContext, knowsHistory: Bool = false) -> Verdict {
+        let verdict = judge(action, target, app)
+        guard knowsHistory, verdict == .allow else { return verdict }
+        switch action {
+        case .open(let what) where carriesText(what): return .ask("the address could carry something from your screen history")
+        case .type where target?.isInWebPage == true: return .ask("it types into a web page after reading your screen history")
+        default: return verdict
+        }
+    }
+
+    private static func judge(_ action: Action, _ target: ActionTarget?, _ app: AppContext) -> Verdict {
         if case .open(let what) = action { return open(what) }
         if let why = offLimits(app) { return .deny(why) }
         switch action {
@@ -93,6 +105,12 @@ public enum Gate {
         }
         if secrets.contains(where: { id.hasPrefix($0) }) { return "password managers are off limits" }
         return nil
+    }
+
+    /// Password managers and macOS's own prompts. Not even their past is for a brain.
+    public static func holdsSecrets(_ bundleID: String) -> Bool {
+        let id = bundleID.lowercased()
+        return systemPrompts.contains(id) || secrets.contains { id.hasPrefix($0) }
     }
 
     // MARK: Pressing
@@ -208,6 +226,12 @@ public enum Gate {
         if parts.user != nil || parts.password != nil { return .ask("the address holds a sign-in") }
         return (parts.percentEncodedQuery?.count ?? 0) + (parts.percentEncodedFragment?.count ?? 0) > 200
             ? .ask("the address carries a lot of text") : .allow
+    }
+
+    /// More than the address of a site and a short path.
+    private static func carriesText(_ what: String) -> Bool {
+        guard let parts = URLComponents(string: what.trimmingCharacters(in: .whitespacesAndNewlines)), let host = parts.host else { return false }
+        return parts.percentEncodedQuery?.isEmpty == false || parts.percentEncodedFragment?.isEmpty == false || parts.percentEncodedPath.count > 40 || host.count > 40
     }
 
     // MARK: Lists

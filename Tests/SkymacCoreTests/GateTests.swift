@@ -118,6 +118,20 @@ import Testing
         #expect(asks(Gate.judge(.keys(["return"]), on: field(role: "AXTextArea"), in: terminal)))
     }
 
+    @Test func keepsHistoryOffTheWeb() {
+        let web = ActionTarget(role: "AXTextField", names: ["Search"], isInWebPage: true)
+        let note = ActionTarget(role: "AXTextArea", names: ["Note"])
+        #expect(Gate.judge(.type("a"), on: web, in: notes) == .allow)
+        #expect(asks(Gate.judge(.type("a"), on: web, in: notes, knowsHistory: true)))
+        #expect(Gate.judge(.type("a"), on: note, in: notes, knowsHistory: true) == .allow)
+        #expect(asks(Gate.judge(.open("https://example.com/?q=1234"), on: nil, in: notes, knowsHistory: true)))
+        #expect(asks(Gate.judge(.open("https://1234." + String(repeating: "x", count: 40) + ".com"), on: nil, in: notes, knowsHistory: true)))
+        #expect(Gate.judge(.open("https://example.com/inbox"), on: nil, in: notes, knowsHistory: true) == .allow)
+        #expect(Gate.judge(.open("Mail"), on: nil, in: notes, knowsHistory: true) == .allow)
+        let secret = ActionTarget(role: "AXSecureTextField", names: ["Password"], isSecure: true, isInWebPage: true)
+        #expect(Gate.judge(.type("a"), on: secret, in: notes, knowsHistory: true) == .deny("password fields are for the person"))
+    }
+
     @Test func opening() {
         #expect(Gate.judge(.open("Mail"), on: nil, in: notes) == .allow)
         #expect(Gate.judge(.open("https://example.com/a?b=c"), on: nil, in: notes) == .allow)

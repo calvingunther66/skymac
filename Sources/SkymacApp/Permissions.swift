@@ -6,7 +6,7 @@ import SwiftUI
 /// What macOS has to allow. Only a person can answer its questions: skymac asks,
 /// and never clicks a prompt or a switch itself.
 enum Permission: String, CaseIterable, Identifiable {
-    case microphone, accessibility, screenRecording
+    case microphone, accessibility, screenRecording, inputMonitoring
 
     var id: Self { self }
 
@@ -15,6 +15,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .microphone: "Microphone"
         case .accessibility: "Accessibility"
         case .screenRecording: "Screen Recording"
+        case .inputMonitoring: "Input Monitoring"
         }
     }
 
@@ -22,7 +23,8 @@ enum Permission: String, CaseIterable, Identifiable {
         switch self {
         case .microphone: "To hear a request. Speech becomes text on this Mac and is not kept."
         case .accessibility: "To find buttons and fields by name, and later to use them for you. macOS 27.4 lists it as System & App Protection Override."
-        case .screenRecording: "To see what has no name on the screen. Nothing uses it yet."
+        case .screenRecording: "To record your screen on this Mac, so that you can go back to it and show Claude how something is done."
+        case .inputMonitoring: "To record where you click and which shortcuts you press. What you type is never recorded, only how much."
         }
     }
 
@@ -31,6 +33,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .microphone: "mic"
         case .accessibility: "accessibility"
         case .screenRecording: "rectangle.dashed.badge.record"
+        case .inputMonitoring: "cursorarrow.click"
         }
     }
 
@@ -39,6 +42,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .microphone: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         case .accessibility: AXIsProcessTrusted()
         case .screenRecording: CGPreflightScreenCaptureAccess()
+        case .inputMonitoring: CGPreflightListenEventAccess()
         }
     }
 
@@ -59,6 +63,8 @@ enum Permission: String, CaseIterable, Identifiable {
             if !isGranted { openSettings() }
         case .screenRecording:
             if !CGRequestScreenCaptureAccess() { openSettings() }
+        case .inputMonitoring:
+            if !CGRequestListenEventAccess() { openSettings() }
         }
     }
 
@@ -69,6 +75,7 @@ enum Permission: String, CaseIterable, Identifiable {
             case .microphone: "Privacy_Microphone"
             case .accessibility: "Privacy_Accessibility"
             case .screenRecording: "Privacy_ScreenCapture"
+            case .inputMonitoring: "Privacy_ListenEvent"
             }
         NSWorkspace.shared.open(
             URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)

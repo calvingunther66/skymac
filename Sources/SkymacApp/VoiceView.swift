@@ -65,13 +65,15 @@ struct VoiceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 16) {
-                LevelBars(levels: model.levels, active: model.phase == .listening)
-                    .padding(.top, 2)
+                SkyCursor(state: cursor, cell: 3, level: model.levels.last ?? 0)
+                    // The words beside it say the same.
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     if model.phase == .typing { field } else { words }
                     Text(status)
                         .font(.system(size: 13))
                         .foregroundStyle(.primary.opacity(0.65))
+                    if model.phase == .downloading { SkyShimmer(isActive: true).padding(.top, 4) }
                 }
                 closeButton
             }
@@ -83,6 +85,15 @@ struct VoiceView: View {
         .animation(.smooth(duration: 0.18), value: model.phase)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("skymac voice")
+    }
+
+    private var cursor: SkyState {
+        switch model.phase {
+        case .listening: .listening
+        case .starting, .downloading: .thinking
+        case .typing, .finished: model.isTeaching ? .watching : .idle
+        case .failed: .stopped
+        }
     }
 
     private var words: some View {
@@ -119,7 +130,7 @@ struct VoiceView: View {
         switch model.phase {
         case .starting: "Starting…"
         case .downloading: "Getting the speech model…"
-        case .listening, .typing: "What should I do?"
+        case .listening, .typing: model.isTeaching ? "Done showing me?" : "What should I do?"
         case .finished: "Stopped listening"
         case .failed(.microphone): "skymac can’t hear you"
         case .failed(.claudeMissing): "Claude Code isn’t installed"
@@ -185,33 +196,6 @@ struct VoiceView: View {
                 .help("Do this in the background (Return)")
             }
         }
-    }
-}
-
-/// Five bars that follow the voice. They rest as dots.
-private struct LevelBars: View {
-    let levels: [Double]
-    let active: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    /// The newest sample is in the middle, so the bars move outward from it.
-    private var heights: [Double] {
-        guard active else { return [0, 0, 0, 0, 0] }
-        let newest = levels.reversed().map { $0 }
-        return [newest[2], newest[1], newest[0], newest[1], newest[2]]
-    }
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(heights.enumerated()), id: \.offset) { _, level in
-                Capsule()
-                    .fill(active ? Color.agent : Color.secondary.opacity(0.5))
-                    .frame(width: 4, height: 4 + 24 * (reduceMotion ? min(level, 0.4) : level))
-            }
-        }
-        .frame(width: 32, height: 28)
-        .animation(.linear(duration: 0.08), value: levels)
-        .accessibilityHidden(true)
     }
 }
 

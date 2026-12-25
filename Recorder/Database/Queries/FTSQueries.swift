@@ -1,0 +1,548 @@
+import Foundation
+import SQLCipher
+import RecorderShared
+
+/// CRUD operations for FTS5 search tables (Rewind-compatible)
+/// Handles searchRanking (FTS5), searchRanking_content, and doc_segment tables
+///
+/// Rewind-compatible FTS Pattern:
+/// 1. INSERT INTO searchRanking (text, otherText, title) → FTS auto-indexes, get rowid
+/// 2. SQLite populates searchRanking_content shadow rows with the same rowid
+/// 3. INSERT INTO doc_segment (docid, segmentId, frameId)
+enum FTSQueries {
+
+    // MARK: - Insert FTS Content
+
+    /// Insert OCR text into searchRanking (FTS) and return the docid.
+    /// This matches Rewind's pattern where FTS table auto-indexes on insert
+    ///
+    /// - Parameters:
+    ///   - db: Database connection
+    ///   - mainText: Main OCR text - concatenated text from all nodes
+    ///   - chromeText: UI chrome text - status bar, menu bar text (optional)
+    ///   - windowTitle: Window title - from app metadata
+    /// - Returns: The docid (rowid) of the inserted content
+    static func insertContent(
+        db: OpaquePointer,
+        mainText: String,
+        chromeText: String?,
+        windowTitle: String?
+    ) throws -> Int64 {
+        // Insert into FTS table - auto-indexes and populates searchRanking_content shadow table
+        let sql = """
+            INSERT INTO searchRanking (text, otherText, title)
+            VALUES (?, ?, ?);
+            """
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            let errorMessage = String(cString: sqlite3_errmsg(db))
+            Log.error(
+                "[FTSQueries] Failed to prepare searchRanking insert: \(errorMessage). Runtime: \(SQLiteRuntimeDiagnostics.summary(db: db))",
+                category: .database
+            )
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: errorMessage
+            )
+        }
+
+        sqlite3_bind_text(statement, 1, mainText, -1, SQLITE_TRANSIENT)
+        bindTextOrNull(statement, 2, chromeText)
+        bindTextOrNull(statement, 3, windowTitle)
+
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            let errorMessage = String(cString: sqlite3_errmsg(db))
+            Log.error(
+                "[FTSQueries] Failed to execute searchRanking insert: \(errorMessage). Runtime: \(SQLiteRuntimeDiagnostics.summary(db: db))",
+                category: .database
+            )
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: errorMessage
+            )
+        }
+
+        return sqlite3_last_insert_rowid(db)
+    }
+
+    // MARK: - Insert doc_segment Junction
+
+    /// Insert junction record linking FTS document to frame and segment
+    /// This enables the join: searchRanking → doc_segment → frame → node
+    ///
+    /// - Parameters:
+    ///   - db: Database connection
+    ///   - docid: The docid from insertContent()
+    ///   - segmentId: The segment ID (app focus session)
+    ///   - frameId: The frame ID (can be nil for audio-only segments)
+    static func insertDocSegment(
+        db: OpaquePointer,
+        docid: Int64,
+        segmentId: Int64,
+        frameId: Int64?
+    ) throws {
+        let sql = """
+            INSERT INTO doc_segment (docid, segmentId, frameId)
+            VALUES (?, ?, ?);
+            """
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        sqlite3_bind_int64(statement, 1, docid)
+        sqlite3_bind_int64(statement, 2, segmentId)
+
+        if let frameId = frameId {
+            sqlite3_bind_int64(statement, 3, frameId)
+        } else {
+            sqlite3_bind_null(statement, 3)
+        }
+
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+    }
+
+    // MARK: - Combined Insert (Convenience)
+
+    /// Insert FTS content and doc_segment junction in one call
+    /// This is the main entry point for indexing OCR text
+    ///
+    /// - Parameters:
+    ///   - db: Database connection
+    ///   - mainText: Main OCR text (concatenated from all nodes)
+    ///   - chromeText: UI chrome text (optional)
+    ///   - windowTitle: Window title
+    ///   - segmentId: Segment ID for the app session
+    ///   - frameId: Frame ID for the screenshot
+    /// - Returns: The docid for reference by nodes
+    static func indexFrame(
+        db: OpaquePointer,
+        mainText: String,
+        chromeText: String?,
+        windowTitle: String?,
+        segmentId: Int64,
+        frameId: Int64
+    ) throws -> Int64 {
+        if try getDocidForFrame(db: db, frameId: frameId) != nil {
+            try deleteForFrame(db: db, frameId: frameId)
+        }
+
+        // Step 1: Insert into searchRanking (and its shadow content row)
+        let docid = try insertContent(
+            db: db,
+            mainText: mainText,
+            chromeText: chromeText,
+            windowTitle: windowTitle
+        )
+
+        // Step 2: Insert junction record
+        try insertDocSegment(
+            db: db,
+            docid: docid,
+            segmentId: segmentId,
+            frameId: frameId
+        )
+
+        return docid
+    }
+
+    // MARK: - Select
+
+    /// Get indexed content by docid
+    static func getContent(db: OpaquePointer, docid: Int64) throws -> (mainText: String, chromeText: String?, windowTitle: String?)? {
+        let sql = """
+            SELECT c0, c1, c2
+            FROM searchRanking_content
+            WHERE id = ?;
+            """
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        sqlite3_bind_int64(statement, 1, docid)
+
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            return nil
+        }
+
+        let mainText = getTextOrEmpty(statement!, 0)
+        let chromeText = getTextOrNil(statement!, 1)
+        let windowTitle = getTextOrNil(statement!, 2)
+
+        return (mainText, chromeText, windowTitle)
+    }
+
+    /// Get docid for a frame
+    static func getDocidForFrame(db: OpaquePointer, frameId: Int64) throws -> Int64? {
+        let sql = """
+            SELECT MAX(docid)
+            FROM doc_segment
+            WHERE frameId = ?;
+            """
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        sqlite3_bind_int64(statement, 1, frameId)
+
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            return nil
+        }
+
+        guard sqlite3_column_type(statement, 0) != SQLITE_NULL else {
+            return nil
+        }
+
+        return sqlite3_column_int64(statement, 0)
+    }
+
+    /// Get all docids currently associated with a frame.
+    static func getDocidsForFrame(db: OpaquePointer, frameId: Int64) throws -> [Int64] {
+        let sql = """
+            SELECT DISTINCT docid
+            FROM doc_segment
+            WHERE frameId = ?
+            ORDER BY docid ASC;
+            """
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        sqlite3_bind_int64(statement, 1, frameId)
+
+        var docids: [Int64] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            docids.append(sqlite3_column_int64(statement, 0))
+        }
+        return docids
+    }
+
+    // MARK: - Delete
+
+    /// Delete FTS content and associated doc_segment records for a batch of frames in one pass.
+    /// Semantically equivalent to calling `deleteForFrame` once per ID, but issues a constant
+    /// number of SQL statements (one `IN (...)` delete + one orphan check + one orphan delete)
+    /// instead of one prepare/bind/step round trip per frame and per docid.
+    static func deleteForFrames(db: OpaquePointer, frameIds: [Int64]) throws {
+        guard !frameIds.isEmpty else { return }
+
+        let docids = try getDocidsForFrames(db: db, frameIds: frameIds)
+        guard !docids.isEmpty else {
+            return // Nothing to delete
+        }
+
+        // Delete from doc_segment for all frames in this batch in one statement.
+        let framePlaceholders = frameIds.map { _ in "?" }.joined(separator: ",")
+        let deleteJunctionSQL = "DELETE FROM doc_segment WHERE frameId IN (\(framePlaceholders));"
+        var junctionStatement: OpaquePointer?
+        defer {
+            sqlite3_finalize(junctionStatement)
+        }
+
+        guard sqlite3_prepare_v2(db, deleteJunctionSQL, -1, &junctionStatement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: deleteJunctionSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        for (index, frameId) in frameIds.enumerated() {
+            sqlite3_bind_int64(junctionStatement, Int32(index + 1), frameId)
+        }
+
+        guard sqlite3_step(junctionStatement) == SQLITE_DONE else {
+            throw DatabaseError.queryFailed(
+                query: deleteJunctionSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        // A docid can still be referenced by doc_segment rows belonging to frames outside
+        // this batch, so only delete searchRanking rows that are now fully orphaned.
+        let docidPlaceholders = docids.map { _ in "?" }.joined(separator: ",")
+        let stillReferencedSQL = """
+            SELECT DISTINCT docid FROM doc_segment WHERE docid IN (\(docidPlaceholders));
+            """
+        var referencedStatement: OpaquePointer?
+        defer {
+            sqlite3_finalize(referencedStatement)
+        }
+
+        guard sqlite3_prepare_v2(db, stillReferencedSQL, -1, &referencedStatement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: stillReferencedSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        for (index, docid) in docids.enumerated() {
+            sqlite3_bind_int64(referencedStatement, Int32(index + 1), docid)
+        }
+
+        var stillReferenced = Set<Int64>()
+        while sqlite3_step(referencedStatement) == SQLITE_ROW {
+            stillReferenced.insert(sqlite3_column_int64(referencedStatement, 0))
+        }
+
+        let orphanedDocids = docids.filter { !stillReferenced.contains($0) }
+        guard !orphanedDocids.isEmpty else {
+            return
+        }
+
+        let orphanPlaceholders = orphanedDocids.map { _ in "?" }.joined(separator: ",")
+        let deleteContentSQL = "DELETE FROM searchRanking WHERE rowid IN (\(orphanPlaceholders));"
+        var contentStatement: OpaquePointer?
+        defer {
+            sqlite3_finalize(contentStatement)
+        }
+
+        guard sqlite3_prepare_v2(db, deleteContentSQL, -1, &contentStatement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: deleteContentSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        for (index, docid) in orphanedDocids.enumerated() {
+            sqlite3_bind_int64(contentStatement, Int32(index + 1), docid)
+        }
+
+        guard sqlite3_step(contentStatement) == SQLITE_DONE else {
+            throw DatabaseError.queryFailed(
+                query: deleteContentSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+    }
+
+    /// Get all docids currently associated with a batch of frames.
+    private static func getDocidsForFrames(db: OpaquePointer, frameIds: [Int64]) throws -> [Int64] {
+        guard !frameIds.isEmpty else { return [] }
+
+        let placeholders = frameIds.map { _ in "?" }.joined(separator: ",")
+        let sql = """
+            SELECT DISTINCT docid
+            FROM doc_segment
+            WHERE frameId IN (\(placeholders))
+            ORDER BY docid ASC;
+            """
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        for (index, frameId) in frameIds.enumerated() {
+            sqlite3_bind_int64(statement, Int32(index + 1), frameId)
+        }
+
+        var docids: [Int64] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            docids.append(sqlite3_column_int64(statement, 0))
+        }
+        return docids
+    }
+
+    /// Delete FTS content and associated doc_segment records for a frame
+    static func deleteForFrame(db: OpaquePointer, frameId: Int64) throws {
+        let docids = try getDocidsForFrame(db: db, frameId: frameId)
+        guard !docids.isEmpty else {
+            return // Nothing to delete
+        }
+
+        // Delete from doc_segment
+        let deleteJunctionSQL = "DELETE FROM doc_segment WHERE frameId = ?;"
+        var junctionStatement: OpaquePointer?
+        defer {
+            sqlite3_finalize(junctionStatement)
+        }
+
+        guard sqlite3_prepare_v2(db, deleteJunctionSQL, -1, &junctionStatement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: deleteJunctionSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        sqlite3_bind_int64(junctionStatement, 1, frameId)
+
+        guard sqlite3_step(junctionStatement) == SQLITE_DONE else {
+            throw DatabaseError.queryFailed(
+                query: deleteJunctionSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        // Delete from searchRanking (FTS virtual table) only if the docid is now orphaned.
+        let deleteContentSQL = "DELETE FROM searchRanking WHERE rowid = ?;"
+        var contentStatement: OpaquePointer?
+        defer {
+            sqlite3_finalize(contentStatement)
+        }
+
+        guard sqlite3_prepare_v2(db, deleteContentSQL, -1, &contentStatement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: deleteContentSQL,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        for docid in docids {
+            let stillReferencedSQL = """
+                SELECT 1
+                FROM doc_segment
+                WHERE docid = ?
+                LIMIT 1;
+                """
+            var referencedStatement: OpaquePointer?
+            defer {
+                sqlite3_finalize(referencedStatement)
+            }
+
+            guard sqlite3_prepare_v2(db, stillReferencedSQL, -1, &referencedStatement, nil) == SQLITE_OK else {
+                throw DatabaseError.queryFailed(
+                    query: stillReferencedSQL,
+                    underlying: String(cString: sqlite3_errmsg(db))
+                )
+            }
+
+            sqlite3_bind_int64(referencedStatement, 1, docid)
+            if sqlite3_step(referencedStatement) == SQLITE_ROW {
+                continue
+            }
+
+            sqlite3_bind_int64(contentStatement, 1, docid)
+            guard sqlite3_step(contentStatement) == SQLITE_DONE else {
+                throw DatabaseError.queryFailed(
+                    query: deleteContentSQL,
+                    underlying: String(cString: sqlite3_errmsg(db))
+                )
+            }
+
+            sqlite3_reset(contentStatement)
+            sqlite3_clear_bindings(contentStatement)
+        }
+    }
+
+    // MARK: - Statistics
+
+    static func getContentCount(db: OpaquePointer) throws -> Int {
+        let sql = "SELECT COUNT(*) FROM searchRanking;"
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            return 0
+        }
+
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    static func getDocSegmentCount(db: OpaquePointer) throws -> Int {
+        let sql = "SELECT COUNT(*) FROM doc_segment;"
+
+        var statement: OpaquePointer?
+        defer {
+            sqlite3_finalize(statement)
+        }
+
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(
+                query: sql,
+                underlying: String(cString: sqlite3_errmsg(db))
+            )
+        }
+
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            return 0
+        }
+
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
+    // MARK: - Helpers
+
+    private static func bindTextOrNull(_ statement: OpaquePointer?, _ index: Int32, _ value: String?) {
+        if let value = value {
+            sqlite3_bind_text(statement, index, value, -1, SQLITE_TRANSIENT)
+        } else {
+            sqlite3_bind_null(statement, index)
+        }
+    }
+
+    private static func getTextOrNil(_ statement: OpaquePointer, _ index: Int32) -> String? {
+        guard let text = sqlite3_column_text(statement, index) else {
+            return nil
+        }
+        return String(cString: text)
+    }
+
+    private static func getTextOrEmpty(_ statement: OpaquePointer, _ index: Int32) -> String {
+        guard let text = sqlite3_column_text(statement, index) else {
+            return ""
+        }
+        return String(cString: text)
+    }
+}

@@ -25,6 +25,8 @@ final class VoiceModel {
     var text = ""
     /// Recent loudness, oldest first, each from 0 to 1.
     private(set) var levels = [Double](repeating: 0, count: 5)
+    /// The person is showing skymac something.
+    var isTeaching = false
     /// The microphone that sent nothing, if the Mac's own is used instead.
     private(set) var silentMicrophone: String?
     /// Set while a pause is about to send the text.

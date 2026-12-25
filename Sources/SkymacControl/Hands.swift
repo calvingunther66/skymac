@@ -22,6 +22,12 @@ public struct Question: Equatable, Sendable {
     public let app: String
     public let what: String
     public let why: String
+    /// Shown in full, for something long that they agree to, such as a skill.
+    public let detail: String?
+
+    public init(app: String, what: String, why: String, detail: String? = nil) {
+        (self.app, self.what, self.why, self.detail) = (app, what, why, detail)
+    }
 }
 
 public enum StepResult: Equatable, Sendable {
@@ -50,6 +56,10 @@ public final class Hands {
     /// Set by Stop, and only cleared by the person.
     public private(set) var isStopped = false
     public var onStop: () -> Void = {}
+    /// Just before a press or typing: where, on what and in which app. For the pointer that shows it.
+    public var onAim: @MainActor (CGRect, String, pid_t) async -> Void = { _, _, _ in }
+    /// The brain has read the screen history in this conversation. See `Gate.judge`.
+    public var knowsHistory = false
 
     public init(log: ActionLog, approve: @escaping Approver) {
         self.log = log
@@ -114,6 +124,7 @@ public final class Hands {
         let target: ActionTarget?
         /// For the card and the log. Typed text is not in the log.
         let says: String
+        var frame: CGRect?
         let perform: @MainActor () -> ExecOutcome
     }
 
@@ -133,6 +144,8 @@ public final class Hands {
         let context = Self.context(app)
         if let refusal = await permit(resolved.action, resolved.target, context, says: resolved.says) { return refusal }
         if let busy = await waitForPerson(in: app) { return busy }
+        if let frame = resolved.frame { await onAim(frame, Self.name(resolved.target), app.processIdentifier) }
+        guard !isStopped else { return .failed("stopped: the person pressed Stop.") }
 
         // The person took time to answer, or typed: it must still be the same thing.
         let now: Resolved
@@ -147,7 +160,7 @@ public final class Hands {
 
     /// Nil when it may go ahead.
     private func permit(_ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String) async -> StepResult? {
-        switch Gate.judge(action, on: target, in: app) {
+        switch Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory) {
         case .allow: return nil
         case .deny(let why):
             log.write(app: app.name, step: says, verdict: "denied", detail: why)
@@ -205,7 +218,7 @@ public final class Hands {
             guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
             let target = ScreenReader.target(node)
             let shown = text.count > 200 ? text.prefix(200) + "…" : text
-            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))") { [executor] in
+            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot)) { [executor] in
                 let mapping = Self.mapping(snapshot)
                 if replacing {
                     let focus = executor.executeElement(.focusElement(n: 1), node: node, expected: snapshot, mapping: mapping)
@@ -238,7 +251,7 @@ public final class Hands {
 
     private func press(_ node: AXNode, _ snapshot: ElementSnapshot) -> Resolved {
         let target = ScreenReader.target(node)
-        return Resolved(action: .press, target: target, says: "press \(Self.name(target))") { [executor] in
+        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot)) { [executor] in
             executor.executeElement(.pressElement(n: 1), node: node, expected: snapshot, mapping: Self.mapping(snapshot))
         }
     }
@@ -258,6 +271,10 @@ public final class Hands {
         let mapping = ScreenReader.pixels(of: display)
         guard let pixel = mapping.toShot(point.x, point.y) else { throw .offScreen }
         return (pixel.x, pixel.y, mapping)
+    }
+
+    private static func frame(_ snapshot: ElementSnapshot) -> CGRect {
+        CGRect(x: snapshot.frame[0], y: snapshot.frame[1], width: snapshot.frame[2], height: snapshot.frame[3])
     }
 
     private static func mapping(_ snapshot: ElementSnapshot) -> Mapping {

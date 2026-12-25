@@ -106,6 +106,7 @@ Few tools with clear errors work better than many. Keep the DeskDive fork's serv
 | Speech to text | skyfall `AppleSpeechEngine`, `MicSource`, `ReplyEcho`; deskdive `apple.swift` | Link | On-device, no extra download, echo cancelling |
 | On-device model, Mac | skyfall `SkyfallLiteRT`, `FfiModel` | Link, optional | Runs on the Neural Engine |
 | On-device model, iPhone | opencode fork `packages/iphone` | Copy `PhoneKit`; port `usbmux.ts` | Built and measured on this hardware |
+| Screen history, clicks, skills | The recorder Retrace, all of it | Moved into `Recorder/` | Already records, reads text and hides private things |
 | Hidden display | AutoCua `Mac_CUA.rs` and its input code | Signed helper; input ported to Swift | Nothing else offers this |
 | Other hosted models | freefall Python brain | Optional, later | Wide provider support, but adds a Python runtime |
 
@@ -149,9 +150,11 @@ skymac/
     SkymacCore/       action, element and policy types; the gate (no AppKit)
     SkymacControl/    broker, approvals, takeover; wraps FreefallClient
     SkymacSenses/     element store, OCR, speech; wraps Skyfall modules
+    SkymacMemory/     screen history for Claude, demonstrations, skills; only reads
     SkymacModels/     the model contract; Gemma on Mac, iPhone link, local socket
     SkymacMCP/        server for Claude; connect and disconnect
     SkymacApp/        voice panel, cards, pointer, setup, settings
+  Recorder/           records the screen and shows it: capture, text, storage, search, windows
   phone/              PhoneKit and the iPhone app
   helpers/screen/     hidden display helper (Rust, from AutoCua)
   bench/              the same tasks for every brain
@@ -226,6 +229,23 @@ while the person uses that same app. A second running copy of an app under the s
 The MCP server and `connect`. `look` and single-step `act` first, then steps in one call.
 **Done when** Claude finishes a multi-step task in the background while you use the pointer elsewhere, in
 fewer calls than DeskDive needs for the same task. Then switch daily use from DeskDive to skymac.
+
+### 3b. Memory and skills
+Added on 2026-12-24. The recorder keeps the screen, its text and, since a fix for stalled lookups, clicks. skymac turns that into three tools:
+`recall`, `learn` and `skill`.
+**Done when** a task shown once, with real clicks, becomes a skill that Claude then follows on its own.
+
+*As built:*
+- The recorder was Retrace, a separate app for the first day. It is now part of skymac: one app, one menu, one set of permissions. Its code is in `Recorder/`,
+  and it uses the history that was already there.
+- What Claude asks for goes through `SkymacMemory`, which opens the database read-only for one question at a time and never runs migrations.
+- A demonstration is a time range. Clicks become "click button “New invoice”" with the app and window, and typing becomes a count, which Claude names as an input.
+  Without clicks, only the windows are known, and Claude is told to say so.
+- Skills are `SKILL.md` files. One is kept only after a real click on a card that shows all of it: hostile text on a screen could otherwise write lasting instructions.
+- History raises the stakes of a leak, so after Claude has read it, the gate asks before text goes to the web, for the rest of that conversation. Web search
+  and messages in other apps keep their usual rules.
+- skymac says so when pictures arrive and clicks do not. Click recording had been broken for two months without a sign.
+- Clicks with their screens are also the training data for stage 6: `skymac-history export` writes them. They are the person's own steps, not Claude's.
 
 ### 4. Quick requests and conversation
 Skyfall's rules in front of Claude, plus `listen` and `say`.
