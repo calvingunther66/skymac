@@ -3,6 +3,7 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 import RecorderShared
+import os
 
 /// Gathers display geometry, the window under the pointer and accessibility context for an input
 /// event.
@@ -66,15 +67,24 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
         var hitElement: AXUIElement?
 
         if let point {
-            window = Self.windowUnderPoint(point)
-            if let window, Self.isOwnProcess(window.pid) {
-                return ownAppContext(base: context, window: window, point: point)
+            let target = Self.clickTarget(at: point, in: Self.windows(), ownWindowTakesClick: Self.ownWindowTakesClick)
+            var inspected: pid_t?
+            switch target {
+            case .ownApp(let own):
+                return ownAppContext(base: context, window: own, point: point)
+            case .window(let hit):
+                window = hit
+                inspected = hit.pid
+                appElement = limited(AXUIElementCreateApplication(hit.pid))
+            case .chrome(let pid):
+                // The menu bar, a menu or the Dock: something to click, but no window to name.
+                inspected = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
             }
-            if let window {
-                appElement = limited(AXUIElementCreateApplication(window.pid))
-            }
-            if trusted {
-                let result = hitTest(point: point, appElement: appElement)
+            if trusted, let inspected, !Self.isOwnProcess(inspected) {
+                let result = hitTest(point: point, appElement: appElement ?? limited(AXUIElementCreateApplication(inspected)))
+                if let element = result.element, Self.isOwnElement(element) {
+                    return ownAppContext(base: context, window: nil, point: point)
+                }
                 context.axAvailable = result.available
                 hitElement = result.element
             }
@@ -162,6 +172,13 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
         pid == ProcessInfo.processInfo.processIdentifier
     }
 
+    /// Another app can hand out an element of ours, such as our item in the menu bar. Reading one runs
+    /// AppKit and SwiftUI on this queue, which can lock up for good and take the main thread with it.
+    static func isOwnElement(_ element: AXUIElement) -> Bool {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(element, &pid) == .success && isOwnProcess(pid)
+    }
+
     /// Geometry only: enough to describe where the event was, with no accessibility traffic.
     private func ownAppContext(base: InputContext, window: WindowHit?, point: CGPoint?) -> InputContext {
         var context = base
@@ -211,15 +228,55 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
         let ownerName: String
         let title: String?
         let frame: CGRect?
+        var layer = 0
     }
 
-    /// First on-screen layer-0 window, front to back, containing `point`.
-    static func windowUnderPoint(_ point: CGPoint) -> WindowHit? {
-        windows().first { ($0.frame?.contains(point)) ?? false }
+    enum ClickTarget {
+        case ownApp(WindowHit)
+        case window(WindowHit)
+        /// No ordinary window is there. The process that owns what is, or nil for the frontmost app's menu bar.
+        case chrome(pid_t?)
+    }
+
+    /// What a click at `point` reaches. `windows` go from front to back, in every layer.
+    ///
+    /// Our own windows count in every layer, since the timeline and the panels float above the others.
+    /// The system-wide hit test is never used: it answers with our own elements too.
+    static func clickTarget(
+        at point: CGPoint,
+        in windows: [WindowHit],
+        ownWindowTakesClick: (CGPoint) -> Bool
+    ) -> ClickTarget {
+        let hits = windows.filter { $0.frame?.contains(point) ?? false }
+        let ordinary = hits.firstIndex { $0.layer == 0 }
+        let above = hits[..<(ordinary ?? hits.endIndex)]
+        // Some of our windows let clicks through, such as the pointer that shows where Claude works.
+        if let own = above.first(where: { isOwnProcess($0.pid) }), ownWindowTakesClick(point) {
+            return .ownApp(own)
+        }
+        if let ordinary {
+            return isOwnProcess(hits[ordinary].pid) ? .ownApp(hits[ordinary]) : .window(hits[ordinary])
+        }
+        return .chrome(above.first { !isOwnProcess($0.pid) && $0.ownerName != "Window Server" }?.pid)
+    }
+
+    /// Asks AppKit, on the main thread, whether one of our windows gets a click there. Without an answer in
+    /// time it is taken to be ours, so nothing is inspected.
+    private static func ownWindowTakesClick(at point: CGPoint) -> Bool {
+        let answer = OSAllocatedUnfairLock(initialState: true)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async {
+            let flipped = NSPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
+            let number = NSWindow.windowNumber(at: flipped, belowWindowWithWindowNumber: 0)
+            let isOurs = NSApplication.shared.window(withWindowNumber: number) != nil
+            answer.withLock { $0 = isOurs }
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 0.2) == .timedOut ? true : answer.withLock { $0 }
     }
 
     static func topWindow(ofPID pid: pid_t) -> WindowHit? {
-        windows().first { $0.pid == pid }
+        windows().first { $0.layer == 0 && $0.pid == pid }
     }
 
     private static func windows() -> [WindowHit] {
@@ -232,8 +289,7 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
 
         var hits: [WindowHit] = []
         for info in list {
-            guard (info[kCGWindowLayer as String] as? Int ?? 0) == 0,
-                  (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
+            guard (info[kCGWindowAlpha as String] as? Double ?? 0) > 0,
                   let pid = info[kCGWindowOwnerPID as String] as? pid_t,
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let x = bounds["X"] as? CGFloat,
@@ -248,7 +304,8 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
                 bundleID: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
                 ownerName: info[kCGWindowOwnerName as String] as? String ?? "",
                 title: (title?.isEmpty ?? true) ? nil : title,
-                frame: CGRect(x: x, y: y, width: width, height: height)
+                frame: CGRect(x: x, y: y, width: width, height: height),
+                layer: info[kCGWindowLayer as String] as? Int ?? 0
             ))
         }
         return hits
@@ -278,24 +335,18 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
             || Self.string(focused, kAXRoleAttribute) == "AXSecureTextField"
     }
 
-    private func hitTest(point: CGPoint, appElement: AXUIElement?) -> (element: AXUIElement?, available: Bool) {
+    private func hitTest(point: CGPoint, appElement: AXUIElement) -> (element: AXUIElement?, available: Bool) {
         var element: AXUIElement?
-        let result: AXError
-        if let appElement {
-            var pid: pid_t = 0
-            AXUIElementGetPid(appElement, &pid)
-            enableManualAccessibilityIfNeeded(appElement, pid: pid)
-            result = AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &element)
-        } else {
-            // No window found: fall back to the system-wide hit test, leaving its timeout untouched.
-            result = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &element)
-        }
+        var pid: pid_t = 0
+        AXUIElementGetPid(appElement, &pid)
+        enableManualAccessibilityIfNeeded(appElement, pid: pid)
+        let result = AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &element)
         return (element.map(limited), Self.axAnswered(result))
     }
 
     private func focusedElement(of appElement: AXUIElement) -> (element: AXUIElement?, available: Bool) {
         var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &value)
+        let result = Self.read(appElement, kAXFocusedUIElementAttribute as CFString, &value)
         guard result == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return (nil, Self.axAnswered(result))
         }
@@ -327,7 +378,7 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
 
     private func containingWindow(of element: AXUIElement) -> AXUIElement? {
         var value: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &value) == .success,
+        if Self.read(element, kAXWindowAttribute as CFString, &value) == .success,
            let value, CFGetTypeID(value) == AXUIElementGetTypeID() {
             return limited(unsafeBitCast(value, to: AXUIElement.self))
         }
@@ -336,7 +387,7 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
         for _ in 0..<20 {
             if Self.string(current, kAXRoleAttribute) == "AXWindow" { return current }
             var parent: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parent) == .success,
+            guard Self.read(current, kAXParentAttribute as CFString, &parent) == .success,
                   let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
             current = limited(unsafeBitCast(parent, to: AXUIElement.self))
         }
@@ -374,7 +425,7 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
 
             guard depth < Self.maxDepth else { continue }
             var childrenValue: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenValue) == .success,
+            guard Self.read(element, kAXChildrenAttribute as CFString, &childrenValue) == .success,
                   let children = childrenValue as? [AnyObject] else { continue }
             for child in children where CFGetTypeID(child) == AXUIElementGetTypeID() {
                 frontier.append((limited(unsafeBitCast(child, to: AXUIElement.self)), depth + 1))
@@ -386,9 +437,14 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
 
     // MARK: - Attribute helpers (labels and geometry only; never AXValue)
 
+    /// Every attribute is read here, so that none is ever read from our own app.
+    private static func read(_ element: AXUIElement, _ attribute: CFString, _ value: inout CFTypeRef?) -> AXError {
+        isOwnElement(element) ? .cannotComplete : AXUIElementCopyAttributeValue(element, attribute, &value)
+    }
+
     private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        guard Self.read(element, attribute as CFString, &value) == .success else { return nil }
         return value as? String
     }
 
@@ -402,8 +458,8 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
     private static func frame(of element: AXUIElement) -> CGRect? {
         var positionValue: CFTypeRef?
         var sizeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
-              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
+        guard Self.read(element, kAXPositionAttribute as CFString, &positionValue) == .success,
+              Self.read(element, kAXSizeAttribute as CFString, &sizeValue) == .success,
               let positionValue, let sizeValue,
               CFGetTypeID(positionValue) == AXValueGetTypeID(),
               CFGetTypeID(sizeValue) == AXValueGetTypeID() else { return nil }

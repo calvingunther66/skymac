@@ -41,6 +41,28 @@ final class LiveInputContextProviderTests: XCTestCase {
         XCTAssertFalse(LiveInputContextProvider.isOwnProcess(1), "launchd is not us")
     }
 
+    func testAClickOnOneOfOurFloatingWindowsIsOurs() {
+        let me = ProcessInfo.processInfo.processIdentifier
+        func window(_ pid: pid_t, _ layer: Int, owner: String = "App") -> LiveInputContextProvider.WindowHit {
+            .init(pid: pid, bundleID: nil, ownerName: owner, title: nil, frame: CGRect(x: 0, y: 0, width: 100, height: 100), layer: layer)
+        }
+        func target(_ windows: [LiveInputContextProvider.WindowHit], takesClick: Bool = true) -> String {
+            switch LiveInputContextProvider.clickTarget(at: CGPoint(x: 50, y: 50), in: windows, ownWindowTakesClick: { _ in takesClick }) {
+            case .ownApp: "ours"
+            case .window(let hit): "window \(hit.pid)"
+            case .chrome(let pid): "chrome \(pid.map(String.init) ?? "frontmost")"
+            }
+        }
+        XCTAssertEqual(target([window(me, 101), window(7, 0)]), "ours", "the timeline over another app")
+        XCTAssertEqual(target([window(me, 25), window(3, 24, owner: "Window Server")]), "ours", "our item in the menu bar")
+        XCTAssertEqual(target([window(me, 101), window(7, 0)], takesClick: false), "window 7", "Claude's pointer lets clicks through")
+        XCTAssertEqual(target([window(7, 0), window(me, 0)]), "window 7", "ours is behind")
+        XCTAssertEqual(target([window(me, 0)]), "ours")
+        XCTAssertEqual(target([window(9, 101)]), "chrome 9", "another app's menu")
+        XCTAssertEqual(target([window(3, 24, owner: "Window Server")]), "chrome frontmost", "the menu bar")
+        XCTAssertEqual(target([]), "chrome frontmost")
+    }
+
     func testDisplayContainsUsesGlobalTopLeftPoints() {
         let secondary = InputDisplayGeometry(
             id: 2, x: 1512, y: -200, width: 1920, height: 1080, pixelWidth: 1920, pixelHeight: 1080, scale: 1

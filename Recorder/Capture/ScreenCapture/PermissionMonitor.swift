@@ -136,7 +136,8 @@ public actor PermissionMonitor {
     /// Safely get the focused window for an application
     /// Returns nil if permission denied or no focused window
     public nonisolated func safeGetFocusedWindow(for pid: pid_t) -> AXUIElement? {
-        guard hasAccessibilityPermission() else {
+        // Accessibility calls to our own app run AppKit on this thread and can lock up. Callers use CGWindow for it.
+        guard hasAccessibilityPermission(), pid != ProcessInfo.processInfo.processIdentifier else {
             return nil
         }
 
