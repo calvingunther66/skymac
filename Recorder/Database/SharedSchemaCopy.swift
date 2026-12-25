@@ -63,7 +63,8 @@ public enum SharedSchemaCopy {
         "entity_association", "entity_mention", "episode_frame", "keyframe_vector_metadata",
         "memory_entity", "cognitive_episode",
         "input_event_ax", "input_event",
-        "archive_embedding", "archive_membership", "archive_bucket"
+        "archive_embedding", "archive_membership", "archive_bucket",
+        "frame_label"
     ]
     private static let officialTables = ["frame_embedding", "image_embedding_activity", "display_session", "display"]
     /// The official app's vector index: virtual tables from an SQLite extension this app does not have,

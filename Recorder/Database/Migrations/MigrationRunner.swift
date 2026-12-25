@@ -121,7 +121,8 @@ actor MigrationRunner {
             V23_SemanticRequestTelemetry(),
             V24_InputEvents(),
             V25_SemanticQueueIndex(),
-            V26_ArchiveTier()
+            V26_ArchiveTier(),
+            V27_FrameLabels()
         ]
     }
 

@@ -392,6 +392,8 @@ public actor ServiceContainer {
             search: search,
             config: .default
         )
+        // Only for the real history: tests must not load the owner's model.
+        if databasePath == AppPaths.databasePath { await queue.setClassifier(FrameClassifier(database: database)) }
         self.processingQueue = queue
         Log.info("✓ Processing queue initialized", category: .app)
 
