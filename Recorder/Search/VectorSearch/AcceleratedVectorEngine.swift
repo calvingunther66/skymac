@@ -116,7 +116,11 @@ enum VectorIndexFile {
     /// block is handed to the file system straight from the in-memory array. At hundreds of MB,
     /// an intermediate `Data` copy doubled the engine's footprint on every rewrite.
     static func write(frameIDs: [Int64], vectors: [Float], dimensions: Int, to url: URL) throws {
-        precondition(vectors.count == frameIDs.count * dimensions, "vector buffer / frame ID count mismatch")
+        try write(frameIDs: frameIDs, rows: VectorRows(dimensions: dimensions, vectors: vectors), dimensions: dimensions, to: url)
+    }
+
+    static func write(frameIDs: [Int64], rows: VectorRows, dimensions: Int, to url: URL) throws {
+        precondition(rows.count == frameIDs.count, "vector buffer / frame ID count mismatch")
         let fileManager = FileManager.default
         let temporary = url.appendingPathExtension("tmp")
         let header = encode(frameIDs: [], vectors: [], dimensions: dimensions)
@@ -134,7 +138,8 @@ enum VectorIndexFile {
             let handle = try FileHandle(forWritingTo: temporary)
             defer { try? handle.close() }
             try handle.write(contentsOf: prefix)
-            try vectors.withUnsafeBytes { raw in
+            try rows.forEachBlock { block in
+                let raw = UnsafeRawBufferPointer(block)
                 guard let base = raw.baseAddress else { return }
                 let chunk = 8 * 1024 * 1024
                 var offset = 0
@@ -164,12 +169,23 @@ enum VectorIndexFile {
     }
 
     static func decode(_ data: Data, expectedDimensions: Int) throws -> Decoded {
+        let ids = try frameIDs(in: data, expectedDimensions: expectedDimensions)
+        var vectors = [Float](repeating: 0, count: ids.count * expectedDimensions)
+        vectors.withUnsafeMutableBytes { _ = data.copyBytes(to: $0, from: vectorOffset(rows: ids.count)..<data.count) }
+        return Decoded(frameIDs: ids, vectors: vectors)
+    }
+
+    /// Where the vectors start in a file with this many.
+    static func vectorOffset(rows: Int) -> Int { headerSize + rows * 8 }
+
+    /// Checks that the file is whole and reads its frame IDs, not its vectors.
+    static func frameIDs(in data: Data, expectedDimensions: Int) throws -> [Int64] {
         guard data.count >= magic.count, data.prefix(magic.count).elementsEqual(magic) else {
             throw DecodeFailure.notSelfDescribing
         }
         guard data.count >= headerSize else { throw DecodeFailure.truncated }
 
-        return try data.withUnsafeBytes { raw -> Decoded in
+        return try data.withUnsafeBytes { raw -> [Int64] in
             let dims = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)))
             let count = Int(UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: 16, as: UInt64.self)))
             guard dims == expectedDimensions else { throw DecodeFailure.dimensionMismatch(found: dims) }
@@ -183,11 +199,7 @@ enum VectorIndexFile {
             for i in 0..<count {
                 ids[i] = Int64(littleEndian: raw.loadUnaligned(fromByteOffset: headerSize + i * 8, as: Int64.self))
             }
-            var vectors = [Float](repeating: 0, count: count * dims)
-            vectors.withUnsafeMutableBytes { dst in
-                dst.copyMemory(from: UnsafeRawBufferPointer(rebasing: raw[(headerSize + idBytes)...]))
-            }
-            return Decoded(frameIDs: ids, vectors: vectors)
+            return ids
         }
     }
 }
@@ -266,47 +278,38 @@ enum VectorIndexJournal {
         }
     }
 
-    /// Applies `operations` in order to the parallel `frameIDs` / `vectors` arrays.
-    static func replay(_ operations: [Operation], frameIDs: inout [Int64], vectors: inout [Float], dimensions: Int) {
+    /// Applies `operations` in order to the parallel `frameIDs` / `rows`. A removal moves the last row into the gap.
+    static func replay(_ operations: [Operation], frameIDs: inout [Int64], rows: VectorRows) {
         guard !operations.isEmpty else { return }
         var rowByID: [Int64: Int] = [:]
         rowByID.reserveCapacity(frameIDs.count)
         for (row, id) in frameIDs.enumerated() where rowByID[id] == nil {
             rowByID[id] = row
         }
-
-        var removedRows = Set<Int>()
         for operation in operations {
             if let vector = operation.vector {
                 if let row = rowByID[operation.frameID] {
-                    vectors.replaceSubrange((row * dimensions)..<((row + 1) * dimensions), with: vector)
+                    rows[row] = vector
                 } else {
                     rowByID[operation.frameID] = frameIDs.count
                     frameIDs.append(operation.frameID)
-                    vectors.append(contentsOf: vector)
+                    rows.append(vector)
                 }
             } else if let row = rowByID.removeValue(forKey: operation.frameID) {
-                removedRows.insert(row)
+                let last = frameIDs.removeLast()
+                rows.remove(row)
+                if row < frameIDs.count {
+                    frameIDs[row] = last
+                    rowByID[last] = row
+                }
             }
         }
-
-        guard !removedRows.isEmpty else { return }
-        var keptIDs: [Int64] = []
-        var keptVectors: [Float] = []
-        keptIDs.reserveCapacity(frameIDs.count - removedRows.count)
-        keptVectors.reserveCapacity(vectors.count - removedRows.count * dimensions)
-        for (row, id) in frameIDs.enumerated() where !removedRows.contains(row) {
-            keptIDs.append(id)
-            keptVectors.append(contentsOf: vectors[(row * dimensions)..<((row + 1) * dimensions)])
-        }
-        frameIDs = keptIDs
-        vectors = keptVectors
     }
 }
 
 /// High-performance SIMD/BLAS vector engine for dense semantic search.
 ///
-/// Stores normalized float vectors contiguously in memory and on disk, executing
+/// Stores normalized float vectors contiguously on disk, mapped into memory (see `VectorRows`), executing
 /// hardware-accelerated batch dot product (cosine similarity) via Apple Accelerate's BLAS / vDSP.
 /// Evaluates 50,000 vectors in < 2.5 milliseconds on Apple Silicon without memory allocations.
 ///
@@ -324,8 +327,8 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
     private let dimensions: Int
     private let modelName: String
 
-    // In-memory contiguous vector buffer (count * dimensions floats)
-    private var vectorBuffer: [Float] = []
+    /// One row per entry of `frameIDMap`.
+    private var rows: VectorRows
     private var frameIDMap: [FrameID] = []
     private var frameIndexLookup: [FrameID: Int] = [:]
 
@@ -379,6 +382,7 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
         self.minimumCompactionRecords = max(1, minimumCompactionRecords)
         self.database = database
         self.dimensions = dimensions
+        self.rows = VectorRows(dimensions: dimensions)
         self.modelName = modelName
         self.nlEmbedding = NLEmbedding.sentenceEmbedding(for: .english) ?? NLEmbedding.wordEmbedding(for: .english)
 
@@ -392,6 +396,9 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
     public var vectorCount: Int {
         frameIDMap.count
     }
+
+    /// Vectors held in the app's own memory instead of the mapped file.
+    var vectorCountInMemory: Int { rows.countInMemory }
 
     /// Returns the reconcile report once per process (nil afterwards, or when the load was clean),
     /// so the caller can emit exactly one metric per launch.
@@ -435,29 +442,31 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
         let metadata = try await database.getAllKeyframeVectorMetadata()
         var source: VectorIndexReconcileReport.Source = .freshStart
         var ids: [Int64] = []
-        var vectors: [Float] = []
+        var rows = VectorRows(dimensions: dimensions)
 
         if FileManager.default.fileExists(atPath: storageURL.path) {
             do {
                 let fileData = try Data(contentsOf: storageURL, options: .mappedIfSafe)
                 do {
-                    let decoded = try VectorIndexFile.decode(fileData, expectedDimensions: dimensions)
-                    ids = decoded.frameIDs
-                    vectors = decoded.vectors
+                    let found = try VectorIndexFile.frameIDs(in: fileData, expectedDimensions: dimensions)
+                    rows = try VectorRows(
+                        file: storageURL, offset: VectorIndexFile.vectorOffset(rows: found.count), rows: found.count, dimensions: dimensions)
+                    ids = found
                     source = .selfDescribing
                 } catch VectorIndexFile.DecodeFailure.notSelfDescribing {
                     // Legacy headerless raw floats. Row order is only trustworthy if the registry
                     // lines up exactly: dense offsets 0..<n, matching dimensions, same row count.
                     let rowBytes = dimensions * MemoryLayout<Float>.size
-                    let rows = fileData.count % rowBytes == 0 ? fileData.count / rowBytes : -1
+                    let rowCount = fileData.count % rowBytes == 0 ? fileData.count / rowBytes : -1
                     let ordered = metadata.sorted { $0.offset < $1.offset }
-                    let registryAligned = rows > 0
-                        && rows == ordered.count
+                    let registryAligned = rowCount > 0
+                        && rowCount == ordered.count
                         && ordered.enumerated().allSatisfy { $0.offset == $0.element.offset && $0.element.dimensions == dimensions }
                     if registryAligned {
                         ids = ordered.map(\.frameId)
-                        vectors = [Float](repeating: 0, count: rows * dimensions)
+                        var vectors = [Float](repeating: 0, count: rowCount * dimensions)
                         vectors.withUnsafeMutableBytes { dst in _ = fileData.copyBytes(to: dst) }
+                        rows = VectorRows(dimensions: dimensions, vectors: vectors)
                         source = .legacyMigrated
                     } else {
                         source = .legacyDiscarded
@@ -471,7 +480,7 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
 
         if source == .legacyDiscarded || source == .unreadableDiscarded {
             try? FileManager.default.removeItem(at: journalURL)
-        } else if replayJournal(frameIDs: &ids, vectors: &vectors), source == .freshStart {
+        } else if replayJournal(frameIDs: &ids, rows: rows), source == .freshStart {
             source = .selfDescribing
         }
 
@@ -479,16 +488,9 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
         let registryIDs = Set(metadata.filter { $0.dimensions == dimensions }.map(\.frameId))
         // A frame can appear twice only in a hand-edited file; keep the first occurrence.
         var seen = Set<Int64>()
-        var keptIDs: [Int64] = []
-        var keptVectors: [Float] = []
-        keptIDs.reserveCapacity(ids.count)
-        keptVectors.reserveCapacity(vectors.count)
-        for (row, id) in ids.enumerated() where seen.insert(id).inserted {
-            keptIDs.append(id)
-            keptVectors.append(contentsOf: vectors[(row * dimensions)..<((row + 1) * dimensions)])
-        }
+        Self.removeRows(ids.indices.filter { !seen.insert(ids[$0]).inserted }, frameIDs: &ids, rows: rows)
 
-        let fileOnly = keptIDs.filter { !registryIDs.contains($0) }
+        let fileOnly = ids.filter { !registryIDs.contains($0) }
         var droppedGone = 0
         var healed = 0
         var unverified = 0
@@ -513,20 +515,9 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
             droppedGone = dropSet.count
         }
 
-        if droppedGone > 0 {
-            var compactIDs: [Int64] = []
-            var compactVectors: [Float] = []
-            compactIDs.reserveCapacity(keptIDs.count - droppedGone)
-            compactVectors.reserveCapacity(keptVectors.count - droppedGone * dimensions)
-            for (row, id) in keptIDs.enumerated() where !dropSet.contains(id) {
-                compactIDs.append(id)
-                compactVectors.append(contentsOf: keptVectors[(row * dimensions)..<((row + 1) * dimensions)])
-            }
-            keptIDs = compactIDs
-            keptVectors = compactVectors
-        }
+        Self.removeRows(ids.indices.filter { dropSet.contains(ids[$0]) }, frameIDs: &ids, rows: rows)
 
-        let inFile = Set(keptIDs)
+        let inFile = Set(ids)
         missingVectorFrameIDs = registryIDs.subtracting(inFile).sorted()
         // Registry rows with a different dimensionality also need a fresh vector.
         let staleDimension = metadata.filter { $0.dimensions != dimensions && !inFile.contains($0.frameId) }.map(\.frameId)
@@ -538,8 +529,8 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
             missingVectorFrameIDs = Array(Set(metadata.map(\.frameId))).sorted()
         }
 
-        vectorBuffer = keptVectors
-        frameIDMap = keptIDs.map { FrameID(value: $0) }
+        self.rows = rows
+        frameIDMap = ids.map { FrameID(value: $0) }
         frameIndexLookup.removeAll(keepingCapacity: true)
         for (idx, frameId) in frameIDMap.enumerated() {
             frameIndexLookup[frameId] = idx
@@ -596,10 +587,7 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
 
         if let existingIdx = frameIndexLookup[frameID] {
             // Replace existing vector
-            let start = existingIdx * dimensions
-            for i in 0..<dimensions {
-                vectorBuffer[start + i] = normalized[i]
-            }
+            rows[existingIdx] = normalized
         } else {
             // Append new vector. The registry row is NOT written here: it is queued and written
             // only after the file holding this vector is on disk (`commitPendingMetadata`), so
@@ -607,7 +595,7 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
             let newIndex = frameIDMap.count
             frameIDMap.append(frameID)
             frameIndexLookup[frameID] = newIndex
-            vectorBuffer.append(contentsOf: normalized)
+            rows.append(normalized)
             pendingMetadataFrameIDs.append(frameID)
         }
 
@@ -617,20 +605,15 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
     }
 
     public func removeVector(frameID: FrameID) async throws {
-        guard let idx = frameIndexLookup[frameID] else { return }
-
-        frameIndexLookup.removeValue(forKey: frameID)
-        frameIDMap.remove(at: idx)
+        guard let idx = frameIndexLookup.removeValue(forKey: frameID) else { return }
         pendingMetadataFrameIDs.removeAll { $0 == frameID }
 
-        let start = idx * dimensions
-        let end = start + dimensions
-        vectorBuffer.removeSubrange(start..<end)
-
-        // Rebuild lookup map
-        frameIndexLookup.removeAll(keepingCapacity: true)
-        for (i, id) in frameIDMap.enumerated() {
-            frameIndexLookup[id] = i
+        // The last row moves into the gap.
+        rows.remove(idx)
+        let last = frameIDMap.removeLast()
+        if idx < frameIDMap.count {
+            frameIDMap[idx] = last
+            frameIndexLookup[last] = idx
         }
 
         unwrittenFrameIDs.append(frameID)
@@ -643,7 +626,7 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
         dirtyChangeCount = 0
         pendingMetadataFrameIDs.removeAll()
         missingVectorFrameIDs.removeAll()
-        vectorBuffer.removeAll()
+        rows = VectorRows(dimensions: dimensions)
         frameIDMap.removeAll()
         frameIndexLookup.removeAll()
         unwrittenFrameIDs.removeAll()
@@ -696,37 +679,14 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
         guard Self.hasUsableMagnitude(qVec) else { throw VectorIndexError.degenerateVector }
         normalizeInPlace(&qVec)
 
-        let count = Int32(frameIDMap.count)
-        let dims = Int32(dimensions)
-        var scores = [Float](repeating: 0, count: Int(count))
-
-        // Matrix-Vector multiply using Accelerate BLAS:
-        // scores = vectorBuffer (count x dims) * qVec (dims x 1)
-        // Since vectors are L2-normalized, dot product == cosine similarity.
-        vectorBuffer.withUnsafeBufferPointer { matPtr in
-            qVec.withUnsafeBufferPointer { vecPtr in
-                cblas_sgemv(
-                    CblasRowMajor,
-                    CblasNoTrans,
-                    count,
-                    dims,
-                    1.0,
-                    matPtr.baseAddress!,
-                    dims,
-                    vecPtr.baseAddress!,
-                    1,
-                    0.0,
-                    &scores,
-                    1
-                )
-            }
-        }
+        // Vectors are L2-normalized, so the dot product is the cosine similarity.
+        let scores = rows.scores(for: qVec)
 
         // Sort top-K scores
         var scoredResults: [(frameID: FrameID, similarity: Float)] = []
-        scoredResults.reserveCapacity(Int(count))
+        scoredResults.reserveCapacity(scores.count)
 
-        for i in 0..<Int(count) {
+        for i in scores.indices {
             scoredResults.append((frameID: frameIDMap[i], similarity: scores[i]))
         }
 
@@ -824,12 +784,12 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
 
     /// Full rewrite of `vectors.bin`, which makes the journal redundant.
     private func persistToDisk() throws {
-        try VectorIndexFile.write(
-            frameIDs: frameIDMap.map(\.value),
-            vectors: vectorBuffer,
-            dimensions: dimensions,
-            to: storageURL
-        )
+        try VectorIndexFile.write(frameIDs: frameIDMap.map(\.value), rows: rows, dimensions: dimensions, to: storageURL)
+        // Read them from the new file from now on. If that fails, the rows at hand are still right.
+        if let written = try? VectorRows(
+            file: storageURL, offset: VectorIndexFile.vectorOffset(rows: rows.count), rows: rows.count, dimensions: dimensions) {
+            rows = written
+        }
         try? FileManager.default.removeItem(at: journalURL)
         journalRecordCount = 0
         unwrittenFrameIDs.removeAll()
@@ -841,9 +801,7 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
         var records = Data()
         var recordCount = 0
         for frameID in unwrittenFrameIDs where seen.insert(frameID).inserted {
-            let vector = frameIndexLookup[frameID].map { row in
-                Array(vectorBuffer[(row * dimensions)..<((row + 1) * dimensions)])
-            }
+            let vector = frameIndexLookup[frameID].map { rows[$0] }
             VectorIndexJournal.append(.init(frameID: frameID.value, vector: vector), to: &records)
             recordCount += 1
         }
@@ -865,8 +823,17 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
         unwrittenFrameIDs.removeAll()
     }
 
-    /// Folds journaled changes into the just-loaded arrays. Returns true if a journal applied.
-    private func replayJournal(frameIDs: inout [Int64], vectors: inout [Float]) -> Bool {
+    /// Removes the rows at `indices`, given in ascending order.
+    private static func removeRows(_ indices: [Int], frameIDs: inout [Int64], rows: VectorRows) {
+        for row in indices.reversed() {
+            rows.remove(row)
+            let last = frameIDs.removeLast()
+            if row < frameIDs.count { frameIDs[row] = last }
+        }
+    }
+
+    /// Folds journaled changes into the just-loaded rows. Returns true if a journal applied.
+    private func replayJournal(frameIDs: inout [Int64], rows: VectorRows) -> Bool {
         journalRecordCount = 0
         guard let data = try? Data(contentsOf: journalURL) else { return false }
         guard let decoded = VectorIndexJournal.decode(data, expectedDimensions: dimensions) else {
@@ -878,7 +845,7 @@ public actor AcceleratedVectorEngine: AcceleratedVectorEngineProtocol {
             try? handle.truncate(atOffset: UInt64(decoded.validByteCount))
             try? handle.close()
         }
-        VectorIndexJournal.replay(decoded.operations, frameIDs: &frameIDs, vectors: &vectors, dimensions: dimensions)
+        VectorIndexJournal.replay(decoded.operations, frameIDs: &frameIDs, rows: rows)
         journalRecordCount = decoded.operations.count
         return !decoded.operations.isEmpty
     }

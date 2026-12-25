@@ -80,63 +80,63 @@ public struct FrameDeduplicator: DeduplicationProtocol {
         _ frame1: CapturedFrame,
         _ frame2: CapturedFrame
     ) -> Double {
-        // Quick size check
-        if frame1.width != frame2.width || frame1.height != frame2.height {
+        computeSimilarity(FrameSamples(frame1), FrameSamples(frame2))
+    }
+
+    /// The same, on the pixels it looks at.
+    func computeSimilarity(_ samples1: FrameSamples, _ samples2: FrameSamples) -> Double {
+        guard samples1.width == samples2.width, samples1.height == samples2.height else {
             return 0.0 // Completely different
         }
+        let count = min(samples1.pixels.count, samples2.pixels.count)
+        guard count > 0 else { return 0.0 }
+        var matching = 0
+        for (a, b) in zip(samples1.pixels, samples2.pixels) {
+            // Check if pixels are very similar (within 5% tolerance): 13 ≈ 5% of 255
+            if abs(Int(a.x) - Int(b.x)) < 13, abs(Int(a.y) - Int(b.y)) < 13, abs(Int(a.z) - Int(b.z)) < 13 {
+                matching += 1
+            }
+        }
+        return Double(matching) / Double(count)
+    }
+}
 
-        // Sample pixels across the image in a uniform 2D grid
-        let sampleSize = 10000 // Target number of samples
-        var matchingPixels = 0
-        var totalSamples = 0
+/// About 10,000 pixels of a frame, in a uniform grid. The last kept frame is remembered as these 40 KB instead
+/// of the 16 MB of the whole frame.
+struct FrameSamples: Sendable {
+    let width: Int
+    let height: Int
+    /// Blue, green, red.
+    let pixels: [SIMD3<UInt8>]
 
-        // Calculate grid dimensions for uniform 2D distribution
-        let aspectRatio = Double(frame1.width) / Double(frame1.height)
-        let gridRows = Int(sqrt(Double(sampleSize) / aspectRatio))
-        let gridCols = Int(Double(gridRows) * aspectRatio)
+    init(_ frame: CapturedFrame) {
+        width = frame.width
+        height = frame.height
+        guard frame.width > 0, frame.height > 0 else {
+            pixels = []
+            return
+        }
+        let target = 10_000.0
+        let aspectRatio = Double(frame.width) / Double(frame.height)
+        let rows = max(1, Int((target / aspectRatio).squareRoot()))
+        let columns = max(1, Int(Double(rows) * aspectRatio))
+        let stepX = max(1, frame.width / columns)
+        let stepY = max(1, frame.height / rows)
 
-        let stepX = max(1, frame1.width / gridCols)
-        let stepY = max(1, frame1.height / gridRows)
-
-        frame1.imageData.withUnsafeBytes { bytes1 in
-            frame2.imageData.withUnsafeBytes { bytes2 in
-                guard let base1 = bytes1.baseAddress,
-                      let base2 = bytes2.baseAddress else { return }
-
-                let pixels1 = base1.assumingMemoryBound(to: UInt8.self)
-                let pixels2 = base2.assumingMemoryBound(to: UInt8.self)
-
-                for row in stride(from: 0, to: frame1.height, by: stepY) {
-                    for col in stride(from: 0, to: frame1.width, by: stepX) {
-                        // CAP-01: Use bytesPerRow instead of width * 4 to correctly handle
-                        // padded row strides (common for CGImage / IOSurface-backed buffers).
-                        let offset = (row * frame1.bytesPerRow) + (col * 4)
-
-                        if offset + 2 < frame1.imageData.count && offset + 2 < frame2.imageData.count {
-                            let r1 = pixels1[offset + 2]
-                            let g1 = pixels1[offset + 1]
-                            let b1 = pixels1[offset]
-
-                            let r2 = pixels2[offset + 2]
-                            let g2 = pixels2[offset + 1]
-                            let b2 = pixels2[offset]
-
-                            // Check if pixels are very similar (within 5% tolerance)
-                            let rDiff = abs(Int(r1) - Int(r2))
-                            let gDiff = abs(Int(g1) - Int(g2))
-                            let bDiff = abs(Int(b1) - Int(b2))
-
-                            if rDiff < 13 && gDiff < 13 && bDiff < 13 { // 13 ≈ 5% of 255
-                                matchingPixels += 1
-                            }
-                            totalSamples += 1
-                        }
-                    }
+        var pixels: [SIMD3<UInt8>] = []
+        pixels.reserveCapacity((frame.width / stepX + 1) * (frame.height / stepY + 1))
+        frame.imageData.withUnsafeBytes { bytes in
+            for row in stride(from: 0, to: frame.height, by: stepY) {
+                for column in stride(from: 0, to: frame.width, by: stepX) {
+                    // CAP-01: rows can be padded, so use bytesPerRow instead of width * 4.
+                    let offset = row * frame.bytesPerRow + column * 4
+                    guard offset + 2 < bytes.count else { continue }
+                    pixels.append(SIMD3(bytes[offset], bytes[offset + 1], bytes[offset + 2]))
                 }
             }
         }
-
-        guard totalSamples > 0 else { return 0.0 }
-        return Double(matchingPixels) / Double(totalSamples)
+        self.pixels = pixels
     }
+
+    var byteCount: Int { pixels.count * MemoryLayout<SIMD3<UInt8>>.stride }
 }

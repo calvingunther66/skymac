@@ -228,7 +228,7 @@ public actor CaptureManager: CaptureProtocol {
     private let now: @Sendable () -> Date
 
     private var currentConfig: CaptureConfig
-    private var lastKeptFrame: CapturedFrame?
+    private var lastKeptFrame: FrameSamples?
     private var lastKeptMousePosition: CGPoint?
     private var _isCapturing = false
 
@@ -1066,7 +1066,8 @@ public actor CaptureManager: CaptureProtocol {
             // full-frame pixel comparison a second time on every capture tick).
             // `computeSimilarity` already returns 0.0 for size-mismatched frames, so
             // this is equivalent to `shouldKeepFrame`'s own early-return branches.
-            let similarity = lastKeptFrame.map { deduplicator.computeSimilarity(frame, $0) }
+            let samples = FrameSamples(frame)
+            let similarity = lastKeptFrame.map { deduplicator.computeSimilarity(samples, $0) }
             let keepBySimilarity = similarity.map { $0 <= currentConfig.deduplicationThreshold } ?? true
             let keepByMouseMovement = Self.shouldKeepFrameForMouseMovement(
                 enabled: currentConfig.keepFramesOnMouseMovement,
@@ -1076,7 +1077,7 @@ public actor CaptureManager: CaptureProtocol {
             let shouldKeep = keepBySimilarity || keepByMouseMovement
 
             if shouldKeep {
-                lastKeptFrame = frame
+                lastKeptFrame = samples
                 lastKeptMousePosition = currentMousePosition
                 let enrichedFrame = await enrichFrameMetadata(frame, trigger: trigger)
                 dedupedFrameContinuation?.yield(enrichedFrame)
@@ -1127,7 +1128,8 @@ public actor CaptureManager: CaptureProtocol {
                     reportInputPreOutcome(requestMs: inputRequestMs, .deduped)
                 }
 
-                Log.info(
+                // Most captures end here, so this stays out of the log file.
+                Log.verbose(
                     Self.deduplicationAnalysisLogMessage(
                         triggerDescription: triggerDescription,
                         similarity: similarity,
@@ -1150,7 +1152,7 @@ public actor CaptureManager: CaptureProtocol {
                 captureStartTime: stats.captureStartTime,
                 lastFrameTime: enrichedFrame.timestamp
             )
-            lastKeptFrame = frame
+            lastKeptFrame = FrameSamples(frame)
             lastKeptMousePosition = currentMousePosition
 
             if trigger == .mouseClick {
@@ -1196,7 +1198,7 @@ public actor CaptureManager: CaptureProtocol {
 
     private func updateCaptureMemoryLedger(currentFrameBytes: Int64) {
         let normalizedCurrentFrameBytes = max(0, currentFrameBytes)
-        let lastKeptFrameBytes = Int64(lastKeptFrame?.imageData.count ?? 0)
+        let lastKeptFrameBytes = Int64(lastKeptFrame?.byteCount ?? 0)
 
         MemoryLedger.set(
             tag: Self.memoryLedgerCurrentFrameTag,

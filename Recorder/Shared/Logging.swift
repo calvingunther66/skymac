@@ -1444,6 +1444,12 @@ public final class MainThreadWatchdog: @unchecked Sendable {
     /// How often to emit suppression logs while auto-quit is suspended.
     private let suppressionLogInterval: TimeInterval = 5.0
 
+    /// While the main thread stays blocked, how often to say so. A long hang filled the log otherwise.
+    private let blockedLogInterval: TimeInterval = 10.0
+
+    /// When that was last logged in the current hang.
+    private var lastBlockedLogUptimeNanos: UInt64?
+
     /// Number of times we've detected blocking
     private var blockingCount = 0
 
@@ -1543,9 +1549,9 @@ public final class MainThreadWatchdog: @unchecked Sendable {
         guard !isRunning else { return }
         isRunning = true
 
-        // Heartbeat on main thread every 100ms
+        // Runs all day, so it wakes the main thread rarely and lets macOS combine it with other work.
         let heartbeatTimer = DispatchSource.makeTimerSource(queue: .main)
-        heartbeatTimer.schedule(deadline: .now(), repeating: 0.1)
+        heartbeatTimer.schedule(deadline: .now(), repeating: 0.25, leeway: .milliseconds(100))
         heartbeatTimer.setEventHandler { [weak self] in
             self?.recordHeartbeat()
         }
@@ -1555,7 +1561,7 @@ public final class MainThreadWatchdog: @unchecked Sendable {
         // Watchdog on background thread checks for missed heartbeats
         watchdogThread = Thread { [weak self] in
             while self?.isRunningSnapshot() == true {
-                Thread.sleep(forTimeInterval: 0.2)
+                Thread.sleep(forTimeInterval: 0.5)
                 self?.checkHeartbeat()
             }
         }
@@ -1582,6 +1588,7 @@ public final class MainThreadWatchdog: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         lastHeartbeatUptimeNanos = DispatchTime.now().uptimeNanoseconds
+        lastBlockedLogUptimeNanos = nil
         autoQuitTriggered = false
         consecutiveFailedAutoQuitProbes = 0
     }
@@ -1627,9 +1634,15 @@ public final class MainThreadWatchdog: @unchecked Sendable {
         lock.lock()
         blockingCount += 1
         let currentCount = blockingCount
+        let shouldLog = lastBlockedLogUptimeNanos.map {
+            TimeInterval(nowUptimeNanos - $0) / 1_000_000_000 >= blockedLogInterval
+        } ?? true
+        if shouldLog, elapsed > criticalThreshold { lastBlockedLogUptimeNanos = nowUptimeNanos }
         lock.unlock()
 
-        if elapsed > criticalThreshold {
+        if elapsed > criticalThreshold, !shouldLog {
+            // Said recently.
+        } else if elapsed > criticalThreshold {
             Log.critical("[Watchdog] Main thread BLOCKED for \(String(format: "%.1f", elapsed))s! UI may be frozen. (count=\(currentCount) activity=\(LaunchTrace.currentActivity))", category: .ui)
         } else if elapsed > warningThreshold {
             Log.warning("[Watchdog] Main thread delayed \(String(format: "%.1f", elapsed * 1000))ms (count=\(currentCount) activity=\(LaunchTrace.currentActivity))", category: .ui)
@@ -1651,6 +1664,7 @@ public final class MainThreadWatchdog: @unchecked Sendable {
         lock.unlock()
 
         guard failedProbeCount >= requiredConsecutiveFailedProbes else {
+            guard elapsed < autoQuitThreshold + 5 else { return }
             Log.warning(
                 "[Watchdog] Auto-quit probe failed (\(failedProbeCount)/\(requiredConsecutiveFailedProbes)) after \(String(format: "%.1f", elapsed))s blocked; waiting for confirmation.",
                 category: .ui

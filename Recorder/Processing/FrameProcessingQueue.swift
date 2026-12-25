@@ -1249,6 +1249,11 @@ public actor FrameProcessingQueue {
         // This prevents race conditions on first launch after onboarding
         try? await Task.sleep(for: .nanoseconds(Int64(500_000_000)), clock: .continuous) // 500ms - increased for stability
 
+        // The wait while the queue is empty. Each look at it takes the database's write lock, and a frame
+        // arrives every few seconds at most.
+        let shortestWait = Duration.milliseconds(100)
+        var emptyWait = shortestWait
+
         while isRunning && !Task.isCancelled {
             // Check if OCR is disabled globally
             guard ocrEnabled else {
@@ -1288,9 +1293,11 @@ public actor FrameProcessingQueue {
                     // Queue empty - opportunistically drain a few previously-failed
                     // frames (see topUpFailedFrameBacklogIfEligible) before waiting.
                     await topUpFailedFrameBacklogIfEligible()
-                    try await Task.sleep(for: .nanoseconds(Int64(100_000_000)), clock: .continuous) // 100ms
+                    try await Task.sleep(for: emptyWait, clock: .continuous)
+                    emptyWait = min(emptyWait * 2, .seconds(2))
                     continue
                 }
+                emptyWait = shortestWait
 
                 // Log.info("[Queue-DIAG] Worker \(id) dequeued frame \(queuedFrame.frameID) for processing", category: .processing)
 

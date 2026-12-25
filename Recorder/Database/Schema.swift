@@ -102,8 +102,8 @@ enum Schema {
     /// Use memory for temp tables (faster)
     static let setTempStoreMemory = "PRAGMA temp_store=MEMORY;"
 
-    /// 64MB cache (was 2MB in Rewind)
-    static let setCacheSize = "PRAGMA cache_size=-64000;"
+    /// 16 MB for the connection that writes. It fills up and stays, so it counts all day.
+    static let setCacheSize = "PRAGMA cache_size=-16000;"
 
     /// Auto vacuum to prevent fragmentation (was OFF in Rewind)
     static let setAutoVacuum = "PRAGMA auto_vacuum=INCREMENTAL;"

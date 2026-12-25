@@ -116,6 +116,68 @@ final class VectorIndexPersistenceTests: XCTestCase {
         XCTAssertEqual(appended.first?.frameID, FrameID(value: ids[2]))
     }
 
+    /// The rows in the mapped file and the rows added since must act as one array, whatever happens to them.
+    func testMappedRowsMatchAPlainCopyThroughRandomChangesRewritesAndRestarts() async throws {
+        func open() -> AcceleratedVectorEngine {
+            AcceleratedVectorEngine(
+                database: database, dimensions: Self.dims, modelName: "test-model",
+                storageDirectory: tempDir, minimumCompactionRecords: 25)
+        }
+        var random = SystemRandomNumberGenerator()
+        func unit() -> [Float] {
+            let v = (0..<Self.dims).map { _ in Float.random(in: -1...1, using: &random) }
+            let norm = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
+            return v.map { $0 / norm }
+        }
+        var expected: [Int64: [Float]] = [:]
+        var ids: [Int64] = []
+        for _ in 0..<60 { ids.append(try await insertRealFrame(into: database)) }
+        var engine = open()
+        for step in 1...400 {
+            let id = ids.randomElement(using: &random)!
+            if Int.random(in: 0..<3, using: &random) == 0 {
+                try await engine.removeVector(frameID: FrameID(value: id))
+                expected[id] = nil
+            } else {
+                let vector = unit()
+                try await engine.addVector(frameID: FrameID(value: id), vector: vector)
+                expected[id] = vector
+            }
+            guard step % 40 == 0 else { continue }
+            await flush(engine)
+            if step % 80 == 0 {
+                engine = open()
+                try await engine.initialize()
+            }
+            let query = unit()
+            let found = try await engine.searchNearest(queryVector: query, limit: 1_000)
+            XCTAssertEqual(Set(found.map(\.frameID.value)), Set(expected.keys), "step \(step)")
+            for hit in found {
+                let vector = try XCTUnwrap(expected[hit.frameID.value])
+                XCTAssertEqual(hit.similarity, zip(vector, query).reduce(0) { $0 + $1.0 * $1.1 }, accuracy: 0.0001)
+            }
+        }
+    }
+
+    func testVectorsInTheFileAreNotHeldInMemory() async throws {
+        let engine = makeEngine()
+        var ids: [Int64] = []
+        for _ in 0..<4 { ids.append(try await insertRealFrame(into: database)) }
+        for axis in 0..<3 { try await add(axis, id: ids[axis], to: engine) }
+        await flush(engine)
+        var held = await engine.vectorCountInMemory
+        XCTAssertEqual(held, 0, "a rewrite moves them to the file")
+
+        try await add(3, id: ids[3], to: engine)
+        await flush(engine)
+        let reopened = makeEngine()
+        try await reopened.initialize()
+        held = await reopened.vectorCountInMemory
+        let count = await reopened.vectorCount
+        XCTAssertEqual(held, 1, "only the one from the journal")
+        XCTAssertEqual(count, 4)
+    }
+
     func testRecordCutOffByACrashIsIgnoredAndLaterAppendsStayAligned() async throws {
         let engine = makeEngine()
         try await add(0, id: 500, to: engine)

@@ -343,6 +343,12 @@ public actor CGWindowListCapture {
             }
         }
 
+        // Nothing is captured while the screen is locked or asleep, so do not look through the windows either.
+        if let reason = screenLockStateMonitor.captureBlockReason() {
+            logCapturePauseIfNeeded(reason: reason)
+            return nil
+        }
+
         // Compute excluded window IDs for THIS capture (real-time filtering)
         let exclusionResult = await computeExcludedWindowIDs(config: config, displayID: displayID)
         let excludedIDs = exclusionResult.excludedWindowIDs
