@@ -656,6 +656,15 @@ public actor DatabaseManager: DatabaseProtocol {
     // Concrete-only (not on DatabaseProtocol): input logging is an App-layer feature and the
     // resolver's UPDATEs must run on this actor's write connection, not the query_only read pool.
 
+    /// What the on-device classifier says about a frame.
+    public func setFrameLabel(_ label: FrameLabel) async throws {
+        try withTracedDatabaseOperation("set_frame_label") { db in try FrameLabelQueries.set(db: db, label) }
+    }
+
+    public func frameLabel(frameID: Int64) async throws -> FrameLabel? {
+        try withTracedDatabaseOperation("get_frame_label") { db in try FrameLabelQueries.get(db: db, frameID: frameID) }
+    }
+
     /// Persist a batch of input events in one transaction. Returns the new row ids.
     @discardableResult
     public func insertInputEvents(_ events: [InputEvent]) async throws -> [Int64] {

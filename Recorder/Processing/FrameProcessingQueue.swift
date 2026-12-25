@@ -653,6 +653,11 @@ public actor FrameProcessingQueue {
     /// Empty set means all apps (default behavior)
     private var ocrIncludedBundleIDs: Set<String> = []
 
+    /// Labels each screen once its text is read. Nil in tests.
+    private var classifier: FrameClassifier?
+
+    public func setClassifier(_ classifier: FrameClassifier) { self.classifier = classifier }
+
     // MARK: - Initialization
 
     public init(
@@ -1539,6 +1544,16 @@ public actor FrameProcessingQueue {
                 status: .rewritePending,
                 rewritePurpose: "redaction"
             )
+        }
+
+        if let classifier, frameRef.metadata.redactionReason == nil {
+            // Redacted lines are left out, as they were in training.
+            let lines = indexedText.regions.enumerated()
+                .filter { !phraseRedactionResult.redactedCombinedNodeOrders.contains($0.offset) }
+                .map { ScreenText.Line(text: $0.element.text, height: Double($0.element.bounds.height)) }
+            await classifier.add(FrameClassifier.Screen(
+                frameID: frameID, time: frameRef.timestamp, bundleID: bundleID, title: frameRef.metadata.windowName,
+                url: frameRef.metadata.browserURL, lines: lines))
         }
 
         // Video rewrites run only on finalized segments. Defer the actual rewrite
