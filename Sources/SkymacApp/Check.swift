@@ -1,5 +1,7 @@
 import AppKit
+import Recorder
 import SkymacControl
+import SkymacMemory
 import SkymacSenses
 
 /// Checks for scripts, which print and quit. Open the app with
@@ -13,6 +15,9 @@ enum Check {
     /// `--ask TEXT`: gives Claude a request as if it was spoken, and prints the answer. This
     /// one acts, through the gate.
     case ask(String)
+    /// `--history WORDS`: how the recording is doing, and how long a search takes. Prints counts
+    /// and no content.
+    case history(String)
     /// `--hear WORD`: listens for 15 s. Prints how loud it was and whether the word was
     /// heard, but nothing else that was said.
     case hear(String)
@@ -22,6 +27,7 @@ enum Check {
         case "--permissions": self = .permissions
         case "--dry-run" where arguments.count == 4:
             self = .dryRun(app: arguments[2], control: arguments[3])
+        case "--history" where arguments.count == 3: self = .history(arguments[2])
         case "--ask" where arguments.count == 3: self = .ask(arguments[2])
         case "--hear" where arguments.count == 3: self = .hear(arguments[2])
         default: return nil
@@ -40,6 +46,28 @@ enum Check {
                     let answer = try await agent.answer(request) { print("  uses \($0)") }
                     print("\(answer)\n(\(Int(Date.now.timeIntervalSince(start))) s)")
                     agent.close()
+                    exit(0)
+                } catch {
+                    print("Failed: \(error.localizedDescription)")
+                    exit(1)
+                }
+            }
+            NSApplication.shared.run()
+        case .history(let words):
+            Task {
+                do {
+                    let history = History()
+                    let health = try await history.health()
+                    print("Problem: \(RecorderHost.shared.clicksProblem(health) ?? "none")")
+                    print("Last picture: \(health.lastPicture?.description ?? "none"). Last click or key: \(health.lastAction?.description ?? "none")")
+                    let clock = ContinuousClock()
+                    var count = 0
+                    var time = try await clock.measure { count = try await history.search(words).count }
+                    print("Search: \(count) found in \(time)")
+                    time = try await clock.measure { count = try await history.stretches(from: .now.addingTimeInterval(-86400), to: .now).count }
+                    print("Last day: \(count) stretches in \(time)")
+                    let (actions, hidden) = try await history.actions(from: .now.addingTimeInterval(-86400), to: .now)
+                    print("Last day: \(Demonstration(actions).steps.count) steps, \(hidden) kept back")
                     exit(0)
                 } catch {
                     print("Failed: \(error.localizedDescription)")

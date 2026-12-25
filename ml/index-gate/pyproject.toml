@@ -1,0 +1,23 @@
+[project]
+name = "index-gate"
+version = "0.1.0"
+description = "Decides when a screen can reuse a cloud description instead of asking for a new one."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "numpy==2.3.5",
+    "scikit-learn==1.7.2",
+    "scipy==1.16.3",
+]
+
+[project.scripts]
+index-gate = "index_gate.cli:main"
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["index_gate"]

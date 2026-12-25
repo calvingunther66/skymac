@@ -2,16 +2,17 @@ import AppKit
 import SkymacControl
 import SkymacMCP
 
-/// Claude's two tools, on top of the hands. Everything here is a request: the gate in
-/// `Hands` decides.
+/// Claude's tools to look and act, on top of the hands. Everything here is a request: the gate
+/// in `Hands` decides. The tools for the past are in `MemoryTools`.
 @MainActor
 final class MacTools: ToolHost {
     private let hands: Hands
+    private let memory: MemoryTools
     private var pictures: [pid_t: CGRect] = [:]
     /// Calls run one after another, even from two chats.
     private var last: Task<Void, Never>?
 
-    init(_ hands: Hands) { self.hands = hands }
+    init(_ hands: Hands, _ memory: MemoryTools) { (self.hands, self.memory) = (hands, memory) }
 
     func call(_ tool: String, _ arguments: [String: Any]) async -> ToolReply {
         let before = last
@@ -22,7 +23,7 @@ final class MacTools: ToolHost {
         switch tool {
         case "look": return await look(arguments)
         case "act": return await act(arguments)
-        default: return ToolReply("There is no tool called \(tool).", isError: true)
+        default: return await memory.call(tool, arguments)
         }
     }
 

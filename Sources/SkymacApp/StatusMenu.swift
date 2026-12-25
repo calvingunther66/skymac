@@ -1,47 +1,104 @@
 import AppKit
+import Recorder
 
-/// The menu bar item. skymac has no Dock icon. The icon is filled while Claude works.
+/// The menu bar item. skymac has no Dock icon. The arrow is an outline at rest, and filled while
+/// Claude works or watches.
 @MainActor
-final class StatusMenu: NSObject {
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let actions: [() -> Void]
-    private let doing = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private var stopItem: NSMenuItem?
+final class StatusMenu: NSObject, NSMenuDelegate {
+    enum Choice: Int { case talk, stop, watch, skills, timeline, search, dashboard, record, history, settings, dryRun, permissions }
 
-    init(
-        talk: @escaping () -> Void, stop: @escaping () -> Void, dryRun: @escaping () -> Void,
-        permissions: @escaping () -> Void
-    ) {
-        actions = [talk, stop, dryRun, permissions]
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let choose: (Choice) -> Void
+    private let opened: () -> Void
+    private let doing = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let recording = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let pause = NSMenuItem(title: "Pause Recording", action: nil, keyEquivalent: "")
+    private var entries: [Choice: NSMenuItem] = [:]
+    /// Minutes. The last one has no end.
+    private static let pauses = [(5, "For 5 Minutes"), (30, "For 30 Minutes"), (60, "For an Hour"), (0, "Until I Start It Again")]
+
+    init(opened: @escaping () -> Void, choose: @escaping (Choice) -> Void) {
+        (self.opened, self.choose) = (opened, choose)
         super.init()
         let menu = NSMenu()
         menu.autoenablesItems = false
+        menu.delegate = self
         doing.isEnabled = false
         menu.addItem(doing)
-        for (tag, title) in ["Talk to Claude", "Stop", "Dry Run…", "Permissions…"].enumerated() {
-            let entry = menu.addItem(withTitle: title, action: #selector(run), keyEquivalent: "")
-            entry.target = self
-            entry.tag = tag
-            if tag == 1 { stopItem = entry }
+        let groups: [[(Choice, String)]] = [
+            [(.talk, "Talk to Claude"), (.stop, "Stop")], [(.watch, "Watch Me"), (.skills, "Skills…")],
+            [(.timeline, "Timeline"), (.search, "Search History…"), (.dashboard, "Dashboard"), (.history, "History…")],
+            [(.record, "Start Recording")],
+            [(.settings, "Settings…"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
+        ]
+        for group in groups {
+            if group.first?.0 == .record {
+                recording.isEnabled = false
+                menu.addItem(recording)
+                pause.submenu = NSMenu()
+                pause.submenu?.autoenablesItems = false
+                for (minutes, title) in Self.pauses {
+                    let entry = NSMenuItem(title: title, action: #selector(pauseRecording), keyEquivalent: "")
+                    entry.target = self
+                    entry.tag = minutes
+                    pause.submenu?.addItem(entry)
+                }
+                menu.addItem(pause)
+            }
+            for (choice, title) in group {
+                let entry = menu.addItem(withTitle: title, action: #selector(run), keyEquivalent: "")
+                entry.target = self
+                entry.tag = choice.rawValue
+                entries[choice] = entry
+            }
+            menu.addItem(.separator())
         }
-        menu.addItem(.separator())
-        menu.addItem(
-            withTitle: "Quit skymac", action: #selector(NSApplication.terminate),
-            keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit skymac", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         item.menu = menu
-        show(nil)
+        show(request: nil, lesson: nil)
     }
 
-    /// What is being worked on, and where.
-    func show(_ request: String?) {
-        item.button?.image = NSImage(
-            systemSymbolName: request == nil ? "cursorarrow.rays" : "cursorarrow.motionlines",
-            accessibilityDescription: request == nil ? "skymac" : "skymac, working")
-        item.button?.contentTintColor = request == nil ? nil : .systemOrange
-        doing.isHidden = request == nil
-        doing.title = "Claude Code: \(request?.prefix(60) ?? "")"
-        stopItem?.isEnabled = request != nil
+    /// What is being worked on, and what the person is showing.
+    func show(request: String?, lesson: Teacher.Lesson?) {
+        let isBusy = request != nil || lesson != nil
+        let image = SkyGlyph.image(working: isBusy)
+        if request == nil, lesson != nil { image.accessibilityDescription = "skymac, watching what you do" }
+        item.button?.image = image
+        item.button?.contentTintColor = isBusy ? .systemOrange : nil
+        doing.isHidden = !isBusy
+        doing.title = request.map { "Claude Code: \($0.prefix(60))" } ?? "Watching: \(lesson?.name?.prefix(60) ?? "show me")"
+        entries[.stop]?.isEnabled = request != nil
+        entries[.watch]?.title = lesson == nil ? "Watch Me" : "Finish Watching"
     }
 
-    @objc private func run(_ entry: NSMenuItem) { actions[entry.tag]() }
+    func menuWillOpen(_: NSMenu) {
+        opened()
+        showRecording()
+    }
+
+    /// Whether the screen is recorded, in the menu and to VoiceOver. A picture of it stays out of
+    /// the menu bar, where warm means that Claude works.
+    func showRecording() {
+        let recorder = RecorderHost.shared
+        let isReady = recorder.state == .ready
+        recording.title =
+            switch recorder.state {
+            case .starting: "Opening the history"
+            case .failed: "Not recording: see History"
+            case .ready where recorder.isInterrupted: "Can’t save the recording. Trying again"
+            case .ready where recorder.isRecording: "Recording the screen"
+            case .ready:
+                recorder.pauseRemaining.map { "Paused for \(Duration.seconds($0).formatted(.time(pattern: .minuteSecond)))" } ?? "Not recording"
+            }
+        pause.isHidden = !isReady || !recorder.isRecording
+        entries[.record]?.isHidden = !isReady || recorder.isRecording
+        entries[.record]?.title = recorder.pauseRemaining == nil ? "Start Recording" : "Resume Recording"
+        for choice in [Choice.timeline, .search, .dashboard, .settings] { entries[choice]?.isEnabled = isReady }
+    }
+
+    @objc private func pauseRecording(_ entry: NSMenuItem) {
+        RecorderHost.shared.pauseRecording(for: entry.tag == 0 ? nil : TimeInterval(entry.tag * 60))
+    }
+
+    @objc private func run(_ entry: NSMenuItem) { Choice(rawValue: entry.tag).map(choose) }
 }

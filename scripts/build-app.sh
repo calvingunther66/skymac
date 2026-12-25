@@ -36,7 +36,7 @@ if [ -z "$identity" ]; then
 fi
 
 # The check keeps Freefall's input code out of every target but SkymacControl.
-for product in SkymacApp skymac-mcp; do
+for product in SkymacApp skymac-mcp skymac-restart skymac-script; do
   swift build -c release --product $product --explicit-target-dependency-import-check error
 done
 products=$(swift build -c release --show-bin-path)
@@ -44,10 +44,25 @@ products=$(swift build -c release --show-bin-path)
 work=build/work
 app=$work/Skymac.app
 rm -rf "$work"
-mkdir -p "$work" "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$work" "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" \
+  "$app/Contents/Library/Helpers" "$app/Contents/Library/LaunchAgents"
 cp "$products/SkymacApp" "$app/Contents/MacOS/Skymac"
 cp "$products/skymac-mcp" "$app/Contents/MacOS/skymac-mcp"
-strip -x "$app/Contents/MacOS/Skymac" "$app/Contents/MacOS/skymac-mcp"
+cp "$products/skymac-restart" "$products/skymac-script" "$app/Contents/Library/Helpers/"
+strip -x "$app"/Contents/MacOS/* "$app"/Contents/Library/Helpers/*
+cp Resources/crash-recovery.plist "$app/Contents/Library/LaunchAgents/$id.crash-recovery.plist"
+
+# The recorder's libraries. Both come with ggml, in the same version, and llama's is the
+# fuller one, so it is copied last.
+for library in whisper llama; do
+  for file in Recorder/Vendors/$library/lib/*.[01].dylib Recorder/Vendors/$library/lib/*.coreml.dylib; do
+    case $file in *'*'* | *.0.0.1.dylib) continue ;; esac
+    cp -L "$file" "$app/Contents/Frameworks/"
+  done
+done
+# The app looks for libraries in itself only, not in this build folder.
+otool -l "$app/Contents/MacOS/Skymac" | awk '/LC_RPATH/ {f = 1} f && / path \// {print $2; f = 0}' |
+  while read -r path; do install_name_tool -delete_rpath "$path" "$app/Contents/MacOS/Skymac" 2>/dev/null; done
 
 # Shortcuts and Spotlight read the app's actions from this.
 sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -63,7 +78,7 @@ xcrun appintentsmetadataprocessor --output "$app/Contents/Resources" \
   --source-file-list "$work/sources" --swift-const-vals-list "$work/constvalues" \
   --no-app-shortcuts-localization --force --quiet-warnings
 
-xcrun actool Resources/AppIcon.icon --compile "$app/Contents/Resources" --app-icon AppIcon \
+xcrun actool Resources/AppIcon.icon Recorder/UI/Assets.xcassets --compile "$app/Contents/Resources" --app-icon AppIcon \
   --platform macosx --minimum-deployment-target 27.0 --target-device mac \
   --output-partial-info-plist "$work/icon.plist" --errors \
   --output-format human-readable-text >"$work/actool.log" ||
@@ -74,8 +89,13 @@ cp Resources/Info.plist "$plist"
 plutil -insert CFBundleIdentifier -string "$id" "$plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$plist"
 plutil -insert CFBundleVersion -string "$version" "$plist"
+plutil -insert RecorderGitCommit -string "$(git rev-parse --short HEAD)" "$plist"
+plutil -insert RecorderGitCommitFull -string "$(git rev-parse HEAD)" "$plist"
 cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 
+for file in "$app"/Contents/Frameworks/*.dylib; do codesign --force --sign "$identity" "$file"; done
+codesign --force --identifier "$id.restart" --sign "$identity" "$app/Contents/Library/Helpers/skymac-restart"
+codesign --force --identifier "$id.script" --sign "$identity" "$app/Contents/Library/Helpers/skymac-script"
 codesign --force --identifier "$id.mcp" --sign "$identity" "$app/Contents/MacOS/skymac-mcp"
 codesign --force --identifier "$id" --sign "$identity" "$app"
 codesign --verify --strict "$app"

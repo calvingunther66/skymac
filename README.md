@@ -1,13 +1,14 @@
 # skymac
 
-A plan, and the source material, for one Mac computer-use agent built from five open-source
-alternatives to OpenAI Skydive. You talk or type, Claude decides with everything it already knows about
+One Mac computer-use agent with a memory, built from five open-source alternatives to OpenAI Skydive and an
+open-source screen recorder. You talk or type, Claude decides with everything it already knows about
 you, and skymac does the work without taking your pointer away. Simple requests and an offline mode run on
 your own devices.
 
 **Status: stage 3 of 7.** You press the shortcut and speak. Claude Code (Haiku 5.5) does the task in the background
 with skymac's tools, and skymac speaks the answer, unless you only asked to open something. It asks with a card before anything is sent, deleted or paid
-for. The five projects are here as submodules, with a review of each and the merge plan.
+for. It also records your screen on your Mac, if you turn that on, can look in that history, and can learn a task by watching you do it once. The projects are here as submodules, with a review of
+the first five and the merge plan.
 
 | Submodule | Upstream | Mostly | Role in skymac |
 |---|---|---|---|
@@ -16,6 +17,8 @@ for. The five projects are here as submodules, with a review of each and the mer
 | `skyfall/` | PycKamil/skyfall | Swift | Reading the screen, rules for simple requests, on-device model, approvals |
 | `Agent-S/` | simular-ai/Agent-S | Swift + Python | Checked multi-step plans; later, a VM sandbox and agent adapters |
 | `AutoCua/` | ComputerUseAgent/AutoCua | Python + Rust | The "Agent screen": a hidden second display the agent works on |
+
+The recorder is in [`Recorder/`](Recorder/README.md). It began as a fork of [Retrace](https://github.com/haseab/retrace) and is now part of the app.
 
 - [docs/review.md](docs/review.md): what each project really does, its strengths and its problems
 - [docs/merge-plan.md](docs/merge-plan.md): the design, what comes from where, and the build order
@@ -59,6 +62,36 @@ as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` p
 With Bluetooth headphones, skymac listens with the Mac's own microphone and answers through its own speakers, so
 AirPods can stay with the phone.
 The shortcut is ⌥⇧Space, or ⌃⇧Space while DeskDive is installed, since DeskDive uses the first.
+
+## Memory and skills
+
+skymac records the screen, the text on it and, if you allow it, clicks, all on this Mac. A new installation records nothing until you choose
+**Start Recording** in the menu bar. **Pause Recording** stops it for a while or for good.
+
+- **Go back.** **Timeline** (⇧⌘Space) moves through what was on the screen, **Search History…** finds words in it, **Dashboard** (⇧⌘D) shows
+  where the time went.
+- **Ask about the past.** "What was that page about tents yesterday?"
+- **Teach a skill.** Say "watch me file an expense" or choose **Watch Me** in the menu bar, do it once, then say "done". Claude turns the
+  clicks into steps, and a card shows you all of them before the skill is kept.
+- **Use it.** "File an expense for lunch." The steps pass the same gate as anything else.
+
+Skills are plain text in `~/Library/Application Support/io.github.calvingunther66.skymac/skills/`, one folder each with a `SKILL.md`. See and
+delete them under **Skills…**. **History…** shows whether recording works, turns on clicks, and can keep Claude out of the history.
+
+What Claude looks up goes to Anthropic, like the rest of a request. Password managers, private windows, common sign-in and bank sites, and what you hid in the timeline are
+left out. Add your own in `history.toml` in the folder above `skills/`, in the format of
+[the recorder's exclusions](Recorder/Export/AGENTS.md). What you type is never recorded, only how much. Once Claude has read the history, typing into a web page or
+opening an address that carries text asks first.
+
+Under **Settings…**, AI & Models, screenshots can also be described by a cloud model of your choice, through OpenRouter with your own key. Without a key, all indexing stays
+on the Mac.
+
+**Coming from Retrace.** Skymac uses the history where it is, in `~/Library/Application Support/Retrace`, and takes over your settings at its first
+launch. Quit Retrace first: only one program may record to a history.
+
+`build/Skymac.app/Contents/MacOS/Skymac --history WORDS` checks the recording from a script, and prints no content.
+
+The look is described in [design/README.md](design/README.md). The site for skymac.dev is in `site/`: plain files with no build step.
 
 ## Licences
 

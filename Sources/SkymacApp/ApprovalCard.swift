@@ -7,9 +7,12 @@ import SwiftUI
 @MainActor
 final class ApprovalCard {
     static let seconds = 45.0
+    /// For a question with something to read.
+    static let readingSeconds = 180.0
     private static var open: ApprovalCard?
 
     private let panel: NSPanel
+    private let seconds: Double
     private var answer: CheckedContinuation<Bool, Never>?
     private var timer: Task<Void, Never>?
 
@@ -26,6 +29,7 @@ final class ApprovalCard {
     static func dismiss() { open?.finish(false) }
 
     private init(_ question: Question) {
+        seconds = question.detail == nil ? Self.seconds : Self.readingSeconds
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -43,7 +47,7 @@ final class ApprovalCard {
                 if yes, shown.timeIntervalSinceNow > -0.6 { return }
                 self?.finish(yes)
             }
-            .voiceSurface().padding(24).fixedSize())
+            .skyCard(.asking).padding(24).fixedSize())
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
     }
@@ -56,8 +60,8 @@ final class ApprovalCard {
         panel.orderFrontRegardless()
         return await withCheckedContinuation { continuation in
             answer = continuation
-            timer = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Self.seconds))
+            timer = Task { [weak self, seconds] in
+                try? await Task.sleep(for: .seconds(seconds))
                 if !Task.isCancelled { self?.finish(false) }
             }
         }
@@ -77,12 +81,22 @@ struct CardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Let Claude \(question.what)?").font(.system(size: 17, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("In \(question.app). skymac asks because \(question.why).")
-                    .font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 14) {
+                SkyCursor(state: .waiting, cell: 3).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Let Claude \(question.what)?").font(.system(size: 17, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("In \(question.app). skymac asks because \(question.why).")
+                        .font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let detail = question.detail {
+                ScrollView {
+                    Text(verbatim: detail).font(.system(size: 13)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                }
+                .frame(height: 260)
+                .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
             }
             HStack(spacing: 8) {
                 Spacer()
@@ -91,7 +105,7 @@ struct CardView: View {
             }
         }
         .padding(20)
-        .frame(width: 440, alignment: .leading)
+        .frame(width: question.detail == nil ? 440 : 560, alignment: .leading)
     }
 }
 

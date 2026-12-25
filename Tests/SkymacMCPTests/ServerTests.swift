@@ -27,7 +27,7 @@ private final class Echo: ToolHost {
         #expect((hello["result"] as? [String: Any])?["protocolVersion"] as? String == "2025-03-26")
         let list = try await send(server, #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
         let tools = try #require((list["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.compactMap { $0["name"] as? String } == ["look", "act"])
+        #expect(tools.compactMap { $0["name"] as? String } == ["look", "act", "recall", "learn", "skill"])
         #expect(await server.handle(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)) == nil)
     }
 

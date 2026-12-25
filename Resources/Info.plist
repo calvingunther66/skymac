@@ -14,13 +14,28 @@
 	<string>Skymac</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>A place in the history</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>skymac</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>skymac asks the browser for the address of the page in front, so that you can find the page again in your history and keep private sites out of it. The address stays on this Mac unless you ask Claude about it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>skymac turns what you say into text on this Mac and gives the text to Claude. The audio is not stored or sent anywhere.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>skymac records your screen on this Mac, so that you can go back to it and show Claude how something is done.</string>
 </dict>
 </plist>

@@ -1,6 +1,8 @@
 // From DeskDive (macos/DeskDive/App.swift), copyright (c) 2026 DeskDive contributors,
 // MIT OR Apache-2.0. Changed for skymac. See THIRD_PARTY_NOTICES.md.
 import AppKit
+import Recorder
+import SkymacMemory
 import SkymacSenses
 import SwiftUI
 
@@ -12,6 +14,7 @@ enum Main {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.delegate = AppDelegate.shared
+        app.mainMenu = MainMenu.make()
         app.run()
     }
 }
@@ -77,25 +80,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: VoiceModel?
     private var listener: Listener?
     private var reading: Task<Void, Never>?
+    private var isQuitting = false
     private lazy var permissions = ToolWindow("Permissions") { PermissionsView() }
     private lazy var dryRun = ToolWindow("Dry Run") { [unowned self] in
         DryRunView { self.permissions.show() }
     }
 
+    private lazy var skills = ToolWindow("Skills") { [unowned self] in SkillsView(store: agent?.memory.skills ?? SkillStore()) }
+    private lazy var history = ToolWindow("History") { [unowned self] in HistoryView(history: agent?.memory.history ?? History()) }
+
     func applicationDidFinishLaunching(_: Notification) {
         do { agent = try Agent() } catch { NSLog("skymac's tools did not start: \(error)") }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
-        statusMenu = StatusMenu(
-            talk: { [weak self] in self?.talk() },
-            stop: { [weak self] in self?.agent?.stop() },
-            dryRun: { [weak self] in self?.dryRun.show() },
-            permissions: { [weak self] in self?.permissions.show() })
-        agent?.onChange = { [weak self] in self?.statusMenu?.show(self?.agent?.current) }
+        statusMenu = StatusMenu(opened: { [weak self] in self?.agent?.teacher.personTurnedHere() }) { [weak self] in self?.choose($0) }
+        agent?.onChange = { [weak self] in self?.statusMenu?.show(request: self?.agent?.current, lesson: self?.agent?.teacher.lesson) }
+        let recorder = RecorderHost.shared
+        recorder.onChange = { [weak self] in self?.statusMenu?.showRecording() }
+        Task { await recorder.start() }
     }
 
-    /// Opened by a person, and not to run a shortcut or at login.
+    /// The history is put away first. macOS waits for that, but never for long.
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard !isQuitting else { return .terminateLater }
+        isQuitting = true
+        var hasReplied = false
+        func reply() {
+            guard !hasReplied else { return }
+            hasReplied = true
+            app.reply(toApplicationShouldTerminate: true)
+        }
+        Task {
+            await RecorderHost.shared.shutDown()
+            reply()
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(6))
+            reply()
+        }
+        return .terminateLater
+    }
+
+    /// skymac://timeline and the like.
+    func application(_: NSApplication, open urls: [URL]) { urls.forEach(RecorderHost.shared.open) }
+
+    private func choose(_ choice: StatusMenu.Choice) {
+        switch choice {
+        case .talk: talk()
+        case .stop: agent?.stop()
+        // Nothing can be shown while nothing is recorded.
+        case .watch: if !RecorderHost.shared.isRecording || !MemoryTools.usesHistory { history.show() } else { agent?.watch() }
+        case .skills: skills.show()
+        case .timeline: RecorderHost.shared.showTimeline()
+        case .search: RecorderHost.shared.showSearch()
+        case .dashboard: RecorderHost.shared.showDashboard()
+        case .record: RecorderHost.shared.startRecording()
+        case .history: history.show()
+        case .settings: RecorderHost.shared.showSettings()
+        case .dryRun: dryRun.show()
+        case .permissions: permissions.show()
+        }
+    }
+
+    /// Opened by a person, and not to run a shortcut, at login or after a crash.
     func applicationOpenUntitledFile(_: NSApplication) -> Bool {
-        guard !launchedAtLogin else { return true }
+        guard !launchedAtLogin, !RecorderHost.isStartAfterCrash else { return true }
         // The first time, say what is needed before macOS asks for it. Without
         // Accessibility nothing can be done, so say that before listening.
         if UserDefaults.standard.bool(forKey: "sawPermissions"), Permission.accessibility.isGranted {
@@ -146,11 +194,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func talk() {
         agent?.quiet()
+        agent?.teacher.personTurnedHere()
         if let panel {
             panel.show()
             return
         }
         let model = VoiceModel()
+        model.isTeaching = agent?.teacher.lesson != nil
         model.close = { [weak self] in self?.finish() }
         model.stopListening = { [weak self] in self?.stopListening() }
         model.send = { [weak self, weak model] in

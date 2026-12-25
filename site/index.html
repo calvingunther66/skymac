@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>skymac: talk to your Mac, keep your pointer</title>
+<meta name="description" content="A menu bar app for macOS. Say what you want done. Claude Code works your apps in the background, asks before it sends, deletes or pays, and speaks the answer.">
+<link rel="canonical" href="https://skymac.dev/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="skymac">
+<meta property="og:title" content="Talk to your Mac. Keep your pointer.">
+<meta property="og:description" content="skymac hands your spoken request to Claude Code, works your apps in the background, and asks before anything is sent, deleted or paid for.">
+<meta property="og:url" content="https://skymac.dev/">
+<meta property="og:image" content="https://skymac.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="An orange pixel cursor over a dithered violet and blue sky, with the words: Talk to your Mac. Keep your pointer.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2fd">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#100d26">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/touch-icon.png">
+<link rel="preload" href="/fonts/skymac-pixel.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/css/site.css">
+<script src="/js/pixels.js" defer></script>
+<script src="/js/scenes.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <canvas class="sky" id="sky" aria-hidden="true"></canvas>
+  <div class="wrap mast">
+    <a class="mark" href="/" aria-label="skymac, home"><img src="/assets/cursor.svg" alt="" width="30" height="30">skymac</a>
+    <nav aria-label="On this page">
+      <a href="#gate">Gate</a><a href="#skills">Skills</a><a href="#history">History</a><a href="#data">Data</a><a href="#build">Build</a>
+    </nav>
+  </div>
+
+  <div class="wrap lead">
+    <h1><span>Talk to your Mac.</span> <span>Keep your pointer.</span></h1>
+    <div class="intro">
+      <p>Press <kbd>⌥⇧Space</kbd> and say what you want done. skymac hands it to Claude Code, works your apps in the background, and speaks the answer.</p>
+      <p class="links"><a class="button" href="#build">Build it from source</a> <a href="https://github.com/calvingunther66/skymac">Read the code on GitHub</a></p>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <section class="desk ask" id="ask" aria-label="Illustration: a request handled in the background">
+      <div class="menubar" aria-hidden="true"><b>Sketch</b><span>File</span><span>Edit</span><span>View</span><i></i><img class="glyph" src="/assets/glyph.svg" alt="" width="16" height="16"></div>
+
+      <div class="win cal" inert>
+        <div class="bar"><i></i><i></i><i></i><b>Calendar</b><span class="ctl" data-c="new" data-name="button “New Event”">+</span></div>
+        <div class="week">
+          <span></span><b>Mon</b><b>Tue</b><b>Wed</b><b>Thu</b><b>Fri</b>
+          <span>9:00</span><i></i><i data-c="slot"></i><i class="ev">Stand-up</i><i></i><i></i>
+          <span>10:00</span><i class="ev">Review</i><i></i><i></i><i class="ev">Call Ines</i><i></i>
+          <span>11:00</span><i></i><i class="ev">Lab</i><i></i><i></i><i class="ev">Lunch</i>
+          <span>12:00</span><i></i><i></i><i class="ev">Gym</i><i></i><i></i>
+        </div>
+        <div class="sheet" hidden>
+          <span class="field ctl" data-c="title" data-name="text field “Title”"><em>Title</em><output></output></span>
+          <span class="field ctl" data-c="when" data-name="text field “Starts”"><em>Starts</em><output></output></span>
+          <span class="ctl push" data-c="add" data-name="button “Add”">Add</span>
+        </div>
+      </div>
+
+      <div class="win pad">
+        <div class="bar"><i></i><i></i><i></i><b>Sketch</b><button type="button" id="pad-clear">Clear</button></div>
+        <canvas id="pad" tabindex="0" role="application" aria-label="Drawing pad. Draw with your pointer, or move with the arrow keys and paint with Space."></canvas>
+        <p>This window is yours. Draw while skymac works.</p>
+      </div>
+
+      <div class="voice" aria-hidden="true">
+        <canvas class="cur big" width="15" height="15"></canvas>
+        <div><p class="said">What should I do?</p><p class="state">Press ⌥⇧Space to speak</p><canvas class="shimmer" hidden></canvas></div>
+      </div>
+    </section>
+    <div class="under"><p class="status" role="status" id="ask-status">A simulation. Nothing on this page touches your computer.</p><div class="play"><button type="button" data-play="ask">Play</button><button type="button" data-stop="ask" disabled>Stop <kbd>Esc Esc</kbd></button></div></div>
+  </div>
+  <div class="dissolve" aria-hidden="true"></div>
+</header>
+
+<main id="main">
+
+<section class="wrap plain" aria-labelledby="how-h">
+  <h2 id="how-h">It uses names, not coordinates.</h2>
+  <div class="cols">
+    <p>macOS describes most windows to assistive tools as a list of named controls: a button called “Add”, a text field called “Title”. skymac reads that list and presses the control by name.</p>
+    <p>So the window can stay behind yours, and your pointer stays where you left it. If you are using the same app yourself, skymac waits until you are done. The orange cursor on this page marks where it is working.</p>
+  </div>
+</section>
+
+<section class="wrap" id="gate" aria-labelledby="gate-h">
+  <h2 id="gate-h">One gate stands in front of every action.</h2>
+  <p class="lede">Claude proposes a step. Before anything is pressed or typed, skymac looks at what is there and decides. Sending, deleting and paying wait for you.</p>
+  <p>Only a click that you make with a mouse or trackpad says yes. A key, a voice or a program cannot. No answer within 45 seconds means no.</p>
+
+  <div class="desk mailer" id="send" role="group" aria-label="Illustration: a reply that waits for your yes">
+    <div class="win mail" inert>
+      <div class="bar"><i></i><i></i><i></i><b>Mail</b><span class="ctl" data-c="reply" data-name="button “Reply”">Reply</span></div>
+      <div class="boxes">
+        <ul><li class="on"><b>Sam</b>Friday?</li><li><b>Library</b>A book is due</li><li><b>Ines</b>Photos from Sunday</li><li><b>Studio</b>New opening hours</li></ul>
+        <div class="letter"><h3>Friday?</h3><p>Are you still on for dinner on Friday? I booked a table at seven.</p><p>Sam</p>
+          <div class="answer" hidden><div class="ctl area" data-c="text" data-name="text area “Message”"><output></output></div><span class="ctl push" data-c="send" data-name="button “Send”">Send</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card" hidden role="group" aria-labelledby="card-q" aria-describedby="card-why">
+      <canvas class="cur" width="15" height="15" aria-hidden="true"></canvas>
+      <div>
+        <p id="card-q">Let Claude press “Send”?</p>
+        <p id="card-why">In Mail. skymac asks because it may send or publish something.</p>
+        <p class="refused" role="status"></p>
+        <div class="row"><span class="left" aria-hidden="true"></span><button type="button" id="deny">Don’t Allow</button><button type="button" id="allow" class="go">Allow</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="under"><p class="status" role="status" id="send-status">You said: “Tell Sam I’ll be there on Friday.”</p><div class="play"><button type="button" id="fake" hidden>Let a script press Allow</button><button type="button" data-play="send">Play</button><button type="button" data-stop="send" disabled>Stop <kbd>Esc Esc</kbd></button></div></div>
+
+  <div class="verdicts">
+    <div><h3><canvas class="cur" data-state="acting" aria-hidden="true"></canvas>Goes ahead</h3><ul><li>Scrolling and reading</li><li>Opening an app or an ordinary web address</li><li>Writing in a note or a document</li><li>Pressing a button whose name holds no risky word</li></ul></div>
+    <div><h3><canvas class="cur" data-state="waiting" aria-hidden="true"></canvas>Asks you</h3><ul><li>Sending, posting, sharing, calling</li><li>Deleting, or anything a dialog calls permanent</li><li>Paying, ordering, subscribing</li><li>Agreeing, signing in, installing</li><li>A control with no name, or a shortcut it does not know</li><li>Any typing in a terminal</li></ul></div>
+    <div><h3><canvas class="cur" data-state="stopped" aria-hidden="true"></canvas>Never</h3><ul><li>Typing in a password field</li><li>Using a password manager or System Settings</li><li>Answering macOS’s own permission prompts</li><li>Typing commands such as <code>sudo</code> or <code>rm -rf</code></li><li>Controlling Claude, or skymac itself</li></ul></div>
+  </div>
+
+  <form class="tester" id="tester">
+    <label for="label">Name a button, and see what the gate says</label>
+    <div class="ask-row"><input id="label" type="text" value="Place order" autocomplete="off" spellcheck="false" maxlength="60"><output for="label" id="verdict"></output></div>
+    <p class="small">This box runs a copy of the word rules in <a href="https://github.com/calvingunther66/skymac/blob/main/Sources/SkymacCore/Gate.swift">Gate.swift</a>. The app also looks at the kind of control, the app it is in and the dialog around it.</p>
+  </form>
+</section>
+
+<section class="wrap" id="skills" aria-labelledby="skills-h">
+  <h2 id="skills-h">Show it once.</h2>
+  <p class="lede">Say “watch me” and do a task. skymac writes down the steps as a skill: plain text that you can read, change, delete and ask for by name.</p>
+  <p class="wip">Being built now</p>
+
+  <div class="teach">
+    <div class="desk files" id="teach" role="group" aria-label="Illustration: teach a skill, then ask for it">
+      <div class="win finder">
+        <div class="bar"><i></i><i></i><i></i><b>Downloads</b></div>
+        <ul id="files" aria-label="Files"></ul>
+        <div class="dests" role="group" aria-label="Folders"><button type="button" class="ctl" data-dest="Receipts" data-name="button “Receipts”">Receipts</button><button type="button" class="ctl" data-dest="Taxes" data-name="button “Taxes”">Taxes</button><button type="button" class="ctl" data-dest="Photos" data-name="button “Photos”">Photos</button></div>
+        <div class="noter"><label for="note">Note</label><input id="note" class="ctl" data-name="text field “Note”" type="text" autocomplete="off" maxlength="40"><button type="button" class="ctl go" id="move" data-name="button “Move”">Move</button></div>
+      </div>
+    </div>
+    <div class="sheetpaper">
+      <label for="skill-name">Skill</label>
+      <input id="skill-name" type="text" value="File my receipt" maxlength="40" autocomplete="off">
+      <label for="skill-steps">Steps</label>
+      <textarea id="skill-steps" rows="5" spellcheck="false"></textarea>
+      <div class="row"><button type="button" id="use" class="go">Ask for it</button><button type="button" id="forget">Delete</button></div>
+    </div>
+  </div>
+  <div class="under"><p class="status" role="status" id="teach-status">This skill is an example. Change it, ask for it, or teach your own.</p><div class="play"><button type="button" id="watch">Watch me</button><button type="button" data-stop="teach" disabled>Stop <kbd>Esc Esc</kbd></button></div></div>
+  <div class="cols">
+    <p>What you type is never recorded, only that something was typed. Try the Note field.</p>
+    <p>A skill gives no extra rights. Its steps pass the same gate, so a skill that ends in Send still stops and asks.</p>
+  </div>
+</section>
+
+<section class="night" id="history" aria-labelledby="history-h">
+  <div class="dissolve up" aria-hidden="true"></div>
+  <div class="wrap">
+    <h2 id="history-h">Ask about what you saw.</h2>
+    <p class="lede">History records your screen and reads the text in it, on your Mac. When you ask, Claude can search that text. It records nothing until you turn it on, and you can pause it in the menu bar.</p>
+  <p class="wip">Being built now</p>
+    <div class="recall">
+      <div class="asks" role="group" aria-label="Questions to try"><button type="button" data-find="train">When does my train leave?</button><button type="button" data-find="chair">Which chair was I looking at?</button><button type="button" data-find="sam">When is dinner with Sam?</button></div>
+      <div class="screen" id="screen" aria-live="off"></div>
+      <div class="film"><canvas id="film" height="18" aria-hidden="true"></canvas><canvas class="cur" id="head" width="15" height="15" aria-hidden="true"></canvas></div>
+      <label for="scrub">Move through the day</label>
+      <input type="range" id="scrub" min="0" max="59" value="41">
+    </div>
+    <p class="status" role="status" id="history-status">An invented day, not a real recording.</p>
+  </div>
+  <div class="dissolve" aria-hidden="true"></div>
+</section>
+
+<section class="wrap" id="data" aria-labelledby="data-h">
+  <h2 id="data-h">What stays, and what is sent.</h2>
+  <p class="lede">Claude does the thinking, and Claude runs on Anthropic’s servers. So the words of your request and part of what is on your screen leave your Mac when you ask for something.</p>
+  <div class="flow">
+    <div class="stays"><h3>Stays on your Mac</h3><ul>
+      <li>Your voice. macOS turns it into text on the device.</li>
+      <li>History’s recording of your screen, and the text read from it, except for what is listed under “Goes out”.</li>
+      <li>The log of what skymac did. Typed text is left out.</li>
+      <li>The gate. It decides on your Mac, and only you can answer its card.</li>
+    </ul></div>
+    <div class="goes"><h3>Goes out</h3><ul>
+      <li>The words of your request.</li>
+      <li>The controls and text in a window that skymac reads for the task.</li>
+      <li>A picture of that window, if the text is not enough. Password fields are blacked out.</li>
+      <li>The pieces of History that it looks up to answer you, and the steps of what you show it.</li>
+      <li>Your skills, when you ask for something: their names, and the steps of the one it uses.</li>
+      <li>With AI indexing on, screenshots go to the model you chose, to be described. It is off until you add your own key.</li>
+    </ul></div>
+  </div>
+  <p>It runs through Claude Code, signed in with your own account. Claude can also search the web. It gets no shell and no file tools.</p>
+</section>
+
+<section class="wrap" id="cursor" aria-labelledby="cursor-h">
+  <h2 id="cursor-h">Read the cursor.</h2>
+  <p class="lede">Orange means something live: the microphone is open, skymac is pressing something, or it wants your answer. Violet and blue mean it is thinking or reading. Grey means nothing is happening.</p>
+  <ul class="states">
+    <li><canvas class="cur" data-state="idle" aria-hidden="true"></canvas><b>Idle</b></li>
+    <li><canvas class="cur" data-state="listening" aria-hidden="true"></canvas><b>Listening</b></li>
+    <li><canvas class="cur" data-state="thinking" aria-hidden="true"></canvas><b>Thinking</b></li>
+    <li><canvas class="cur" data-state="remembering" aria-hidden="true"></canvas><b>Remembering</b></li>
+    <li><canvas class="cur" data-state="acting" aria-hidden="true"></canvas><b>Acting</b></li>
+    <li><canvas class="cur" data-state="waiting" aria-hidden="true"></canvas><b>Waiting for you</b></li>
+    <li><canvas class="cur" data-state="watching" aria-hidden="true"></canvas><b>Watching you</b></li>
+    <li><canvas class="cur" data-state="stopped" aria-hidden="true"></canvas><b>Stopped</b></li>
+  </ul>
+</section>
+
+<section class="wrap" id="build" aria-labelledby="build-h">
+  <h2 id="build-h">Build it yourself.</h2>
+  <div class="split">
+    <div>
+      <p>skymac is an early, personal project. There is no download and no notarised build. You compile it on your own Mac.</p>
+      <h3>You need</h3>
+      <ul>
+        <li>macOS 27 and Xcode 27</li>
+        <li>A free Apple Development certificate, made in Xcode under Settings, Accounts</li>
+        <li><a href="https://claude.com/claude-code">Claude Code</a>, signed in</li>
+      </ul>
+      <p>The first launch lists the permissions it needs. Only you can grant them.</p>
+    </div>
+    <div class="code"><pre id="commands" tabindex="0" aria-label="Commands"><code>git clone --recurse-submodules \
+  https://github.com/calvingunther66/skymac.git
+cd skymac
+scripts/build-app.sh --install
+open ~/Applications/Skymac.app</code></pre><button type="button" id="copy">Copy</button></div>
+  </div>
+</section>
+
+<section class="wrap" id="credits" aria-labelledby="credits-h">
+  <h2 id="credits-h">Built from six open projects.</h2>
+  <p class="lede">Three of them are named after a fall. That is where this page got its sky.</p>
+  <ul class="credits">
+    <li><a href="https://github.com/lymvista/DeskDive">DeskDive</a><span>The voice panel, the way Claude is given its tools, and the orange cursor</span><small>MIT or Apache-2.0</small></li>
+    <li><a href="https://github.com/walidboulanouar/freefall">freefall</a><span>The hands: work in an app without your pointer</span><small>MIT</small></li>
+    <li><a href="https://github.com/PycKamil/skyfall">skyfall</a><span>Rules for what is risky. Reading the screen and quick requests are planned</span><small>MIT</small></li>
+    <li><a href="https://github.com/haseab/retrace">Retrace</a><span>The recorder behind History, now part of skymac</span><small>MIT</small></li>
+    <li><a href="https://github.com/simular-ai/Agent-S">Agent-S</a><span>Checked plans of several steps. Planned</span><small>Apache-2.0</small></li>
+    <li><a href="https://github.com/ComputerUseAgent/AutoCua">AutoCua</a><span>A hidden second display to work on. Planned</span><small>MIT</small></li>
+  </ul>
+  <p>The notices are in <a href="https://github.com/calvingunther66/skymac/blob/main/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a>. skymac’s own code is public to read, and has no licence yet.</p>
+</section>
+</main>
+
+<footer class="night">
+  <div class="dissolve up" aria-hidden="true"></div>
+  <div class="wrap foot">
+    <p class="mark"><img src="/assets/cursor.svg" alt="" width="30" height="30">skymac</p>
+    <p>A personal project. Anthropic and Apple did not make it and do not endorse it. Claude and Claude Code are Anthropic’s products.</p>
+    <p>This site sets no cookies, counts no visits and loads nothing from other hosts.</p>
+    <p><a href="https://github.com/calvingunther66/skymac">Source on GitHub</a></p>
+  </div>
+</footer>
+</body>
+</html>
