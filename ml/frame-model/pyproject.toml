@@ -8,7 +8,7 @@ dependencies = [
     "numpy>=2.1",
     "scikit-learn==1.7.2",
     "scipy>=1.15",
-    "torch==2.7.1",             # the newest that coremltools 9 is tested with
+    "torch==2.13.0",             # the newest that coremltools 9 is tested with
     "tokenizers>=0.21",
     "huggingface-hub>=1.0",
     "safetensors>=0.5",
@@ -19,7 +19,7 @@ dependencies = [
 frame-model = "frame_model.cli:main"
 
 [dependency-groups]
-dev = ["pytest==8.4.2"]
+dev = ["pytest==9.0.3"]
 
 [tool.uv.sources]
 index-gate = { path = "../index-gate", editable = true }
