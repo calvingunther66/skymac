@@ -12,6 +12,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let opened: () -> Void
     private let doing = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let recording = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let restarted = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let pause = NSMenuItem(title: "Pause Recording", action: nil, keyEquivalent: "")
     private var entries: [Choice: NSMenuItem] = [:]
     /// Minutes. The last one has no end.
@@ -35,6 +36,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             if group.first?.0 == .record {
                 recording.isEnabled = false
                 menu.addItem(recording)
+                restarted.isEnabled = false
+                menu.addItem(restarted)
                 pause.submenu = NSMenu()
                 pause.submenu?.autoenablesItems = false
                 for (minutes, title) in Self.pauses {
@@ -90,6 +93,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             case .ready:
                 recorder.pauseRemaining.map { "Paused for \(Duration.seconds($0).formatted(.time(pattern: .minuteSecond)))" } ?? "Not recording"
             }
+        restarted.isHidden = recorder.restartedAfterFreeze == nil
+        restarted.title = recorder.restartedAfterFreeze.map {
+            "Froze, and restarted \($0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))"
+        } ?? ""
         pause.isHidden = !isReady || !recorder.isRecording
         entries[.record]?.isHidden = !isReady || recorder.isRecording
         entries[.record]?.title = recorder.pauseRemaining == nil ? "Start Recording" : "Resume Recording"

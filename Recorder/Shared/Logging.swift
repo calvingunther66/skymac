@@ -1413,6 +1413,31 @@ private actor MemoryLedgerStore {
     }
 }
 
+// MARK: - Restart after a freeze
+
+/// Decides when a frozen app is past saving. A slow moment, a sleeping Mac or a waiting dialog must
+/// never count: the main thread has to be silent for a minute and then miss several questions in a row.
+struct FreezeRestartRule {
+    var secondsFrozen: TimeInterval = 60
+    var questionsMissed = 5
+    /// If a restart was not possible, for instance because there were too many, ask for it again then.
+    var retrySeconds: TimeInterval = 30
+
+    private var missed = 0
+    private var lastAsked: TimeInterval?
+
+    mutating func shouldRestart(blockedFor seconds: TimeInterval, mainThreadAnswers: () -> Bool) -> Bool {
+        guard seconds >= secondsFrozen, !mainThreadAnswers() else {
+            (missed, lastAsked) = (0, nil)
+            return false
+        }
+        missed += 1
+        guard missed >= questionsMissed, lastAsked.map({ seconds - $0 >= retrySeconds }) ?? true else { return false }
+        lastAsked = seconds
+        return true
+    }
+}
+
 // MARK: - Main Thread Watchdog
 
 /// Detects when the main thread is blocked for too long (potential UI freeze)
@@ -1472,7 +1497,31 @@ public final class MainThreadWatchdog: @unchecked Sendable {
     /// Callback invoked when the auto-quit threshold is reached.
     private var autoQuitHandler: (@Sendable (_ blockedSeconds: TimeInterval) -> Void)?
 
+    /// Called when only a restart helps. Used on the watchdog's thread alone, once it runs.
+    private var restartHandler: (@Sendable (_ blockedSeconds: TimeInterval) -> Void)?
+    private var restartRule = FreezeRestartRule()
+
     private init() {}
+
+    /// What to do once the main thread has been stuck for a minute. Runs on the watchdog's thread. It may
+    /// be called again, if the app is still there later. Set it before `start`.
+    public func setRestartHandler(_ handler: @escaping @Sendable (_ blockedSeconds: TimeInterval) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        restartHandler = handler
+    }
+
+    /// Unlike the report, this goes on while the display sleeps: what ends that pause runs on the main
+    /// thread, which never comes if it is stuck. The time that the Mac itself sleeps does not count.
+    private func checkForRestart() {
+        lock.lock()
+        let elapsed = elapsedSecondsSinceLastHeartbeatLocked(nowUptimeNanos: DispatchTime.now().uptimeNanoseconds)
+        let handler = restartHandler
+        lock.unlock()
+        guard let handler, restartRule.shouldRestart(
+            blockedFor: elapsed, mainThreadAnswers: { mainThreadRespondedToProbe(timeout: 1) }) else { return }
+        handler(elapsed)
+    }
 
     /// Configure behavior when the watchdog detects an unrecoverable UI freeze.
     /// The callback is executed on the watchdog background thread.
@@ -1563,6 +1612,7 @@ public final class MainThreadWatchdog: @unchecked Sendable {
             while self?.isRunningSnapshot() == true {
                 Thread.sleep(forTimeInterval: 0.5)
                 self?.checkHeartbeat()
+                self?.checkForRestart()
             }
         }
         watchdogThread?.name = "MainThreadWatchdog"

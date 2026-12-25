@@ -31,6 +31,42 @@ enum AppRelaunch {
         relaunch(markAsCrashRecovery: true, crashRecoverySource: source)
     }
 
+    /// Ends this frozen process and opens skymac again. Works without the main thread. Does nothing if
+    /// skymac was restarted too often just now: a freeze at every start must not become a loop.
+    static func restartAfterFreeze(blockedSeconds: TimeInterval) {
+        let decision = CrashRecoverySupport.evaluateAndRecordCrashAutoRestart()
+        guard decision.shouldRelaunch else {
+            Log.critical(
+                "[Watchdog] Frozen for \(Int(blockedSeconds))s, but already restarted \(decision.recentCount) times in a few minutes. Waiting.",
+                category: .ui)
+            return
+        }
+        let path = preferredRelaunchPath(currentLaunchTarget: CrashRecoverySupport.currentLaunchTarget())
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/bash")
+        task.arguments = ["-c", freezeRestartScript(processIdentifier: getpid(), path: path)]
+        // The crash helper would open a second skymac.
+        _ = prepareDisconnectSuppressionForShellFallback()
+        do { try task.run() } catch {
+            _ = CrashRecoverySupport.clearDisconnectSuppression()
+            Log.critical("[Watchdog] The restart after a freeze failed: \(error)", category: .ui)
+            return
+        }
+        Log.critical("[Watchdog] Frozen for \(Int(blockedSeconds))s. Restarting.", category: .ui)
+    }
+
+    /// Kills the process from outside: a normal exit first tidies up, and can wait for the very lock that
+    /// froze the app. `open` comes after its end, since it would only bring a running skymac to the front.
+    static func freezeRestartScript(processIdentifier: pid_t, path: String) -> String {
+        let open = fallbackLaunchCommand(atPath: path, markAsCrashRecovery: true, crashRecoverySource: .watchdogAutoQuit)
+        return """
+            sleep 1
+            kill -9 \(processIdentifier)
+            for _ in {1..50}; do kill -0 \(processIdentifier) 2>/dev/null || break; sleep 0.2; done
+            \(open)
+            """
+    }
+
     private static func relaunch(
         markAsCrashRecovery: Bool,
         crashRecoverySource: CrashRecoverySupport.RelaunchSource?

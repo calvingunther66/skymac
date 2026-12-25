@@ -94,6 +94,7 @@ public final class RecorderHost: NSObject {
             DashboardViewModel.recordAppLaunch(coordinator: wrapper.coordinator)
             if let source = CrashRecoveryManager.shared.recoveryLaunchSource {
                 DashboardViewModel.recordCrashAutoRestart(coordinator: wrapper.coordinator, source: source)
+                if source == .watchdogAutoQuit { restartedAfterFreeze = Date() }
             }
             state = .ready
             let requests = waiting
@@ -217,7 +218,11 @@ public final class RecorderHost: NSObject {
                     cleanupSupplementalReports: true)
             }
         }
+        MainThreadWatchdog.shared.setRestartHandler { AppRelaunch.restartAfterFreeze(blockedSeconds: $0) }
     }
+
+    /// When skymac started, if it did so by itself because it had frozen.
+    public private(set) var restartedAfterFreeze: Date?
 
     private func handleMissingMasterKeyRedactionIfNeeded(
         coordinator: AppCoordinator,
