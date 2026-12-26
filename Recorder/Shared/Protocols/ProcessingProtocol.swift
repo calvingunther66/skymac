@@ -30,6 +30,13 @@ public protocol ProcessingProtocol: Actor {
 
     /// Get current configuration
     func getConfig() async -> ProcessingConfig
+
+    /// Gives up on an extraction that never came back, so that the next one can start.
+    func abandonExtraction() async
+}
+
+public extension ProcessingProtocol {
+    func abandonExtraction() async {}
 }
 
 // MARK: - OCR Protocol

@@ -86,7 +86,7 @@ public final class LaunchTrace: @unchecked Sendable {
         let snapshots: [Snapshot]
     }
 
-    public static let launchDirectory = NSHomeDirectory() + "/Library/Logs/Skymac/launch"
+    public static let launchDirectory = Log.logDirectory + "/launch"
     private static let maxRetainedTraces = 20
     private static let stallThresholdMs: Double = 150
     private static let bootLaunchWindowSeconds: Double = 15 * 60

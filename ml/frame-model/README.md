@@ -6,7 +6,7 @@ A small model that reads the text of each recorded screen and answers, on this M
 - **Sensitive screen**, such as a password or a bank page. It misses many, so it may only ever add protection.
 - **Same task** as on the screen before.
 
-The recorder runs it after reading a screen (`Recorder/Processing/FrameClassifier`) and writes the answers to the table
+The recorder runs it (`Recorder/Processing/FrameClassifier`) on screens it has read, on power or when the Mac is idle, and writes the answers to the table
 `frame_label`. It is on trial: nothing else in skymac uses them yet. Whether a screen has to go to the cloud model is
 decided by the much smaller model in [index-gate](../index-gate), which did just as well at that.
 

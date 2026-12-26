@@ -4,6 +4,7 @@ import RecorderDatabase
 import RecorderStorage
 import RecorderCapture
 import RecorderProcessing
+import RecorderRead
 import RecorderSearch
 import RecorderMigration
 import RecorderArchive
@@ -40,6 +41,7 @@ public actor ServiceContainer {
     public let semanticIndexer: SemanticIndexer
     public var dataAdapter: DataAdapter?
     public var processingQueue: FrameProcessingQueue?
+    private var classifier: FrameClassifier?
 
     #if DEBUG
     /// Gives pipeline tests the real queue without starting workers or optional data sources.
@@ -392,8 +394,17 @@ public actor ServiceContainer {
             search: search,
             config: .default
         )
-        // Only for the real history: tests must not load the owner's model.
-        if databasePath == AppPaths.databasePath { await queue.setClassifier(FrameClassifier(database: database)) }
+        // Only for the real history: tests must not load the owner's model, and nothing is held back from them.
+        if databasePath == AppPaths.databasePath {
+            await queue.setBackgroundRule { BackgroundWork.current() }
+            if let helper = ReadingHelper.inApp() {
+                await processing.useReader(helper)
+                await queue.setReader(helper)
+            }
+            let labeller = FrameClassifier(database: database)
+            await labeller.start { BackgroundWork.current() }
+            classifier = labeller
+        }
         self.processingQueue = queue
         Log.info("✓ Processing queue initialized", category: .app)
 
@@ -756,6 +767,7 @@ public actor ServiceContainer {
         // }
 
         // Stop processing queue workers
+        await classifier?.stop()
         await processingQueue?.stopWorkers()
         Log.info("✓ Processing queue workers stopped", category: .app)
 

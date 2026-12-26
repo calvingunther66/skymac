@@ -137,6 +137,7 @@ public enum DailyMetricsQueries {
         case recordingRecoveryAction = "recording_recovery_action"  // metadata: JSON {action: interrupted|resumed, reason: error code or fixed word} (one row per transition, not per retry)
         case storageHealthBannerAction = "storage_health_banner_action"  // metadata: JSON {action, severity, availableGB, shouldStop}
         case crashRecoveryApprovalBannerAction = "crash_recovery_approval_banner_action"  // metadata: JSON {action, status}
+        case ocrStall = "ocr_stall"  // metadata: JSON {event: start|end, reason?, waiting?, minutes?}
         case debugWatchdogHangTriggered = "debug_watchdog_hang_triggered"
         case debugCaptureInterruptionTriggered = "debug_capture_interruption_triggered"
         case debugEncodingInterruptionTriggered = "debug_encoding_interruption_triggered"
