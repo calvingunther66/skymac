@@ -1,0 +1,19 @@
+[project]
+name = "model-kit"
+version = "0.1.0"
+description = "Connects a model in its own process to skymac, and scores it on invented tasks."
+requires-python = ">=3.12,<3.14"
+dependencies = []
+
+[project.scripts]
+model-kit = "model_kit.cli:main"
+
+[dependency-groups]
+dev = ["pytest==9.0.3"]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["model_kit"]

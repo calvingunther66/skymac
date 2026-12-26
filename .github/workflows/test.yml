@@ -57,6 +57,7 @@ jobs:
         include:
           - folder: index-gate
             runs-on: ubuntu-latest
+          - { folder: model-kit, runs-on: ubuntu-latest }
           # On Linux the lock file brings gigabytes of CUDA for torch. On a Mac it does not.
           - folder: frame-model
             runs-on: macos-26
