@@ -1,0 +1,76 @@
+# Runs the tests on every pull request and every push to main, and checks that the app still builds.
+# Nothing is signed with a certificate, installed or published. No secrets, a read-only token, actions pinned by commit.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push stops the run for the older one.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    name: Swift
+    # macOS 27 with Xcode 27, on Apple silicon. The label says Xcode; there is no macos-27.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Freefall, the only submodule that the build needs
+        run: git submodule update --init --depth 1 freefall
+      - name: Versions
+        run: sw_vers && xcodebuild -version && swift --version
+      # SKYMAC_LIVE_TEST, SKYMAC_SPEECH_TEST and SKYMAC_CLAUDE_TEST stay unset, so the tests behind them are skipped.
+      # The one test left out by name asks if this Mac has a hardware HEVC encoder, which a virtual Mac need not have.
+      - name: Test
+        shell: bash # with pipefail, so that tee does not hide a failure
+        run: scripts/test.sh --skip 'HEVCEncoderTests/testHardwareAccelerationAvailability' 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: List what was skipped
+        if: always()
+        run: |
+          {
+            echo '### Tests that did not run'
+            echo '```'
+            echo 'HEVCEncoderTests/testHardwareAccelerationAvailability (left out in test.yml)'
+            grep -E "Test skipped|(Test|Suite) .* skipped" "$RUNNER_TEMP/test.log" | sort -u || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the app, signed ad hoc
+        run: scripts/build-app.sh
+        env:
+          SKYMAC_SIGN_IDENTITY: "-"
+
+  python:
+    name: Python (${{ matrix.folder }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - folder: index-gate
+            runs-on: ubuntu-latest
+          # On Linux the lock file brings gigabytes of CUDA for torch. On a Mac it does not.
+          - folder: frame-model
+            runs-on: macos-26
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Test
+        working-directory: ml/${{ matrix.folder }}
+        run: uv run --locked pytest

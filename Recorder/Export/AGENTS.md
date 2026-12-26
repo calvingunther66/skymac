@@ -1,12 +1,12 @@
 # EXPORT Agent Instructions
 
-You are responsible for the **Export** module: turning skymac's input events and the frames around them into a privacy-filtered training dataset. It is used only by `skymac-history export`; the app does not link it.
+You are responsible for the **Export** module: turning skymac's input events and the frames around them into a privacy-filtered training dataset. The export itself is used only by `skymac-history export`. The app uses only `ExportDenyList`, through `Sources/SkymacMemory/HistoryRules.swift`, to keep Claude out of the same places.
 
 ```
 Export/
-├── ExportDenyList.swift        # Parses the MCP server's retrace_mcp.toml [privacy] table (bundles, URL/window patterns, hidden segments) + matching
+├── ExportDenyList.swift        # Parses the [privacy] table of skymac's history.toml and of retrace-mcp's retrace_mcp.toml (bundles, URL/window patterns, hidden segments) + matching
 ├── InputEventExporter.swift    # Gates events/frames, decodes + downscales frames, writes events.jsonl / frames/ / manifest.json
-└── Tests/                      # ExportTests target (real in-memory DatabaseManager + synthetic image source)
+└── Tests/                      # RecorderExportTests target (real in-memory DatabaseManager + synthetic image source)
 ```
 
 ## Output

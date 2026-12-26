@@ -1,6 +1,6 @@
 # CAPTURE / Input: input event logging
 
-Off by default (`CaptureConfig.inputEventLoggingEnabled`, independent of `captureOnMouseClick`). A second listen-only `CGEvent` tap (`InputEventMonitor`; `MouseClickMonitor` is untouched) feeds a pure `InputEventAggregator`, then a context lookup, then `InputPrivacyPolicy`, then `CaptureManager.onInputEvent`. The App layer persists events (`Core/InputEventWriter.swift`) and links them to frames.
+Off by default (`CaptureConfig.inputEventLoggingEnabled`, independent of `captureOnMouseClick`). A second listen-only `CGEvent` tap (`InputEventMonitor`; `MouseClickMonitor` is untouched) feeds a pure `InputEventAggregator`, then a context lookup, then `InputPrivacyPolicy`, then `CaptureManager.onInputEvent`. Core persists events (`Core/InputEventWriter.swift`) and links them to frames.
 
 ```
 Capture/Input/

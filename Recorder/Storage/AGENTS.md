@@ -13,7 +13,6 @@ Storage/
 ├── SegmentWriterImpl.swift       # Simpler SegmentWriter (no WAL); UNREFERENCED, nothing constructs it
 ├── ImageExtractor.swift          # ImageExtractor protocol + HEVCStorageExtractor (skymac) + AVAssetExtractor (Rewind MP4)
 ├── FrameImageEncoder.swift       # FrameImageEncoder: never-upscaling max-side downscale + JPEG/PNG encode of a decoded CGImage (CGContext/ImageIO, safe off the main thread). Used by Export; Tests/FrameImageEncoderTests decode the output and assert exact pixels
-├── ImageExtractor.swift.bak      # STRAY tracked backup file, not compiled; should be removed with `git rm`
 ├── GeneratorCachePolicy.swift    # Idle/LRU eviction policy for AVAssetImageGenerator caches
 ├── StorageModuleError.swift      # Storage-local RecorderError cases
 ├── Audio/
@@ -28,7 +27,7 @@ Storage/
 ├── WAL/
 │   ├── WALManager.swift          # Per-segment write-ahead log: lossless LZFSE records (V2) + legacy raw reads, checksums, quarantine handling
 │   └── RecoveryManager.swift     # Startup recovery: re-encode orphaned WAL sessions, repair unfinalized videos
-└── Tests/                        # StorageTests target (path: Storage/Tests)
+└── Tests/                        # RecorderStorageTests target
     ├── DirectoryManagerTests.swift
     ├── HEVCEncoderTests.swift
     ├── StorageManagerTests.swift
@@ -99,7 +98,7 @@ The old docs described `Storage/Encryption/EncryptionManager.swift` and `Keychai
 
 | Mechanism | Where | Notes |
 | --- | --- | --- |
-| SQLCipher database encryption | `Database/DatabaseManager.setEncryptionKey` (`PRAGMA key`) | Opt-in: only when the `encryptionEnabled` default (suite `io.retrace.app`) is true; key generated and stored in Keychain (`AppPaths.keychainService/Account`) |
+| SQLCipher database encryption | `Database/DatabaseManager.setEncryptionKey` (`PRAGMA key`) | Opt-in: only when the `encryptionEnabled` default (suite `io.github.calvingunther66.skymac`) is true; key generated and stored in Keychain (`AppPaths.keychainService/Account`) |
 | Master key + recovery phrase | `Shared/MasterKeyManager.swift` | Keychain-backed; derives the secret used for OCR-region scrambling/redaction; includes an AES-GCM self-test |
 | AES-GCM protected text | `Shared/ReversibleOCRScrambler.swift` | Protected OCR text (`rtx1.` prefix) and reversible patch scrambling |
 
@@ -121,8 +120,8 @@ Run `swift test --filter RecorderStorageTests`. Tests cover HEVC encoding with r
 
 ## Dependencies
 
-- **Input from**: CAPTURE (via the App layer: `CapturedFrame` to encode and store)
-- **Output to**: UI (frame data for playback), DATABASE (`VideoSegment` metadata via the App layer)
+- **Input from**: CAPTURE (via Core: `CapturedFrame` to encode and store)
+- **Output to**: UI (frame data for playback), DATABASE (`VideoSegment` metadata via Core)
 - **Uses types**: `CapturedFrame`, `VideoSegment`, `VideoSegmentID`, `StorageConfig`, `VideoEncoderConfig`, `StorageError`
 
 ## DO NOT
@@ -150,5 +149,4 @@ Run `swift test --filter RecorderStorageTests`. Tests cover HEVC encoding with r
 
 ## Cleanup Needed (not done here)
 
-- Remove tracked stray file `Storage/ImageExtractor.swift.bak` (`git ls-files` lists it; it differs from `ImageExtractor.swift`).
 - `Storage/SegmentWriterImpl.swift` has no callers; delete it or document why it is kept.

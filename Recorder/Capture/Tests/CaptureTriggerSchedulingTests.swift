@@ -185,7 +185,7 @@ final class CaptureTriggerSchedulingTests: XCTestCase {
         )
 
         try await manager.startCapture(
-            config: testConfig(captureIntervalSeconds: 0.05)
+            config: testConfig(captureIntervalSeconds: 0.4)
         )
         let stream = await manager.frameStream
         let streamTask = collectFrames(from: stream, into: collector)
@@ -194,16 +194,18 @@ final class CaptureTriggerSchedulingTests: XCTestCase {
             Task { try? await manager.stopCapture() }
         }
 
-        try await sleep(milliseconds: 40)
+        // The click comes at 300 ms, before the capture due at 400, and moves that to about 710. There
+        // is at least 100 ms around each check, so a slow machine does not fail it.
+        try await sleep(milliseconds: 300)
         await mouseClickMonitor.emitMouseUp()
 
-        try await sleep(milliseconds: 25)
+        try await sleep(milliseconds: 250)
         let firstCaptureCount = await backend.captureCount()
         let firstCollectedFrameCount = await collector.count()
         XCTAssertEqual(firstCaptureCount, 1)
         XCTAssertEqual(firstCollectedFrameCount, 1)
 
-        try await sleep(milliseconds: 70)
+        try await sleep(milliseconds: 350)
         let finalCaptureCount = await backend.captureCount()
         let finalCollectedFrameCount = await collector.count()
         XCTAssertEqual(finalCaptureCount, 2)

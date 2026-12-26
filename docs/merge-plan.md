@@ -5,23 +5,23 @@ How to turn the five projects into one Mac app with Claude as its main brain. Th
 
 ## The short version
 
-1. **Keep the DeskDive fork's workflow.** You speak, the Claude app thinks with everything it knows about
-   you, and Claude works the Mac through MCP. That already works and is the product.
+1. **Keep the DeskDive fork's workflow.** You speak, Claude thinks, and it works the Mac through MCP. skymac runs
+   Claude Code in the background for this, with no window to look at.
 2. **Give it better hands.** Freefall's Swift client replaces the screenshot-and-pointer layer: named
    controls, and work in the background without taking the pointer.
 3. **Put one gate in front of the mouse and keyboard.** Every action from any brain passes the same check
    inside the app. None of the five does this fully today.
-4. **Answer simple requests locally.** Skyfall's rules handle them at once. On-device Gemma, on the Mac or
-   an attached iPhone, is the offline mode.
+4. **Answer simple requests locally.** Skyfall's rules handle them at once. Offline, Apple's on-device model is tried
+   first, then Gemma on an attached iPhone or on the Mac.
 5. **Leave a socket for your own model.** It plugs in per job and can be tested without risk.
 
-DeskDive stays in daily use until skymac matches it at the end of stage 3.
+DeskDive was uninstalled on 2026-12-23, so skymac is no longer measured against it.
 
 ## Fixed points
 
 | Fact | What it means for the design |
 |---|---|
-| Claude app is the main brain | MCP server is core, not an extra. No Python planner in the main path |
+| Claude Code is the main brain, run by skymac | MCP server is core, not an extra. No Python planner in the main path |
 | The development Mac has 8 GB of memory | Load models on demand; Apple speech instead of Parakeet; no Linux VM on this Mac |
 | No paid Apple Developer account yet | Sign with a free Apple Development certificate; nothing may need notarisation |
 | A personal computer-use model is coming | Models are chosen per job and can only propose |
@@ -31,8 +31,8 @@ DeskDive stays in daily use until skymac matches it at the end of stage 3.
 ```mermaid
 flowchart TB
   subgraph Brains["Brains: they only propose"]
-    C[Claude app and Claude Code]
-    G[Gemma 4<br/>Mac or iPhone over USB]
+    C[Claude Code]
+    G[Apple's on-device model<br/>Gemma 4 on Mac or iPhone]
     Y[Your model<br/>later]
   end
   subgraph App["Skymac.app: the only process with Mac permissions"]
@@ -47,7 +47,7 @@ flowchart TB
   subgraph Where["Where the work happens"]
     W1[Your apps, in the background]
     W2[Your apps, in front]
-    W3[Hidden display<br/>AutoCua]
+    W3[Hidden display]
   end
   V --> F
   F -->|simple| K
@@ -64,7 +64,7 @@ flowchart TB
 ### Rules that must always hold
 
 1. Only Skymac.app holds Accessibility, Screen Recording and Microphone permission.
-2. Only the broker can call the hands. Claude, Gemma and your model can only *propose*.
+2. Only the broker can call the hands. Claude, the on-device models and your model can only *propose*.
 3. A click is judged by what is under it. For a click by position, look up the accessibility element
    there, then use OCR. If neither says what it is, ask.
 4. Allow and Confirm need a real hardware click. No brain can approve itself, and neither can a voice.
@@ -104,10 +104,11 @@ Few tools with clear errors work better than many. Keep the DeskDive fork's serv
 | Risk check | skyfall `Safety`, `SystemPrompts`; freefall `gate.py` and Rust `gate` | Port to Swift | Combines app rules with command rules |
 | Approvals and takeover | skyfall `LiveInput`, `LiveControl`; deskdive `protected.rs`, `filter.rs` | Link and port | Hardware-click proof plus strict focus checks |
 | Speech to text | skyfall `AppleSpeechEngine`, `MicSource`, `ReplyEcho`; deskdive `apple.swift` | Link | On-device, no extra download, echo cancelling |
+| On-device model, Apple's | macOS's `FoundationModels` | Called from Swift | Comes with macOS, and works offline |
 | On-device model, Mac | skyfall `SkyfallLiteRT`, `FfiModel` | Link, optional | Runs on the Neural Engine |
 | On-device model, iPhone | opencode fork `packages/iphone` | Copy `PhoneKit`; port `usbmux.ts` | Built and measured on this hardware |
 | Screen history, clicks, skills | The recorder Retrace, all of it | Moved into `Recorder/` | Already records, reads text and hides private things |
-| Hidden display | AutoCua `Mac_CUA.rs` and its input code | Signed helper; input ported to Swift | Nothing else offers this |
+| Hidden display | macOS's `CGVirtualDisplay`; AutoCua `Mac_CUA.rs` as the reference | Called from Swift and Objective-C in the app | Tried here with a test app, and needs no Rust helper |
 | Other hosted models | freefall Python brain | Optional, later | Wide provider support, but adds a Python runtime |
 
 **Link** means using the submodule as a Swift package. **Port** means copying or rewriting into skymac with
@@ -151,12 +152,11 @@ skymac/
     SkymacControl/    broker, approvals, takeover; wraps FreefallClient
     SkymacSenses/     element store, OCR, speech; wraps Skyfall modules
     SkymacMemory/     screen history for Claude, demonstrations, skills; only reads
-    SkymacModels/     the model contract; Gemma on Mac, iPhone link, local socket
+    SkymacModels/     the model contract; Apple's model, Gemma on Mac, iPhone link, local socket
     SkymacMCP/        server for Claude; connect and disconnect
     SkymacApp/        voice panel, cards, pointer, setup, settings
   Recorder/           records the screen and shows it: capture, text, storage, search, windows
   phone/              PhoneKit and the iPhone app
-  helpers/screen/     hidden display helper (Rust, from AutoCua)
   bench/              the same tasks for every brain
   freefall/ skyfall/ Agent-S/ AutoCua/ deskdive/     submodules
 ```
@@ -172,6 +172,9 @@ files that have it, the module still compiles.
 ## Build order
 
 Each stage ends with something usable and a test that must pass.
+
+The stages keep their numbers, but the order after 1 and 2 is now **3, 4, 6, 5, 7**. On-device mode (5) needs the model contract and the
+bench, and both are made in 6. The island (4b) is small and nothing waits for it.
 
 ### 1. App and voice panel
 An app shell on `FreefallCore` and `FreefallClient`, with DeskDive's voice panel, its own bundle id, stable
@@ -190,8 +193,7 @@ and after one refusal macOS stops asking without saying so. Its settings also me
 Send and a new chat for every request, and its `claude://` link comes to the front even when opened in the
 background. The user wants to speak and hear the answer, and nothing else. So skymac runs `claude -p` itself, out
 of sight, and speaks what it says. The app's memory is the one loss. The user plans to keep a live copy of their
-memories in the Agent Hub, which Claude Code can already read. Where this document says "the Claude app" for
-stages 3 and 4, read "Claude Code".
+memories in the Agent Hub, which Claude Code can already read. [models.md](models.md#claude) describes how it is run.
 
 - Claude Code gets skymac's tools, web search and reading the Agent Hub. It has no shell or file tools, and
   every other tool is refused, since nobody is there to be asked.
@@ -227,8 +229,11 @@ while the person uses that same app. A second running copy of an app under the s
 
 ### 3. Claude works the Mac
 The MCP server and `connect`. `look` and single-step `act` first, then steps in one call.
-**Done when** Claude finishes a multi-step task in the background while you use the pointer elsewhere, in
-fewer calls than DeskDive needs for the same task. Then switch daily use from DeskDive to skymac.
+**Done when** Claude finishes a multi-step task in the background while you use the pointer elsewhere, and the calls,
+tokens and seconds of 3 to 5 fixed tasks are recorded here. The tasks stay the same, so later changes can be
+compared with these numbers.
+
+*Changed:* this stage was to be compared with DeskDive, which was uninstalled on 2026-12-23. The numbers are not recorded yet.
 
 ### 3b. Memory and skills
 Added on 2026-12-24. The recorder keeps the screen, its text and, since a fix for stalled lookups, clicks. skymac turns that into three tools:
@@ -249,22 +254,38 @@ Added on 2026-12-24. The recorder keeps the screen, its text and, since a fix fo
 
 ### 4. Quick requests and conversation
 Skyfall's rules in front of Claude, plus `listen` and `say`.
-**Done when** simple spoken requests work with the network off, and one Claude chat can go back and forth by voice.
+**Done when** simple spoken requests work with the network off, and one conversation with Claude can go back and forth by voice.
 
-### 5. On-device mode
-The model contract, then Gemma over the iPhone link, then Gemma on the Mac.
-**Done when** the same tasks run on Claude, iPhone and Mac with success, time and memory recorded, and
-the Mac stays responsive with the Claude app open.
+### 4b. The island
+Added on 2026-12-25, not built yet. A small pill at the top of the screen that shows what skymac is doing: listening, thinking,
+working in an app, waiting for your yes, stopped. The development Mac has no notch, so skymac draws the pill itself, just
+under the menu bar. It follows [the design](../design/README.md): orange only when something is live, and nothing moves when nothing happens.
+
+It is written in Swift, inside the app. Rust was considered and not used: what the pill shows is already in the app, and its window and drawing are
+Apple's own Swift and Objective-C interfaces. In Rust it would need a bridge to those, or a second program that is told over a socket what the
+app already knows, for something this small.
+
+The approval card stays separate. The pill can say that skymac is waiting, but it has no Allow button, so there is still one place to say yes,
+with its real click, its guard against a click made too early, and its time limit.
+**Done when** the pill follows a request from the first word to the answer, never takes the focus or a click meant for the app
+under it, uses no processor time at rest, and the approval card's tests pass unchanged.
 
 ### 6. Your model
-The local socket, shadow mode and the recorder.
+Comes before stage 5. The model contract, the local socket, shadow mode and the bench. The recorder is already there, since stage 3b.
 **Done when** a stub written in Python can take over one job, is stopped by the gate like any other brain, and
-appears in the bench beside Gemma and Claude.
-*If your model is ready sooner, this can follow stage 2. It needs only the contract and the gate.*
+appears in the bench beside Claude.
+
+### 5. On-device mode
+Uses the contract and the bench from stage 6. Apple's on-device model first, since macOS brings it, then Gemma over the
+iPhone link, then Gemma on the Mac. Apple's model gives an answer without a probability, which the contract
+[allows for](models.md#answers-without-a-probability).
+**Done when** the same tasks run on Claude, Apple's model, iPhone and Mac with success, time and memory recorded, and
+the Mac stays responsive while Claude Code runs.
 
 ### 7. Hidden display
-The AutoCua helper, prebuilt and signed, behind an experimental switch. It opens second copies of apps, so
-check memory first.
+`CGVirtualDisplay`, a private macOS class, called from Swift and Objective-C inside the app, behind an experimental switch. No Rust helper
+is needed: in a test during stage 1 it held a test app's window out of sight, and Accessibility could press its button. AutoCua's helper stays the
+reference for the details. Not known yet: whether everyday apps work there, and what it costs in memory. Check memory first.
 **Done when** Claude finishes a task there with no window or focus change on your screen.
 
 ### Later, only if needed
@@ -276,7 +297,7 @@ unattended, and the Linux VM on a Mac with more memory.
 | Risk | Response |
 |---|---|
 | Claude round trips feel slow | Rules first, text instead of pictures, several steps per call; measure calls per task |
-| The Claude app changes its links or MCP support | Keep both behind one small module; Claude Code is the fallback, without the app's memory |
+| Claude Code changes its options or its output | Keep it behind one small file, `ClaudeCode.swift`; test with each new version |
 | A macOS update breaks background input or the hidden display, which use undocumented behaviour | Test on each beta; fall back to working in front, and say so |
 | Memory runs out on 8 GB | Prefer the iPhone, load on demand, unload under pressure |
 | Merging two rule sets leaves a hole | Reuse freefall's parity cases, skyfall's safety tests and deskdive's control cases |
