@@ -8,7 +8,7 @@ dependencies = [
     "numpy>=2.1",
     "scikit-learn==1.7.2",
     "scipy>=1.15",
-    "torch==2.13.0",             # the newest that coremltools 9 is tested with
+    "torch==2.13.0",            # newer than coremltools 9 is tested with, but the export gives the same answers as with 2.7.1
     "tokenizers>=0.21",
     "huggingface-hub>=1.0",
     "safetensors>=0.5",
