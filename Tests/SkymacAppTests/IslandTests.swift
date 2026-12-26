@@ -471,6 +471,36 @@ extension Island {
         }
     }
 
+    /// What was done on this Mac is in skymac's own words, so it can be shown.
+    @Test func whatWasDoneHereIsSaid() {
+        var island = Island()
+        island.take(.began(id: "one", text: "Open Notes", place: "On this Mac"), at: 0)
+        #expect(island.place == "On this Mac")
+        #expect(island.take(.ended(id: "one", .done(isSilent: true, says: "Opened Notes."), speech: nil), at: 0) == [.announce("Opened Notes.")])
+        #expect(island.word == "Done" && island.line == "Opened Notes." && island.place == "On this Mac" && island.shape == .peek)
+        island.take(.began(id: "two", text: "Press Send", place: "On this Mac"), at: 1)
+        island.take(.ended(id: "two", .failed(.said("You did not approve: press “Send”.")), speech: nil), at: 1)
+        #expect(island.mood == .failed && island.line == "You did not approve: press “Send”.")
+        // It turned out to be for Claude after all.
+        island.take(.began(id: "three", text: "Press Reply", place: "On this Mac"), at: 2)
+        island.take(.began(id: "three", text: "Press Reply", place: "Claude"), at: 2.1)
+        #expect(island.mood == .thinking && island.place == "Claude" && island.target == .request("three"))
+    }
+
+    @Test func sayingAndAskingOnTheWay() {
+        var island = Island.asked()
+        island.take(.tool(id: "one", Island.Tool("say", ["text": "secret"])), at: 0)
+        #expect(island.mood == .speaking && island.word == "Speaking" && island.line == "Telling you how it goes." && island.target == .request("one"))
+        island.take(.tool(id: "one", Island.Tool("listen", ["question": "secret"])), at: 1)
+        #expect(island.mood == .speaking && island.word == "Asking" && !island.words.contains("secret"))
+        // Orange, and with a Stop for the microphone, as when they talk by themselves.
+        island.take(.microphone(true), at: 2)
+        #expect(island.mood == .listening && island.cursor == .listening && island.target == .microphone && island.line?.contains("Claude’s question") == true)
+        island.take(.microphone(false), at: 3)
+        island.take(.tool(id: "one", nil), at: 3)
+        #expect(island.mood == .thinking)
+    }
+
     @Test func longWordsAreCut() {
         var island = Island.asked(String(repeating: "a", count: 900) + "\nb")
         #expect(island.subject?.count == 401)

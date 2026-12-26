@@ -69,6 +69,10 @@ struct VoiceView: View {
                     // The words beside it say the same.
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
+                    if let question = model.question {
+                        Text("Claude asks").font(.system(size: 13)).foregroundStyle(.primary.opacity(0.65))
+                        Text(verbatim: question).font(.system(size: 17, weight: .semibold)).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                    }
                     if model.phase == .typing { field } else { words }
                     Text(status)
                         .font(.system(size: 13))
@@ -91,6 +95,7 @@ struct VoiceView: View {
     private var cursor: SkyState {
         switch model.phase {
         case .listening: .listening
+        case .asking: .speaking
         case .starting, .downloading: .thinking
         case .typing, .finished: model.isTeaching ? .watching : .idle
         case .failed: .stopped
@@ -115,7 +120,9 @@ struct VoiceView: View {
             .font(.system(size: 22, weight: .medium))
             .lineLimit(1...5)
             .focused($isWriting)
-            .onAppear { isWriting = true }
+            // A question comes by itself, so it takes no keys until they turn to it.
+            .onAppear { isWriting = model.question == nil || NSApplication.shared.keyWindow != nil }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { if $0.object is VoicePanel { isWriting = true } }
             .onSubmit { model.send() }
     }
 
@@ -131,6 +138,8 @@ struct VoiceView: View {
         switch model.phase {
         case .starting: "Starting…"
         case .downloading: "Getting the speech model…"
+        case .asking: "Your answer"
+        case .listening where model.question != nil, .typing where model.question != nil: "Your answer"
         case .listening, .typing: model.isTeaching ? "Done showing me?" : "What should I do?"
         case .finished: "Stopped listening"
         case .failed(.microphone): "skymac can’t hear you"
@@ -140,6 +149,8 @@ struct VoiceView: View {
         }
     }
 
+    private var isQuick: Bool { model.hasText && model.isQuick(model.text) }
+
     /// What is wrong, when the person's words are in its place above.
     private var cause: String { model.hasText ? prompt + ". " : "" }
 
@@ -147,11 +158,14 @@ struct VoiceView: View {
         switch model.phase {
         case .starting: "Opening the microphone"
         case .downloading: "macOS downloads it once for each language"
-        case .listening where model.sendingAt != nil: "Starting. Keep talking to add more."
+        case .asking: "The microphone opens after the question"
+        case .listening where model.question != nil: "Listening, for 20 seconds at most. Your answer goes to Claude."
+        case .typing where model.question != nil: "The microphone is off. Click above to answer. It goes to Claude."
+        case .listening where model.sendingAt != nil: "\(isQuick ? "Starting on this Mac" : "Starting with Claude"). Keep talking to add more."
         case .listening:
             if let silent = model.silentMicrophone { "Listening with this Mac’s microphone. \(silent) sends no sound." } else { "Listening" }
-        case .typing: "The microphone is off"
-        case .finished where model.sendingAt != nil: "Starting"
+        case .typing: isQuick ? "The microphone is off. skymac tries this on this Mac first." : "The microphone is off"
+        case .finished where model.sendingAt != nil: isQuick ? "Starting on this Mac" : "Starting with Claude"
         case .finished: "Stopped listening. Your words are ready to send."
         case .failed(.microphone): "Allow the microphone in System Settings"
         case .failed(.claudeMissing): cause + "Install it from claude.com/claude-code, then try again"
@@ -189,7 +203,7 @@ struct VoiceView: View {
                     model.close()
                 }
                 .buttonStyle(Capsuled(prominent: true))
-            } else {
+            } else if model.phase != .asking {
                 Button {
                     model.send()
                 } label: {
@@ -199,7 +213,7 @@ struct VoiceView: View {
                 .overlay { Countdown(end: model.sendingAt) }
                 .clipShape(.capsule)
                 .keyboardShortcut(.defaultAction)
-                .help("Do this in the background (Return)")
+                .help(model.question == nil ? "Do this in the background (Return)" : "Give this answer (Return)")
             }
         }
     }

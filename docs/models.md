@@ -42,7 +42,7 @@ Code can read the Agent Hub instead, where you plan to keep a live copy of your 
 |---|---|
 | Model | Claude Haiku 5.5, to spare your plan |
 | Sign-in | Your own, in Claude Code. skymac has no key for it |
-| Tools | skymac's own (`look`, `act`, `recall`, `learn`, `skill`), web search, and reading the Agent Hub. No shell and no file tools. Anything else is refused, since nobody is there to be asked |
+| Tools | skymac's own (`look`, `act`, `say`, `listen`, `recall`, `learn`, `skill`), web search, and reading the Agent Hub. No shell and no file tools. Anything else is refused, since nobody is there to be asked |
 | Permissions | None of skymac's. It is a separate program, and what it does to the Mac goes through the gate |
 | Instructions | skymac's own, plus the name and one-line description of each of your skills. No project's settings or instructions are read |
 | Size of a request | About 4,000 tokens at the start. With all of your claude.ai connectors it was 270,000, so only the Agent Hub's loads |

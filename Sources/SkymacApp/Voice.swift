@@ -2,13 +2,34 @@ import AVFoundation
 import AppKit
 import CoreAudio
 
+/// What says things aloud. A test plays one that makes no sound.
+@MainActor
+protocol Speaker: AnyObject {
+    /// For a request that was made without speech.
+    var isMuted: Bool { get set }
+    /// Whether the sound of this Mac is on, as far as it can be known.
+    var isAudible: Bool { get }
+    /// Every `say` that returned an id reports one end, however it ends.
+    var onSpeech: (UUID, Voice.Speech) -> Void { get set }
+    /// Nil if there is nothing to say.
+    @discardableResult func say(_ text: String) -> UUID?
+    func chime()
+    func quiet()
+}
+
 /// Reads answers aloud.
 ///
 /// It plays through a device it names, and never through Bluetooth headphones: a sound from
 /// the Mac makes AirPods leave the phone they are playing from.
 @MainActor
-final class Voice {
-    enum Speech: Equatable { case began(seconds: Double), ended }
+final class Voice: Speaker {
+    enum Speech: Equatable {
+        case began(seconds: Double)
+        /// To its last word.
+        case spoken
+        /// Cut off, or it never began.
+        case ended
+    }
 
     private var speaker: AVSpeechSynthesizer?
     private var player: AVAudioPlayer?
@@ -20,6 +41,7 @@ final class Voice {
     private var sound: NSSound?
     /// For a request that was made without speech.
     var isMuted = false
+    var isAudible: Bool { OutputDevice.isAudible() }
 
     /// Nil if there is nothing to say.
     @discardableResult func say(_ text: String) -> UUID? {
@@ -32,12 +54,12 @@ final class Voice {
         let speaker = AVSpeechSynthesizer()
         self.speaker = speaker
         Task {
-            guard let file = await Self.record(plain, with: speaker) else { return finish(id) }
+            guard let (file, isComplete) = await Self.record(plain, with: speaker) else { return finish(id) }
             defer { try? FileManager.default.removeItem(at: file) }
             // Something newer may have been said, or silence asked for, in the meantime.
             guard self.speaker === speaker, let player = try? AVAudioPlayer(contentsOf: file) else { return finish(id) }
             player.currentDevice = OutputDevice.best()
-            let watch = EndOfSound { [weak self] in Task { @MainActor in self?.finish(id) } }
+            let watch = EndOfSound { [weak self] isWhole in Task { @MainActor in self?.finish(id, isWhole && isComplete ? .spoken : .ended) } }
             player.delegate = watch
             (self.player, self.watch) = (player, watch)
             if player.play() { onSpeech(id, .began(seconds: player.duration)) } else { finish(id) }
@@ -46,10 +68,10 @@ final class Voice {
     }
 
     /// Only the first end of what is being said counts.
-    private func finish(_ id: UUID) {
+    private func finish(_ id: UUID, _ end: Speech = .ended) {
         guard saying == id else { return }
         saying = nil
-        onSpeech(id, .ended)
+        onSpeech(id, end)
     }
 
     /// The request was taken.
@@ -70,16 +92,19 @@ final class Voice {
     }
 
     /// The system's voice has no choice of device, so it goes to a file first. This takes a
-    /// fraction of the time that the words do.
-    static func record(_ text: String, with speaker: AVSpeechSynthesizer) async -> URL? {
+    /// fraction of the time that the words do. `isComplete` is false if that took too long and the end is missing.
+    static func record(_ text: String, with speaker: AVSpeechSynthesizer, seconds: Double = 15) async -> (file: URL, isComplete: Bool)? {
         let url = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString).caf")
         let recording = Recording(url)
         let (ended, end) = AsyncStream<Void>.makeStream()
-        let watch = EndOfSpeech { end.finish() }
+        let watch = EndOfSpeech { isWhole in
+            if isWhole { recording.complete() }
+            end.finish()
+        }
         speaker.delegate = watch
         speaker.write(AVSpeechUtterance(string: text)) { recording.add($0) }
         let limit = Task {
-            try? await Task.sleep(for: .seconds(15))
+            try? await Task.sleep(for: .seconds(seconds))
             end.finish()
         }
         for await _ in ended {}
@@ -88,23 +113,23 @@ final class Voice {
             try? FileManager.default.removeItem(at: url)
             return nil
         }
-        return url
+        return (url, recording.isComplete)
     }
 }
 
 /// macOS 27 sends no empty last buffer, only this.
 private final class EndOfSpeech: NSObject, AVSpeechSynthesizerDelegate {
-    private let done: @Sendable () -> Void
-    init(_ done: @escaping @Sendable () -> Void) { self.done = done }
-    func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) { done() }
-    func speechSynthesizer(_: AVSpeechSynthesizer, didCancel _: AVSpeechUtterance) { done() }
+    private let done: @Sendable (Bool) -> Void
+    init(_ done: @escaping @Sendable (Bool) -> Void) { self.done = done }
+    func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) { done(true) }
+    func speechSynthesizer(_: AVSpeechSynthesizer, didCancel _: AVSpeechUtterance) { done(false) }
 }
 
 private final class EndOfSound: NSObject, AVAudioPlayerDelegate {
-    private let done: @Sendable () -> Void
-    init(_ done: @escaping @Sendable () -> Void) { self.done = done }
-    func audioPlayerDidFinishPlaying(_: AVAudioPlayer, successfully _: Bool) { done() }
-    func audioPlayerDecodeErrorDidOccur(_: AVAudioPlayer, error _: (any Error)?) { done() }
+    private let done: @Sendable (Bool) -> Void
+    init(_ done: @escaping @Sendable (Bool) -> Void) { self.done = done }
+    func audioPlayerDidFinishPlaying(_: AVAudioPlayer, successfully isWhole: Bool) { done(isWhole) }
+    func audioPlayerDecodeErrorDidOccur(_: AVAudioPlayer, error _: (any Error)?) { done(false) }
 }
 
 private final class Recording: @unchecked Sendable {
@@ -112,6 +137,7 @@ private final class Recording: @unchecked Sendable {
     private let url: URL
     private var file: AVAudioFile?
     private var isClosed = false
+    private var hasAll = false
 
     init(_ url: URL) { self.url = url }
 
@@ -126,6 +152,10 @@ private final class Recording: @unchecked Sendable {
             try? file?.write(from: buffer)
         }
     }
+
+    /// The voice came to its end before the file was closed.
+    func complete() { lock.withLock { if !isClosed { hasAll = true } } }
+    var isComplete: Bool { lock.withLock { hasAll } }
 
     /// False if nothing was recorded.
     func close() -> Bool {
@@ -144,6 +174,22 @@ enum OutputDevice {
         let all = devices()
         let current: AudioDeviceID? = value(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
         return pick(all, current: current)
+    }
+
+    /// Not if that device is muted or at 0. One without a volume, such as many displays, counts as on.
+    static func isAudible() -> Bool {
+        let uid = best()
+        guard let id = devices().first(where: { $0.uid == uid })?.id else { return false }
+        /// For the device, or else for its channels.
+        func read<T>(_ selector: AudioObjectPropertySelector) -> [T] {
+            func one(_ element: AudioObjectPropertyElement) -> T? { value(id, selector, kAudioObjectPropertyScopeOutput, element) }
+            return one(kAudioObjectPropertyElementMain).map { [$0] } ?? [1, 2].compactMap(one)
+        }
+        return isAudible(mutes: read(kAudioDevicePropertyMute), volumes: read(kAudioDevicePropertyVolumeScalar))
+    }
+
+    static func isAudible(mutes: [UInt32], volumes: [Float32]) -> Bool {
+        (mutes.isEmpty || mutes.contains(0)) && (volumes.isEmpty || volumes.contains { $0 > 0 })
     }
 
     struct Device {
@@ -177,8 +223,11 @@ enum OutputDevice {
         }
     }
 
-    private static func value<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> T? {
-        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private static func value<T>(
+        _ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+        _ element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+    ) -> T? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
         var size = UInt32(MemoryLayout<T>.size)
         let place = UnsafeMutablePointer<T>.allocate(capacity: 1)
         defer { place.deallocate() }

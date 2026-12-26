@@ -84,7 +84,8 @@ flowchart TB
 | `act` | 1 to 8 steps on controls or positions, each with an expected result | Agent-S `gui_plan`, deskdive `desktop_act` |
 | `open` | An app, file or web address | skyfall, deskdive |
 | `point` | Draws on your screen to show you something | deskdive `overlay_annotate` |
-| `listen`, `say` | Takes your next spoken sentence; speaks a short reply | New, on deskdive's `listen` |
+| `listen` | Asks one question aloud and in the panel, then returns your answer. At most 3 for each request | New, after deskdive's `listen` |
+| `say` | Speaks one short sentence during a long task | New |
 | `status` | Paused, waiting for approval or stopped, and what to do next | deskdive `session_status` |
 
 Few tools with clear errors work better than many. Keep the DeskDive fork's server instructions, its
@@ -347,6 +348,51 @@ scrubber on, the first screen with a match makes skymac read it in the backgroun
 ### 4. Quick requests and conversation
 Skyfall's rules in front of Claude, plus `listen` and `say`.
 **Done when** simple spoken requests work with the network off, and one conversation with Claude can go back and forth by voice.
+
+*As built, quick requests:*
+- **A rule takes a request only if it understands all of it.** `QuickRules.swift` is a pure type with a table of sentences that must match and a longer one that must not. "And", "then",
+  "it", "that", a second sentence, a condition or a word left over sends the request to Claude unchanged. Polite words and the marks of speech recognition do not count. English only.
+  "Push code" is about git, so "push" only counts with "button" or "link" at the end.
+- **The list, and no more:** open or switch to an installed app, open an address that was said as one, scroll, press one control by its exact name, back, forward, new tab and reload in a
+  browser, the time and the date, and stop. An installed app called draw.io comes before the address. "Open the notes" is not an app, "press Return" is a key, and "go to Photos" could be a folder, so all of these go to Claude.
+- **The gate is the same.** Each step has a request id and goes through `Hands`, with its questions, its log, Stop, Escape and the wait while you use that app. A rule judges no risk:
+  "press Send" shows the card, which then says "Let skymac press…" instead of Claude.
+- **Nothing found is not a failure.** With no such app, no browser in front, or none or two controls of that name, nothing was done, and the request goes to Claude as if there were no rule. The
+  same if the window could not be read to its end, since a second one could be there. Only the window in front and what is open on top of it count, so a Reply in a window behind is never pressed.
+  A rule gives up after about a second. Once a step was tried, skymac says what happened and does not ask Claude to try again. Rule 9 is about
+  the offline mode of stage 5: here Claude is where the request would have gone anyway.
+- "The app in front" is the one that was in front at your first word or key, also if the panel was open before that. The island says "On this Mac" or "Claude". The panel says before the words are
+  sent that skymac tries it on this Mac first. It does not promise that they stay here: a rule that finds nothing passes them on, and Claude hears of what was done with your next request.
+- Back and forward are chosen from the browser's own menu by their key, ⌘[ and ⌘]. The keys themselves would go to the page first, and in an editor there they move the text. If the menu has no such
+  item or it is off, Claude gets the request. macOS can take a second to say that Forward is no longer off.
+- What you can see is not read aloud: opening, scrolling and pressing end with the island's "Opened Notes." The time, the date and anything that went wrong are spoken.
+- **Between two requests to Claude** a quick one does not touch the conversation, and Claude is told of it in one line with the next request, so "write a list in it" can follow "open Notes".
+  The time is answered while Claude works. Any other quick request replaces what runs, as every new request does. For two minutes after an answer with a question mark, everything goes to
+  Claude, and so does everything while you show it something, except Stop.
+- Scrolling "to the bottom" is 15 steps of 200 lines, so a very long page stops on the way. What a line is differs between apps. For back and reload skymac only says that it told the browser to.
+- **Measured** in `SkymacFixture` on the development Mac in a debug build, from the text to the finished step: "press Count" took 113 to 188 ms in two runs of 10 rounds, 125 and 131 in the middle, and 674 to
+  741 ms beside a slow list of 300 messages. "Scroll down" took 38 and 48 ms and "scroll to the bottom" 0.23 and 0.25 s. **A rule that finds nothing** makes Claude start later: "press Xyzzy" went to Claude after 6 to
+  18 ms, after 0.42 to 0.52 s beside the slow list, and after 1.2 to 1.3 s in an app that takes about 40 ms for each question, where the time limit ends it. The rule itself takes less than 0.1 ms. Reading the names of 113 installed apps took
+  0.1 s, away from the main thread, at the start and each time you turn to skymac. For a typed request it can take up to 0.8 s more, since `Hands` waits until the keyboard rests.
+
+*As built, `say` and `listen`:*
+- `listen` shows the question in the panel and reads it aloud. The microphone opens only once the voice reports that it was read to its end, and 0.3 s later. A question that is cut off opens
+  nothing. It closes when you stop talking, or after 20 s. If you still talk then, what was heard so far counts.
+- If the Mac is muted or its volume is 0, nobody would hear the question. Then it has a text field and the microphone stays closed, also if the sound is turned off while the question is read out.
+- **A web page could talk Claude into listening in on the room.** So the question is always seen and heard first, there are 3 for each request at most, and after silence, a closed question or a
+  broken microphone there is none left. The log says that the microphone was opened and closed, without a word of what was said. The words go to Claude and nowhere else.
+- Stop, Escape twice, the shortcut, closing the panel, a newer request, the end of the request, quitting, sleep, a dark or locked screen, the screen saver, another user, "Watch Me" and an approval card close it at once.
+  Nothing is asked while you are away in one of these ways. It never asks for the microphone permission, and does not begin while a card is open. Nothing said there answers a card: that still needs a real click.
+- If the request was typed or speech is off, the question has a text field instead, until 2 minutes after the last key, and the microphone stays closed. Text from the "Ask Claude" shortcut action counts as typed. The panel never takes the keyboard by itself: click it, or press
+  the shortcut. From a script there is no panel, and Claude is told to end its answer with the question.
+- "Stop" as an answer stops the request.
+- `say` takes 240 letters and returns once they were spoken or cut off. It says nothing if speech or the Mac's sound is off, a card is open or you are talking to skymac.
+- Both tools and their instructions add about 1100 characters to a request, roughly 300 tokens. No request needs a turn more than before.
+
+**Not tested,** since these need a person, and the tests make no sound and open no microphone: real speech through the rules, the real microphone after a question, whether 0.3 s is enough for the echo
+of the last word, a whole conversation with Claude by voice, and anything with the network off. Opening an app or address by a rule, and the keys and menus of a real browser, were not tried
+either: that would have put a window in front. Whether macOS reports the real mute key, screen saver and change of user as expected was not tried: the tests play these. Whether Haiku uses `say` and `listen` at the right moments is not known.
+**Still open:** no setting turns speech off yet, so that path is only reached by tests. Rules for other languages.
 
 ### 4b. The island
 Added on 2026-12-25, not built yet. A small pill at the top of the screen that shows what skymac is doing: listening, thinking,

@@ -12,6 +12,8 @@ struct IslandView: View {
 
     static let pill = CGSize(width: 200, height: 40)
     static let peek = CGSize(width: 280, height: 40)
+    /// For what was done on this Mac: a sentence, and where.
+    static let said = CGSize(width: 360, height: 40)
     /// Why it failed has to fit.
     static let failed = CGSize(width: 320, height: 40)
     static let openWidth: CGFloat = 360
@@ -30,13 +32,13 @@ struct IslandView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("skymac status")
         } else {
-            let size = island.mood == .failed ? Self.failed : island.shape == .peek ? Self.peek : Self.pill
+            let size = island.mood == .failed ? Self.failed : sentence != nil ? Self.said : island.shape == .peek ? Self.peek : Self.pill
             // Clear of the stepped corners.
             closed.padding(.horizontal, 12)
                 .frame(idealWidth: size.width, maxWidth: .infinity, idealHeight: size.height, maxHeight: .infinity)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("skymac")
-                .accessibilityValue([island.word, island.place].compactMap(\.self).joined(separator: ", "))
+                .accessibilityValue([sentence ?? island.word, island.place].compactMap(\.self).joined(separator: ", "))
                 .accessibilityHint(hint)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default, click)
@@ -46,6 +48,9 @@ struct IslandView: View {
                 }
         }
     }
+
+    /// What was done without Claude, once it is over.
+    private var sentence: String? { island.shape == .peek ? island.says : nil }
 
     private var hint: String {
         if island.canFinish { return "Shows Finish and Discard" }
@@ -58,11 +63,14 @@ struct IslandView: View {
     private var closed: some View {
         HStack(spacing: 8) {
             cursor
-            word
+            // The sentence says it.
+            if sentence == nil { word }
             if island.shape == .peek {
-                Text(verbatim: (island.mood == .failed ? island.line : island.subject) ?? "")
+                Text(verbatim: (island.mood == .failed ? island.line : sentence ?? island.subject) ?? "")
                     .font(.system(size: 12)).foregroundStyle(quiet).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // It was over before the pill could say where.
+                if sentence != nil { place }
             } else {
                 place.frame(maxWidth: .infinity, alignment: .trailing)
             }

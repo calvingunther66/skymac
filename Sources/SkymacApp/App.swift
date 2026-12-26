@@ -58,7 +58,7 @@ final class VoicePanel: NSPanel {
         setFrame(NSRect(origin: frame.origin, size: size), display: true)
     }
 
-    func show() {
+    func show(takesKeys: Bool = true) {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         guard let area = screen?.visibleFrame, let content = contentView else { return }
@@ -67,7 +67,7 @@ final class VoicePanel: NSPanel {
             NSRect(
                 x: area.midX - size.width / 2, y: area.minY + 40, width: size.width,
                 height: size.height), display: false)
-        makeKeyAndOrderFront(nil)
+        if takesKeys { makeKeyAndOrderFront(nil) } else { orderFrontRegardless() }
     }
 }
 
@@ -83,6 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: VoiceModel?
     private var listener: Listener?
     private var reading: Task<Void, Never>?
+    /// The app that was in front when they began to speak or type.
+    private var front: NSRunningApplication?
     private var isQuitting = false
     private lazy var permissions = ToolWindow("Permissions") { PermissionsView() }
     private lazy var dryRun = ToolWindow("Dry Run") { [unowned self] in
@@ -102,9 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island?.send(.on(IslandPanel.isWanted))
         agent?.onIsland = { [weak self] in self?.island?.send($0) }
         agent?.onChange = { [weak self] in
-            self?.statusMenu?.show(request: self?.agent?.current, lesson: self?.agent?.teacher.lesson)
+            self?.statusMenu?.show(request: self?.agent?.current, place: self?.agent?.place ?? "Claude", lesson: self?.agent?.teacher.lesson)
             self?.island?.send(.lesson(self?.agent?.teacher.lesson))
         }
+        agent?.conversation.panel = Conversation.Panel(
+            show: { [weak self] in self?.present($0, settings: nil, takesKeys: false) }, close: { [weak self] in if self?.model === $0 { self?.dismiss() } },
+            isTaken: { [weak self] in self?.model.map { $0.question == nil } ?? false })
         let recorder = RecorderHost.shared
         recorder.onChange = { [weak self] in
             self?.statusMenu?.showRecording()
@@ -118,6 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard !isQuitting else { return .terminateLater }
         isQuitting = true
+        // No microphone stays open meanwhile, and no question opens one.
+        finish()
+        agent?.close()
         var hasReplied = false
         func reply() {
             guard !hasReplied else { return }
@@ -206,13 +214,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The shortcut that starts listening also finishes.
     private func hotKey() {
         guard let model else { return talk() }
+        // They turn to a question, to type the answer.
+        if model.question != nil, model.phase == .typing, let panel, !panel.isKeyWindow { return panel.makeKey() }
         if model.hasText { model.send() } else { model.close() }
     }
 
     /// For actions that bring their own text.
     func hand(_ text: String) throws {
         finish()
-        switch deliver(text) {
+        front = Self.appInFront
+        // Nobody spoke, so Claude may not listen.
+        switch deliver(text, typed: true) {
         case nil: return
         case .toolsMissing: throw ToolsMissing()
         case .some: throw ClaudeMissing()
@@ -220,12 +232,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Nil if it was taken, otherwise why not.
-    private func deliver(_ text: String) -> VoiceModel.Problem? {
+    private func deliver(_ text: String, typed: Bool) -> VoiceModel.Problem? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let problem = Self.problem(hasTools: agent != nil, hasClaude: ClaudeCode.program != nil) { return problem }
-        if !text.isEmpty { agent?.ask(text) }
+        // What a rule understands needs no Claude.
+        if let problem = Self.problem(hasTools: agent != nil, hasClaude: ClaudeCode.program != nil || agent?.reads(text) != nil) { return problem }
+        if !text.isEmpty { agent?.ask(text, typed: typed, front: front) }
         return nil
     }
+
+    /// Not skymac itself.
+    private static var appInFront: NSRunningApplication? { NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 } }
 
     static func problem(hasTools: Bool, hasClaude: Bool) -> VoiceModel.Problem? {
         if !hasTools { return .toolsMissing }
@@ -233,13 +249,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func talk() {
+        guard !isQuitting else { return }
+        // Claude's question goes on, and now takes the keys.
+        if let panel, model?.question != nil { return panel.show() }
         agent?.quiet()
         agent?.teacher.personTurnedHere()
         if let panel {
             panel.show()
             return
         }
+        agent?.listenUp()
         let model = VoiceModel()
+        // The panel can stay open while they go to another app. The first word counts.
+        model.onText = { [weak self] in if $0.isEmpty { self?.front = Self.appInFront } }
+        model.isQuick = { [weak self] in self?.agent?.reads($0) != nil }
         model.isTeaching = agent?.teacher.lesson != nil
         model.close = { [weak self] in self?.finish() }
         model.stopListening = { [weak self] in self?.stopListening() }
@@ -247,28 +270,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Return can reach the text field and the button. Only the first one counts.
             guard let self, let model, self.model === model else { return }
             model.cancelCountdown()
-            if let problem = deliver(model.text) {
+            if let problem = deliver(model.text, typed: model.isTyped) {
                 stopListening()
                 model.phase = .failed(problem)
             } else {
                 finish()
             }
         }
-        model.onPhase = { [weak self, weak model] in
-            // One that is closed says nothing more.
-            guard let self, let model, self.model === model else { return }
-            island?.send(.microphone(model.phase == .listening))
-        }
-        self.model = model
-        let panel = VoicePanel(model, settings: settings)
-        self.panel = panel
-        panel.show()
+        present(model, settings: settings)
 
         let listener = Listener()
         self.listener = listener
         reading = Task {
             for await event in listener.events { model.receive(event) }
         }
+    }
+
+    /// `takesKeys`: not for a question that comes by itself, or it would get what they are typing elsewhere.
+    private func present(_ model: VoiceModel, settings: VoiceSettings?, takesKeys: Bool = true) {
+        model.onPhase = { [weak self, weak model] in
+            // One that is closed says nothing more.
+            guard let self, let model, self.model === model else { return }
+            island?.send(.microphone(model.isHearing))
+        }
+        self.model = model
+        let panel = VoicePanel(model, settings: settings)
+        self.panel = panel
+        panel.show(takesKeys: takesKeys)
     }
 
     private func stopListening() {
@@ -280,6 +308,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finish() {
+        // Claude's question closes itself.
+        if let model, model.question != nil { model.close() } else { dismiss() }
+    }
+
+    private func dismiss() {
         stopListening()
         model?.stopTimers()
         model = nil

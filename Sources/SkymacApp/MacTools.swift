@@ -3,18 +3,19 @@ import SkymacControl
 import SkymacMCP
 
 /// Claude's tools to look and act, on top of the hands. Everything here is a request: the gate
-/// in `Hands` decides. The tools for the past are in `MemoryTools`.
+/// in `Hands` decides. The tools for the past are in `MemoryTools`, and those to say and ask something in `Conversation`.
 @MainActor
 final class MacTools: ToolHost {
     private let hands: Hands
     private let memory: MemoryTools
+    private let conversation: Conversation?
     private var pictures: [pid_t: CGRect] = [:]
     /// Calls run one after another, even from two chats.
     private var last: Task<Void, Never>?
     /// A tool of the request that runs begins, and nil when it has ended. It only reports.
     var onCall: (String, Island.Tool?) -> Void = { _, _ in }
 
-    init(_ hands: Hands, _ memory: MemoryTools) { (self.hands, self.memory) = (hands, memory) }
+    init(_ hands: Hands, _ memory: MemoryTools, _ conversation: Conversation? = nil) { (self.hands, self.memory, self.conversation) = (hands, memory, conversation) }
 
     /// Only for the request that is running now. An old one gets nothing done and sees nothing.
     func call(_ tool: String, _ arguments: [String: Any], for request: String?) async -> ToolReply {
@@ -34,6 +35,11 @@ final class MacTools: ToolHost {
                 try hands.check(request)
                 return reply
             case "act": return await act(arguments, for: request)
+            case "say", "listen":
+                let reply = tool == "say" ? await conversation?.say(arguments) : await conversation?.listen(arguments, for: request)
+                // What was heard is only for the request that asked.
+                try hands.check(request)
+                return reply ?? ToolReply("Nobody can hear you here.", isError: true)
             default: return await memory.call(tool, arguments) { [hands] in try hands.check(request) }
             }
         } catch { return ToolReply("Not done: \(error.localizedDescription)", isError: true) }

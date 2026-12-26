@@ -5,9 +5,10 @@ open-source screen recorder. You talk or type, Claude decides with everything it
 you, and skymac does the work without taking your pointer away. Simple requests and an offline mode run on
 your own devices.
 
-**Status: stage 3 of 7.** You press the shortcut and speak. Claude Code (Haiku 5.5) does the task in the background
-with skymac's tools, and skymac speaks the answer, unless you only asked to open something. It asks with a card before anything is sent, deleted or paid
-for. It also records your screen on your Mac, if you turn that on, can look in that history, and can learn a task by watching you do it once. The projects are here as submodules, with a review of
+**Status: stage 4 of 7.** You press the shortcut and speak. Claude Code (Haiku 5.5) does the task in the background
+with skymac's tools, and skymac speaks the answer, unless you only asked to open something. It can tell you how a long task goes, and ask you a question on the way.
+It asks with a card before anything is sent, deleted or paid for. A few simple requests need no Claude and no network: "open Notes", "go to example.com", "scroll down",
+"press Reply", "go back", "new tab", "what time is it". Real speech with these last two parts still has to be tried. It also records your screen on your Mac, if you turn that on, can look in that history, and can learn a task by watching you do it once. The projects are here as submodules, with a review of
 the first five and the merge plan.
 
 | Submodule | Upstream | Mostly | Role in skymac |

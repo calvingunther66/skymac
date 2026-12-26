@@ -32,6 +32,16 @@ struct IslandLiveTests {
         long.take(.step(id: "one", .init(kind: .press, name: "Move the selected messages to another mailbox", app: "Microsoft Outlook"), isOver: false), at: 0)
         long.take(.clicked, at: 0)
         examples.append(("long-open", long))
+        var here = Island()
+        here.take(.began(id: "one", text: "Open Notes", place: QuickWork.place), at: 0)
+        here.take(.ended(id: "one", .done(isSilent: true, says: "Opened Notes."), speech: nil), at: 0)
+        examples.append(("done-here", here))
+        here.take(.clicked, at: 0)
+        examples.append(("done-here-open", here))
+        var wide = Island()
+        wide.take(.began(id: "one", text: "Open a new tab", place: QuickWork.place), at: 0)
+        wide.take(.ended(id: "one", .done(isSilent: true, says: "Told Google Chrome to open a new tab."), speech: nil), at: 0)
+        examples.append(("done-here-long", wide))
         for (name, island) in examples {
             for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 let picture = try #require(Self.picture(of: island, NSAppearance(named: appearance)!))
@@ -40,8 +50,24 @@ struct IslandLiveTests {
         }
     }
 
-    private static func picture(of island: Island, _ appearance: NSAppearance) -> Data? {
-        let host = IslandHost(rootView: IslandView(island: island))
+    /// The panel with Claude's question. It is never shown either, and nothing listens.
+    @Test(.enabled(if: environment["SKYMAC_ISLAND_PICTURES"] != nil))
+    func drawsTheQuestion() throws {
+        let folder = URL(filePath: try #require(environment["SKYMAC_ISLAND_PICTURES"]))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, phase) in [("asking", VoiceModel.Phase.asking), ("listening", .listening), ("typing", .typing)] {
+            for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                let model = VoiceModel(question: "There are two people called Ana, Berg and Costa. Which one do you mean?")
+                model.phase = phase
+                let view = NSHostingView(rootView: VoiceView(model: model).voiceSurface().padding(24).fixedSize())
+                try #require(Self.picture(of: view, NSAppearance(named: appearance)!)).write(to: folder.appending(path: "question-\(name)-\(look).png"))
+            }
+        }
+    }
+
+    private static func picture(of island: Island, _ appearance: NSAppearance) -> Data? { picture(of: IslandHost(rootView: IslandView(island: island)), appearance) }
+
+    private static func picture(of host: NSView, _ appearance: NSAppearance) -> Data? {
         host.appearance = appearance
         var size = host.fittingSize
         size.height = (size.height / 4).rounded(.up) * 4

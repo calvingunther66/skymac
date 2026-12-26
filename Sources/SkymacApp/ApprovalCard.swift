@@ -86,7 +86,7 @@ struct CardView: View {
             HStack(alignment: .top, spacing: 14) {
                 SkyCursor(state: .waiting, cell: 3).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Let Claude \(question.what)?").font(.system(size: 17, weight: .semibold))
+                    Text("Let \(question.who) \(question.what)?").font(.system(size: 17, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text("In \(question.app). skymac asks because \(question.why).")
                         .font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7))

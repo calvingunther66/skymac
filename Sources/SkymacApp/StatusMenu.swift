@@ -65,15 +65,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// The check mark: whether the island may appear.
     func showIsland() { entries[.island]?.state = IslandPanel.isWanted ? .on : .off }
 
-    /// What is being worked on, and what the person is showing.
-    func show(request: String?, lesson: Teacher.Lesson?) {
+    /// What is being worked on and where, and what the person is showing.
+    func show(request: String?, place: String = "Claude", lesson: Teacher.Lesson?) {
         let isBusy = request != nil || lesson != nil
         let image = SkyGlyph.image(working: isBusy)
         if request == nil, lesson != nil { image.accessibilityDescription = "skymac, watching what you do" }
         item.button?.image = image
         item.button?.contentTintColor = isBusy ? .systemOrange : nil
         doing.isHidden = !isBusy
-        doing.title = request.map { "Claude Code: \($0.prefix(60))" } ?? "Watching: \(lesson?.name?.prefix(60) ?? "show me")"
+        doing.title = request.map { "\(place): \($0.prefix(60))" } ?? "Watching: \(lesson?.name?.prefix(60) ?? "show me")"
         entries[.stop]?.isEnabled = request != nil
         entries[.watch]?.title = lesson == nil ? "Watch Me" : "Finish Watching"
     }

@@ -14,6 +14,8 @@ public struct Reading: Sendable {
     public var isLate = false
     /// The app shows web pages, and this one is empty or did not come in time.
     public var isPageMissing = false
+    /// Something in view may not have been read. See `WindowReader.Result`.
+    var hasUnread = false
     var hasWindow = false
     var hasPage = false
     var controls: [Control] = []
@@ -28,6 +30,7 @@ public struct Reading: Sendable {
         let names: [String]
         let value: String?
         let frame: CGRect
+        var isEnabled = true
         /// It is in the list, takes a press, and its line does not say what it is. A value such as "Red" does, and the 1 of a checkbox does not.
         var isUnnamed: Bool { names.isEmpty && line != nil && AXNode.pressRoles.contains(role) && value?.contains(where: \.isLetter) != true }
     }
@@ -92,31 +95,37 @@ final class ScreenReader {
 
     func element(_ id: String) -> Known? { known[id] }
 
-    /// One line per control: id, role, name, value and state.
-    func read(_ app: NSRunningApplication, limit: Int) async -> Reading {
-        let result = await WindowReader.read(app.processIdentifier, limit: limit)
+    /// The id of a control that was found in another way than by a look.
+    func know(_ node: AXNode, _ snapshot: ElementSnapshot) -> String {
+        let key = Key(node: node)
+        let id = ids[key] ?? "e\(next)"
+        if ids[key] == nil {
+            ids[key] = id
+            next += 1
+        }
+        known[id] = Known(id: id, node: node, snapshot: snapshot)
+        return id
+    }
+
+    /// One line per control: id, role, name, value and state. `inFront`: only of the window in front, but all of it.
+    func read(_ app: NSRunningApplication, limit: Int, seconds: Double = WindowReader.seconds, inFront: Bool = false) async -> Reading {
+        let result = await WindowReader.read(app.processIdentifier, limit: limit, seconds: seconds, all: inFront, inFront: inFront)
         if known.count > 3000 { (ids, known) = ([:], [:]) }
         var lines: [String] = []
         var controls: [Reading.Control] = []
         for item in result.items {
             let entry = item.entry
-            let key = Key(node: entry.ref)
-            let id = ids[key] ?? "e\(next)"
-            if ids[key] == nil {
-                ids[key] = id
-                next += 1
-            }
-            known[id] = Known(id: id, node: entry.ref, snapshot: entry.snapshot)
+            let id = know(entry.ref, entry.snapshot)
             let line = Self.line(id, item)
             if let line { lines.append(line) }
             let (frame, words) = (entry.snapshot.frame, Self.words(item))
             controls.append(Reading.Control(
                 id: id, line: line == nil ? nil : lines.count - 1, role: entry.info.role, isActionable: entry.actionable, names: words?.names ?? [], value: words?.value,
-                frame: CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])))
+                frame: CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]), isEnabled: entry.snapshot.enabled))
         }
         latest = (app.processIdentifier, controls)
         return Reading(
-            lines: lines, isCut: result.isCut, hasHidden: result.hasHidden, isLate: result.isLate, hasWindow: result.hasWindow, hasPage: result.hasPage,
+            lines: lines, isCut: result.isCut, hasHidden: result.hasHidden, isLate: result.isLate, hasUnread: result.hasUnread, hasWindow: result.hasWindow, hasPage: result.hasPage,
             controls: controls)
     }
 

@@ -1,10 +1,12 @@
 import AVFoundation
 import AppKit
 import SkymacControl
+import SkymacCore
 import SkymacMCP
 import SkymacMemory
 
-/// Takes a request, lets a brain work on it in the background, and speaks the answer.
+/// Takes a request, lets a brain work on it in the background, and speaks the answer. What a rule understands
+/// is done on this Mac instead, without a brain.
 ///
 /// Each request has an id from `Hands`. Once another is asked, or it is stopped or done, whatever
 /// still comes with the old id is refused.
@@ -18,15 +20,24 @@ final class Agent {
     private var socket: SocketServer?
     private let brain: any Brain
     private let dismiss: @MainActor () -> Void
-    private let voice = Voice()
+    private let voice: any Speaker
+    /// What Claude says and asks on the way.
+    let conversation: Conversation
+    private let quick: QuickWork
     private let pointer = WorkPointer()
     let memory: MemoryTools
     let teacher = Teacher()
     private var work: Task<Void, Never>?
     private var session: (id: String, used: Date)?
+    /// When Claude ended with a question. What comes next is the answer to it.
+    private var asked: Date?
+    /// What was done here since Claude's last answer. It hears of it with the next request.
+    private var meanwhile: [(what: String, when: Date)] = []
 
     /// The request being worked on, or nil. For the menu bar.
     private(set) var current: String? { didSet { onChange() } }
+    /// Where it is worked on.
+    private(set) var place: String
     var onChange: () -> Void = {}
     /// What happens, for the island. It only reports.
     var onIsland: (Island.Event) -> Void = { _ in }
@@ -34,24 +45,31 @@ final class Agent {
 
     /// `name` keeps a check run from a script apart from the app. `folder` holds the log, the
     /// skills and the socket. `dismiss` answers no to what `ask` still has open. `brain` gets
-    /// the folder and the path of the socket.
+    /// the folder and the path of the socket. A test brings a voice and ears that make and hear no sound.
     init(
         name: String = "mcp", folder: URL = Agent.support, ask: @escaping Hands.Approver = ApprovalCard.ask,
-        dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude
+        dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude,
+        voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone
     ) throws {
+        self.voice = voice
         let log = ActionLog(folder.appending(path: "actions.log"))
         let approve: Hands.Approver = { [voice, questions] question in
             questions.open += 1
             defer { questions.open -= 1 }
+            var question = question
+            question.who = questions.who
             voice.say("I need your OK to \(question.what).")
             return await ask(question)
         }
         hands = Hands(log: log, approve: approve)
         memory = MemoryTools(skills: SkillStore(folder.appending(path: "skills")), teacher: teacher, log: log, approve: approve)
-        tools = MacTools(hands, memory)
+        quick = QuickWork(hands)
+        conversation = Conversation(voice: voice, ears: ears, log: log) { [hands] in try hands.check($0) }
+        tools = MacTools(hands, memory, conversation)
         server = MCPServer(host: tools)
         let path = folder.appending(path: "\(name).sock").path
         self.brain = brain(folder, path)
+        place = self.brain.place
         self.dismiss = dismiss
         let server = server
         socket = try SocketServer(path: path) { line, request in await server.handle(line, for: request) }
@@ -63,12 +81,19 @@ final class Agent {
         }
         hands.onStep = { [weak self] in self?.onIsland(.step(id: $0, $1, isOver: $2)) }
         tools.onCall = { [weak self] in self?.onIsland(.tool(id: $0, $1)) }
-        questions.onChange = { [weak self] in self?.onIsland(.asking($0)) }
+        questions.onChange = { [weak self] in
+            // Nothing that is said may seem to answer the card.
+            if $0 { self?.conversation.stop() }
+            self?.onIsland(.asking($0))
+        }
+        conversation.isCardOpen = { [questions] in questions.open > 0 }
+        conversation.onStop = { [weak self] in self?.stop() }
         voice.onSpeech = { [weak self] id, speech in
             switch speech {
             case .began(let seconds): self?.onIsland(.speechBegan(id, seconds: seconds))
-            case .ended: self?.onIsland(.speechEnded(id))
+            case .spoken, .ended: self?.onIsland(.speechEnded(id))
             }
+            self?.conversation.heard(id, speech)
         }
         hands.onAim = { [pointer] in await pointer.aim(at: $0, $1, of: $2) }
         memory.onHistory = { [hands] in hands.knowsHistory = true }
@@ -81,15 +106,49 @@ final class Agent {
             helper: Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "skymac-mcp"), socket: socket)
     }
 
+    /// What a rule makes of it, or nil if it is for the brain.
+    func reads(_ request: String) -> QuickRequest? {
+        guard let rule = QuickRules.read(request, apps: quick.apps.all) else { return nil }
+        // While something runs, stop means Stop.
+        if rule == .stop, current != nil { return rule }
+        // Claude asked them something just now, or they are showing it something. Then even "open Notes" is for Claude.
+        if teacher.lesson != nil || asked.map({ $0.timeIntervalSinceNow > -Self.answerTime }) == true { return nil }
+        return rule
+    }
+
+    /// Seconds in which a request counts as the answer to Claude's question.
+    static let answerTime = 120.0
+
+    /// They turned to skymac, and will soon ask for something.
+    func listenUp() { quick.apps.refresh() }
+
     /// The person's own new request also lifts a Stop. One that is still running is replaced.
-    func ask(_ request: String, speaking: Bool = true) {
+    /// `front`: the app that was in front when they began to speak or type.
+    func ask(_ request: String, speaking: Bool = true, typed: Bool = false, front: NSRunningApplication? = nil) {
+        let rule = reads(request)
+        if rule == .stop { return stop() }
+        // This touches nothing, so what runs goes on. While Claude listens, it would hear skymac.
+        if let rule, let answer = QuickRules.answer(rule), current != nil, !conversation.isOpen, !voice.isMuted {
+            voice.say(answer)
+            return
+        }
+        let interrupted = rule == nil || place != brain.place ? nil : current
         halt()
+        if let interrupted { note("they broke off “\(interrupted.prefix(200))” before it was done.") }
         let id = hands.begin()
-        onIsland(.began(id: id, text: request, place: brain.place))
-        current = request
+        conversation.begin(isTyped: typed)
+        begin(request, id, on: rule == nil ? brain.place : QuickWork.place)
         voice.isMuted = !speaking
-        voice.chime()
+        if rule.flatMap({ QuickRules.answer($0) }) == nil { voice.chime() }
         work = Task {
+            if let rule, hands.request == id {
+                let outcome = await quick.run(rule, in: front, for: id)
+                guard hands.request == id else { return }
+                if let outcome { return finish(request, id, outcome) }
+                // There was nothing to act on, and nothing was done: as if there were no rule.
+                begin(request, id, on: brain.place)
+            }
+            asked = nil
             let text: String
             let ending: Island.Ending
             do {
@@ -106,14 +165,37 @@ final class Agent {
             guard hands.request == id else { return }
             end()
             current = nil
+            if case .done = ending, text.contains("?") { asked = .now }
             let speech = ClaudeCode.isSilent(text) ? nil : voice.say(text)
             onIsland(.ended(id: id, ending, speech: speech))
         }
     }
 
+    private func begin(_ request: String, _ id: String, on place: String) {
+        questions.who = place == QuickWork.place ? "skymac" : brain.place
+        self.place = place
+        onIsland(.began(id: id, text: request, place: place))
+        current = request
+    }
+
+    /// Done here, or not. Claude is not asked to try again: something may have been done already.
+    private func finish(_ request: String, _ id: String, _ outcome: QuickWork.Outcome) {
+        end()
+        current = nil
+        // The time is no news.
+        if !outcome.isDone || !outcome.isSpoken { note("they asked “\(request)”, which skymac handled without you: \(outcome.note ?? outcome.says)") }
+        let speech = outcome.isSpoken ? voice.say(outcome.says) : nil
+        onIsland(.ended(id: id, outcome.isDone ? .done(isSilent: !outcome.isSpoken, says: outcome.says) : .failed(.said(outcome.says)), speech: speech))
+    }
+
+    /// For Claude's next request, so that "write a list in it" makes sense after "open Notes".
+    private func note(_ what: String) { meanwhile = meanwhile.suffix(4) + [(what, .now)] }
+
     /// For a check from a script, which waits for the answer.
     func answer(_ request: String, onTool: @escaping @MainActor (String) -> Void = { _ in }) async throws -> String {
         let id = hands.begin()
+        conversation.begin(isTyped: true)
+        questions.who = brain.place
         defer { if hands.request == id { end() } }
         return try await answer(request, id, onTool).text
     }
@@ -124,15 +206,18 @@ final class Agent {
         // A request soon after the last one goes on with the same conversation.
         let recent = session.flatMap { $0.used.timeIntervalSinceNow > -600 ? $0.id : nil }
         if recent == nil { hands.knowsHistory = false }
-        let answer = try await brain.run(Self.situation(teacher.lesson) + request, id: id, continuing: recent, skills: memory.skills.all(), onTool: onTool)
+        let news = meanwhile.filter { $0.when.timeIntervalSinceNow > -600 }.map(\.what)
+        let answer = try await brain.run(Self.situation(teacher.lesson, news) + request, id: id, continuing: recent, skills: memory.skills.all(), onTool: onTool)
         // An old request must not bring its conversation back.
         if let session = answer.session, !answer.isError, hands.request == id { self.session = (session, .now) }
+        if !answer.isError, hands.request == id { meanwhile = [] }
         return answer
     }
 
-    /// What Claude cannot know by itself: the time, and whether it is being shown something.
-    static func situation(_ lesson: Teacher.Lesson?, now: Date = .now) -> String {
+    /// What Claude cannot know by itself: the time, what happened without it, and whether it is being shown something.
+    static func situation(_ lesson: Teacher.Lesson?, _ meanwhile: [String] = [], now: Date = .now) -> String {
         var text = "[skymac: it is \(now.formatted(.dateTime.weekday(.wide))) \(MemoryTools.text(now))."
+        if !meanwhile.isEmpty { text += " Since your last answer: \(meanwhile.joined(separator: " Then "))" }
         if let lesson { text += " They have been showing you \(lesson.name.map { "“\($0)”" } ?? "how to do something") since \(MemoryTools.text(lesson.start)). If they are done, call learn with finish." }
         return text + "]\n"
     }
@@ -141,6 +226,8 @@ final class Agent {
     func watch() {
         if teacher.lesson != nil { return ask("I’m done showing you. Make it a skill.") }
         teacher.begin(nil)
+        // An open microphone would hear this.
+        conversation.stop()
         voice.say("I’m watching. Show me, then choose Finish Watching in the menu.")
     }
 
@@ -162,11 +249,13 @@ final class Agent {
     func close() {
         halt()
         socket?.stop()
+        socket = nil
     }
 
     /// Its card and pointer go with a request: Stop and Escape no longer reach them.
     private func end() {
         hands.end()
+        conversation.stop()
         dismiss()
         pointer.hide()
     }
@@ -184,6 +273,8 @@ final class Agent {
 /// Counts the questions that wait for an answer: a second one is refused at once, while the first stays.
 @MainActor
 private final class Questions {
+    /// Who wants to do what is asked about.
+    var who = "Claude"
     var open = 0 { didSet { onChange(open > 0) } }
     var onChange: (Bool) -> Void = { _ in }
 }

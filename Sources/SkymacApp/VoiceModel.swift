@@ -9,6 +9,8 @@ import SkymacSenses
 final class VoiceModel {
     enum Phase: Equatable {
         case starting, downloading, listening
+        /// Claude's question is read aloud, and the microphone is still closed.
+        case asking
         /// The microphone is closed and the words are typed.
         case typing
         /// "Stop listening" was said. The words wait for a decision.
@@ -26,11 +28,19 @@ final class VoiceModel {
     var phase = Phase.starting { didSet { if phase != oldValue { onPhase() } } }
     /// The microphone may have opened or closed.
     var onPhase: () -> Void = {}
-    var text = ""
+    var text = "" { didSet { if text != oldValue { onText(oldValue) } } }
+    /// With the words before the change.
+    var onText: (String) -> Void = { _ in }
+    /// They turned to the keyboard. It stays so if sending fails.
+    private(set) var isTyped = false
     /// Recent loudness, oldest first, each from 0 to 1.
     private(set) var levels = [Double](repeating: 0, count: 5)
     /// The person is showing skymac something.
     var isTeaching = false
+    /// What Claude wants to know. Then the words here are the answer, and not a new request.
+    let question: String?
+    /// Whether a rule understands these words. If it finds nothing to act on, they go to Claude all the same.
+    var isQuick: (String) -> Bool = { _ in false }
     /// The microphone that sent nothing, if the Mac's own is used instead.
     private(set) var silentMicrophone: String?
     /// Set while a pause is about to send the text.
@@ -53,9 +63,13 @@ final class VoiceModel {
     private var countdown: Task<Void, Never>?
     private var silenceTimer: Task<Void, Never>?
 
-    init() {
+    init(question: String? = nil) {
+        self.question = question
         sendsOnPause = UserDefaults.standard.object(forKey: "sendsOnPause") as? Bool ?? true
     }
+
+    /// The microphone is open. For a question that is so from the start, since it opens only once that was read out.
+    var isHearing: Bool { phase == .listening || question != nil && [.starting, .downloading].contains(phase) }
 
     var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -91,6 +105,7 @@ final class VoiceModel {
         guard phase != .typing else { return }
         stopTimers()
         stopListening()
+        isTyped = true
         phase = .typing
     }
 
@@ -129,6 +144,8 @@ final class VoiceModel {
 
     private func closeAfterSilence() {
         silenceTimer?.cancel()
+        // A question has its own limit.
+        guard question == nil else { return }
         silenceTimer = after(Self.silence) { if !$0.hasText { $0.close() } }
     }
 

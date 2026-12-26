@@ -58,9 +58,22 @@ import Testing
     /// Makes no sound.
     @Test func recordsSpeechToAFile() async throws {
         let start = Date.now
-        let file = try #require(await Voice.record("You have three new messages.", with: AVSpeechSynthesizer()))
+        let (file, isComplete) = try #require(await Voice.record("You have three new messages.", with: AVSpeechSynthesizer()))
         defer { try? FileManager.default.removeItem(at: file) }
         #expect(try AVAudioPlayer(contentsOf: file).duration > 0.8)
-        #expect(Date.now.timeIntervalSince(start) < 6)
+        #expect(isComplete && Date.now.timeIntervalSince(start) < 6)
+        // Half a question is not one that was read out.
+        if let half = await Voice.record(String(repeating: "You have three new messages. ", count: 40), with: AVSpeechSynthesizer(), seconds: 0.05) {
+            #expect(!half.isComplete)
+            try? FileManager.default.removeItem(at: half.file)
+        }
+    }
+
+    @Test func knowsWhetherItCanBeHeard() {
+        #expect(OutputDevice.isAudible(mutes: [0], volumes: [0.5]) && OutputDevice.isAudible(mutes: [0, 1], volumes: [0, 0.1]))
+        #expect(!OutputDevice.isAudible(mutes: [1], volumes: [0.5]) && !OutputDevice.isAudible(mutes: [0], volumes: [0]) && !OutputDevice.isAudible(mutes: [], volumes: [0, 0]))
+        // Many displays say nothing about it.
+        #expect(OutputDevice.isAudible(mutes: [], volumes: []))
+        print("The sound of this Mac is \(OutputDevice.isAudible() ? "on" : "off")")
     }
 }
