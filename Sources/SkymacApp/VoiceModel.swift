@@ -23,7 +23,9 @@ final class VoiceModel {
         case other(String)
     }
 
-    var phase = Phase.starting
+    var phase = Phase.starting { didSet { if phase != oldValue { onPhase() } } }
+    /// The microphone may have opened or closed.
+    var onPhase: () -> Void = {}
     var text = ""
     /// Recent loudness, oldest first, each from 0 to 1.
     private(set) var levels = [Double](repeating: 0, count: 5)

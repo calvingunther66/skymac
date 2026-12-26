@@ -120,6 +120,24 @@ extension LiveTests {
             #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
         }
 
+        @Test func aStepIsReportedOnlyOnceItMayGoAhead() async throws {
+            var reports: [(String, StepNote, Bool)] = []
+            hands.onStep = { reports.append(($0, $1, $2)) }
+            #expect(failed(await hands.run(.press(id: try await id("button \"Delete\"")), in: app, for: request)))
+            #expect(questions.count == 1 && reports.isEmpty)
+            #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
+            #expect(!failed(await hands.run(.type("hello", id: try await id("\"Note\""), replacing: false), in: app, for: request)))
+            #expect(reports.map(\.2) == [false, true, false, true])
+            #expect(reports.allSatisfy { $0.0 == request && $0.1.app == app.localizedName })
+            #expect(reports.map(\.1.kind) == [.press, .press, .type, .type])
+            #expect(reports.map(\.1.name) == ["Count", "Count", "Note", "Note"])
+            // One that is refused at the last moment has an end too.
+            reports = []
+            hands.onAim = { [weak self] _, _, _ in _ = self?.hands.begin() }
+            #expect(failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
+            #expect(reports.map(\.2) == [false, true])
+        }
+
         @Test func aYesAfterTheNextRequestDoesNothing() async throws {
             hands = Hands(log: ActionLog(nil)) { [weak self] _ in
                 guard let self else { return false }

@@ -8,28 +8,48 @@ import CoreAudio
 /// the Mac makes AirPods leave the phone they are playing from.
 @MainActor
 final class Voice {
+    enum Speech: Equatable { case began(seconds: Double), ended }
+
     private var speaker: AVSpeechSynthesizer?
     private var player: AVAudioPlayer?
+    /// The player does not hold on to it.
+    private var watch: EndOfSound?
+    private var saying: UUID?
+    /// Every `say` that returned an id reports one end, however it ends.
+    var onSpeech: (UUID, Speech) -> Void = { _, _ in }
     private var sound: NSSound?
     /// For a request that was made without speech.
     var isMuted = false
 
-    func say(_ text: String) {
+    /// Nil if there is nothing to say.
+    @discardableResult func say(_ text: String) -> UUID? {
         // Marks that Claude was asked to leave out sound odd when read.
         let plain = text.replacing(/[*_`#]+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !plain.isEmpty, !isMuted else { return }
+        guard !plain.isEmpty, !isMuted else { return nil }
         quiet()
+        let id = UUID()
+        saying = id
         let speaker = AVSpeechSynthesizer()
         self.speaker = speaker
         Task {
-            guard let file = await Self.record(plain, with: speaker) else { return }
+            guard let file = await Self.record(plain, with: speaker) else { return finish(id) }
             defer { try? FileManager.default.removeItem(at: file) }
             // Something newer may have been said, or silence asked for, in the meantime.
-            guard self.speaker === speaker, let player = try? AVAudioPlayer(contentsOf: file) else { return }
+            guard self.speaker === speaker, let player = try? AVAudioPlayer(contentsOf: file) else { return finish(id) }
             player.currentDevice = OutputDevice.best()
-            self.player = player
-            player.play()
+            let watch = EndOfSound { [weak self] in Task { @MainActor in self?.finish(id) } }
+            player.delegate = watch
+            (self.player, self.watch) = (player, watch)
+            if player.play() { onSpeech(id, .began(seconds: player.duration)) } else { finish(id) }
         }
+        return id
+    }
+
+    /// Only the first end of what is being said counts.
+    private func finish(_ id: UUID) {
+        guard saying == id else { return }
+        saying = nil
+        onSpeech(id, .ended)
     }
 
     /// The request was taken.
@@ -44,7 +64,9 @@ final class Voice {
         speaker?.stopSpeaking(at: .immediate)
         speaker = nil
         player?.stop()
-        player = nil
+        (player, watch) = (nil, nil)
+        // A player that is stopped does not say so.
+        if let saying { finish(saying) }
     }
 
     /// The system's voice has no choice of device, so it goes to a file first. This takes a
@@ -76,6 +98,13 @@ private final class EndOfSpeech: NSObject, AVSpeechSynthesizerDelegate {
     init(_ done: @escaping @Sendable () -> Void) { self.done = done }
     func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) { done() }
     func speechSynthesizer(_: AVSpeechSynthesizer, didCancel _: AVSpeechUtterance) { done() }
+}
+
+private final class EndOfSound: NSObject, AVAudioPlayerDelegate {
+    private let done: @Sendable () -> Void
+    init(_ done: @escaping @Sendable () -> Void) { self.done = done }
+    func audioPlayerDidFinishPlaying(_: AVAudioPlayer, successfully _: Bool) { done() }
+    func audioPlayerDecodeErrorDidOccur(_: AVAudioPlayer, error _: (any Error)?) { done() }
 }
 
 private final class Recording: @unchecked Sendable {

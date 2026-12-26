@@ -28,6 +28,33 @@ import Testing
         #expect(!ClaudeCode.isSilent("Done. You have 3 new messages."))
     }
 
+    /// Silenced before anything plays.
+    @Test func reportsOneEndForEachThingSaid() async throws {
+        let voice = Voice()
+        var reports: [(UUID, Voice.Speech)] = []
+        voice.onSpeech = { reports.append(($0, $1)) }
+        let first = try #require(voice.say("One."))
+        let second = try #require(voice.say("Two."))
+        #expect(reports.map(\.0) == [first])
+        voice.quiet()
+        voice.quiet()
+        #expect(reports.map(\.0) == [first, second])
+        try await Task.sleep(for: .seconds(1))
+        #expect(reports.map(\.0) == [first, second])
+        #expect(reports.allSatisfy { $0.1 == .ended })
+    }
+
+    @Test func sayingNothingReportsNothing() {
+        let voice = Voice()
+        var reports = 0
+        voice.onSpeech = { _, _ in reports += 1 }
+        #expect(voice.say(" **\n") == nil)
+        voice.isMuted = true
+        #expect(voice.say("One.") == nil)
+        voice.quiet()
+        #expect(reports == 0)
+    }
+
     /// Makes no sound.
     @Test func recordsSpeechToAFile() async throws {
         let start = Date.now
