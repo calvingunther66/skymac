@@ -2049,7 +2049,6 @@ public actor AppCoordinator {
                 if level == .critical {
                     Log.warning("[AppCoordinator] Critical resource pressure — purging caches and running maintenance", category: .app)
                     await self.purgeVideoDecodingCaches(reason: "resourcePressureCritical")
-                    OpenRouterCredentialsManager.clearMemoryCache()
                     try? await self.runDatabaseMaintenance()
                 }
             }

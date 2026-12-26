@@ -49,9 +49,11 @@ struct WindowChangeEvent: Sendable {
     let observedAt: Date
     let activatedApp: CaptureAppSnapshot?
     let workspaceFrontmostApp: CaptureAppSnapshot?
+    /// The window in front, if all that macOS reported is a new title.
+    var titleWindow: TitledWindow? = nil
 }
 
-private struct WindowChangeSignature: Sendable {
+struct WindowChangeSignature: Sendable, Equatable {
     let normalizedTitle: String?
     let normalizedBundleID: String?
 
@@ -74,6 +76,18 @@ protocol ScreenCaptureBackend: Actor {
     func stopCapture() async throws
     func updateConfig(_ config: CaptureConfig) async throws
     func captureFrame(displayID: CGDirectDisplayID) async -> CapturedFrame?
+    /// The same in two steps, so that a duplicate need not be converted.
+    func captureScreen(displayID: CGDirectDisplayID) async -> CapturedScreen?
+    func convert(_ screen: CapturedScreen) async -> CapturedFrame?
+}
+
+extension ScreenCaptureBackend {
+    func captureScreen(displayID: CGDirectDisplayID) async -> CapturedScreen? {
+        await captureFrame(displayID: displayID).map { CapturedScreen(frame: $0, image: nil) }
+    }
+
+    /// For a backend that gives finished frames. A frame without pixels must never pass for one.
+    func convert(_ screen: CapturedScreen) async -> CapturedFrame? { screen.image == nil ? screen.frame : nil }
 }
 
 protocol CaptureDisplayMonitoring: Actor {
@@ -229,6 +243,8 @@ public actor CaptureManager: CaptureProtocol {
 
     private var currentConfig: CaptureConfig
     private var lastKeptFrame: FrameSamples?
+    /// The same frame before its conversion.
+    private let lastKeptScreen = RawScreenSamples()
     private var lastKeptMousePosition: CGPoint?
     private var _isCapturing = false
 
@@ -252,6 +268,9 @@ public actor CaptureManager: CaptureProtocol {
     private var lastAcceptedWindowChangeSignature: WindowChangeSignature?
     private var isWindowChangeEvaluationInFlight = false
     private var latestWindowChangeEvent: WindowChangeEvent?
+    private var evaluatedWindowChangeEvent: WindowChangeEvent?
+    private var titleLimit = TitleChangeLimit()
+    private var waitingTitleTask: Task<Void, Never>?
     private var deferredDisplaySyncTask: Task<Void, Never>?
     private var scheduledCaptureTask: Task<Void, Never>?
     private var pendingCapture: PendingCapture?
@@ -378,6 +397,7 @@ public actor CaptureManager: CaptureProtocol {
         deferredDisplaySyncTask?.cancel()
         deferredDisplaySyncTask = nil
         pendingCapture = nil
+        forgetTitleChanges()
 
         await displaySwitchMonitor.stopMonitoring()
         await mouseClickMonitor.stopMonitoring()
@@ -390,6 +410,7 @@ public actor CaptureManager: CaptureProtocol {
         dedupedFrameContinuation = nil
         _frameStream = nil
 
+        lastKeptScreen.forget()
         lastKeptFrame = nil
         lastKeptMousePosition = nil
         lastAcceptedWindowChangeSignature = nil
@@ -474,6 +495,8 @@ public actor CaptureManager: CaptureProtocol {
         latestWindowChangeEvent = nil
         deferredDisplaySyncTask?.cancel()
         deferredDisplaySyncTask = nil
+        forgetTitleChanges()
+        lastKeptScreen.forget()
         lastKeptFrame = nil
         lastKeptMousePosition = nil
         lastAcceptedWindowChangeSignature = nil
@@ -652,6 +675,11 @@ public actor CaptureManager: CaptureProtocol {
         guard _isCapturing else { return }
         guard currentConfig.captureOnWindowChange else { return }
 
+        // A new title must not take the place of a switch that was not dealt with yet.
+        var event = event
+        if let replaced = latestWindowChangeEvent ?? evaluatedWindowChangeEvent, replaced.titleWindow == nil {
+            event.titleWindow = nil
+        }
         latestWindowChangeEvent = event
 
         guard !isWindowChangeEvaluationInFlight else {
@@ -665,7 +693,9 @@ public actor CaptureManager: CaptureProtocol {
 
         while let eventToEvaluate = latestWindowChangeEvent {
             latestWindowChangeEvent = nil
+            evaluatedWindowChangeEvent = eventToEvaluate
             await evaluateWindowChange(eventToEvaluate)
+            evaluatedWindowChangeEvent = nil
         }
     }
 
@@ -714,6 +744,7 @@ public actor CaptureManager: CaptureProtocol {
         }
 
         let decisionSignature = WindowChangeSignature(metadata: decisionMetadata)
+        titleLimit.saw(decisionSignature, at: now())
         guard !shouldSuppressWindowChangeCapture(for: decisionSignature) else {
             return
         }
@@ -726,26 +757,70 @@ public actor CaptureManager: CaptureProtocol {
                 windowChangeEvent: event,
                 windowChangeSignature: decisionSignature
             )
+        } else if let dueAt = titleLimit.hold(event, now: now(), interval: currentConfig.captureIntervalSeconds) {
+            // Each change can be due at another time than the one before it.
+            waitingTitleTask?.cancel()
+            waitingTitleTask = nil
+            captureWaitingTitle(at: dueAt)
         } else {
-            enqueueCapture(
+            let accepted = enqueueCapture(
                 trigger: .windowChange,
                 requestedAt: now(),
                 windowChangeEvent: event,
                 windowChangeSignature: decisionSignature
             )
+            if accepted, let window = event.titleWindow { titleLimit.asked(for: window, at: now()) }
         }
     }
 
+    /// Asks for the picture of the last title change when it is due. Memory pressure and heat do not stretch this one.
+    private func captureWaitingTitle(at dueAt: Date) {
+        guard waitingTitleTask == nil else { return }
+        waitingTitleTask = Task { [weak self] in
+            guard let self else { return }
+            let delay = dueAt.timeIntervalSince(self.now())
+            if delay > 0 { try? await Task.sleep(for: Self.sleepDuration(seconds: delay), clock: .continuous) }
+            guard !Task.isCancelled else { return }
+            await self.captureWaitingTitleNow()
+        }
+    }
+
+    private func captureWaitingTitleNow() {
+        waitingTitleTask = nil
+        guard _isCapturing, currentConfig.captureOnWindowChange, let waiting = titleLimit.waiting else { return }
+        // Another change came just as this one was due.
+        guard now() >= waiting.due else { return captureWaitingTitle(at: waiting.due) }
+        let settled = lastRefractoryAnchorTime?.addingTimeInterval(schedulingConfiguration.minimumInterCaptureInterval) ?? .distantPast
+        // Another picture is being taken or was just taken. It may show the title, and otherwise this one comes next.
+        guard !isCaptureExecutionInFlight, now() >= settled else {
+            captureWaitingTitle(at: max(settled, now().addingTimeInterval(max(schedulingConfiguration.minimumInterCaptureInterval, 0.01))))
+            return
+        }
+        if let window = waiting.event.titleWindow { titleLimit.asked(for: window, at: now()) }
+        // Without a signature: by now the window may show another title than the one that waited.
+        enqueueCapture(trigger: .windowChange, fireTime: now(), windowChangeEvent: waiting.event)
+        // It waits until a picture shows it.
+        captureWaitingTitle(at: now().addingTimeInterval(max(currentConfig.captureIntervalSeconds, 0.3)))
+    }
+
+    private func forgetTitleChanges() {
+        waitingTitleTask?.cancel()
+        waitingTitleTask = nil
+        titleLimit = TitleChangeLimit()
+        evaluatedWindowChangeEvent = nil
+    }
+
+    @discardableResult
     private func enqueueCapture(
         trigger: CaptureTrigger,
         requestedAt: Date,
         windowChangeEvent: WindowChangeEvent? = nil,
         windowChangeSignature: WindowChangeSignature? = nil
-    ) {
+    ) -> Bool {
         let fireTime = requestedAt.addingTimeInterval(
             trigger.settleDelay(using: schedulingConfiguration)
         )
-        enqueueCapture(
+        return enqueueCapture(
             trigger: trigger,
             fireTime: fireTime,
             windowChangeEvent: windowChangeEvent,
@@ -753,26 +828,29 @@ public actor CaptureManager: CaptureProtocol {
         )
     }
 
+    @discardableResult
     private func enqueueCapture(
         trigger: CaptureTrigger,
         fireTime: Date,
         windowChangeEvent: WindowChangeEvent? = nil,
         windowChangeSignature: WindowChangeSignature? = nil
-    ) {
+    ) -> Bool {
         let capture = PendingCapture(
             trigger: trigger,
             fireTime: fireTime,
             windowChangeEvent: windowChangeEvent,
             windowChangeSignature: windowChangeSignature
         )
-        enqueueCapture(capture)
+        return enqueueCapture(capture)
     }
 
+    /// False if the request was dropped.
+    @discardableResult
     private func enqueueCapture(
         _ capture: PendingCapture,
         bypassRefractoryDrop: Bool = false
-    ) {
-        guard _isCapturing else { return }
+    ) -> Bool {
+        guard _isCapturing else { return false }
         guard !shouldDropRequestDuringRefractory(
             capture,
             bypassRefractoryDrop: bypassRefractoryDrop
@@ -783,7 +861,7 @@ public actor CaptureManager: CaptureProtocol {
             if capture.trigger == .inputPre {
                 reportInputPreOutcome(requestMs: capture.inputRequestMs, .dropped)
             }
-            return
+            return false
         }
 
         if let existing = pendingCapture {
@@ -791,7 +869,7 @@ public actor CaptureManager: CaptureProtocol {
                 if capture.trigger == .inputPre {
                     reportInputPreOutcome(requestMs: capture.inputRequestMs, .dropped)
                 }
-                return
+                return false
             }
 
             if existing.trigger == .mouseClick {
@@ -804,6 +882,7 @@ public actor CaptureManager: CaptureProtocol {
 
         pendingCapture = capture
         reschedulePendingCaptureTask()
+        return true
     }
 
     private func shouldReplacePendingCapture(
@@ -859,9 +938,11 @@ public actor CaptureManager: CaptureProtocol {
         let displayID = await displayIDForCapture(trigger: capture.trigger)
         currentCaptureDisplayID = displayID
 
-        let frame = await cgWindowListCapture.captureFrame(displayID: displayID)
+        var screen = await cgWindowListCapture.captureScreen(displayID: displayID)
         let captureAttemptCompletedAt = now()
-        if let frame {
+        let before = (lastActualCaptureTime, lastRefractoryAnchorTime, lastAcceptedWindowChangeSignature)
+        var captured = false
+        if screen != nil {
             lastActualCaptureTime = captureAttemptCompletedAt
             if capture.trigger != .inputPre {
                 lastRefractoryAnchorTime = captureAttemptCompletedAt
@@ -869,7 +950,7 @@ public actor CaptureManager: CaptureProtocol {
             if let windowChangeEvent = capture.windowChangeEvent {
                 let shouldDropFrame = shouldDropWindowChangeCapture(
                     event: windowChangeEvent,
-                    capturedMetadata: frame.metadata
+                    capturedMetadata: screen!.frame.metadata
                 )
                 if shouldDropFrame {
                     scheduleNextIntervalCapture(from: captureAttemptCompletedAt)
@@ -883,9 +964,17 @@ public actor CaptureManager: CaptureProtocol {
             if let windowChangeSignature = capture.windowChangeSignature {
                 lastAcceptedWindowChangeSignature = windowChangeSignature
             }
-            await handleCapturedFrame(frame, trigger: capture.trigger, inputRequestMs: capture.inputRequestMs)
+            captured = await handleCapturedScreen(&screen!, trigger: capture.trigger, inputRequestMs: capture.inputRequestMs)
+            // A picture that could not be converted is no picture.
+            if !captured { (lastActualCaptureTime, lastRefractoryAnchorTime, lastAcceptedWindowChangeSignature) = before }
+        }
+        if captured {
+            let shown = titleLimit.captured(
+                from: captureAttemptStartedAt, settle: schedulingConfiguration.windowChangeSettleDelay, for: capture.windowChangeEvent)
+            if capture.windowChangeSignature == nil, let shown { lastAcceptedWindowChangeSignature = shown }
             scheduleNextIntervalCapture(from: captureAttemptCompletedAt)
         } else {
+            if capture.windowChangeEvent?.titleWindow != nil { titleLimit.failed() }
             if capture.trigger == .inputPre {
                 reportInputPreOutcome(requestMs: capture.inputRequestMs, .failed)
             }
@@ -1042,11 +1131,31 @@ public actor CaptureManager: CaptureProtocol {
         onAccessibilityPermissionWarning?()
     }
 
-    private func handleCapturedFrame(
-        _ frame: CapturedFrame,
+    /// False if the picture could not be converted.
+    private func handleCapturedScreen(
+        _ screen: inout CapturedScreen,
         trigger: CaptureTrigger,
         inputRequestMs: Int64? = nil
-    ) async {
+    ) async -> Bool {
+        let currentMousePosition = currentConfig.keepFramesOnMouseMovement
+            ? Self.mousePositionWithinCapturedFrame(screen.frame)
+            : nil
+        let keepByMouseMovement = Self.shouldKeepFrameForMouseMovement(
+            enabled: currentConfig.keepFramesOnMouseMovement,
+            previousMousePosition: lastKeptMousePosition,
+            currentMousePosition: currentMousePosition
+        )
+        // Set only for a certain duplicate, which is then not converted.
+        let rawSimilarity = currentConfig.adaptiveCaptureEnabled && !keepByMouseMovement && lastKeptFrame != nil
+            ? lastKeptScreen.similarity(of: screen, above: currentConfig.deduplicationThreshold)
+            : nil
+        var frame = screen.frame
+        if rawSimilarity == nil {
+            guard let converted = await cgWindowListCapture.convert(screen) else { return false }
+            frame = converted
+        }
+        let frameBytes = Int64(frame.bytesPerRow * frame.height)
+
         updateCaptureMemoryLedger(currentFrameBytes: Int64(frame.imageData.count))
         defer {
             updateCaptureMemoryLedger(currentFrameBytes: 0)
@@ -1054,11 +1163,8 @@ public actor CaptureManager: CaptureProtocol {
 
         let triggerDescription = Self.triggerLogDescription(for: trigger)
         reportCaptureObserved(trigger: trigger, timestamp: frame.timestamp)
-        totalCapturedBytes += Int64(frame.imageData.count)
+        totalCapturedBytes += frameBytes
         let totalFrames = stats.totalFramesCaptured + 1
-        let currentMousePosition = currentConfig.keepFramesOnMouseMovement
-            ? Self.mousePositionWithinCapturedFrame(frame)
-            : nil
 
         if currentConfig.adaptiveCaptureEnabled {
             // Derive the keep/drop decision directly from `similarity` instead of also
@@ -1066,18 +1172,16 @@ public actor CaptureManager: CaptureProtocol {
             // full-frame pixel comparison a second time on every capture tick).
             // `computeSimilarity` already returns 0.0 for size-mismatched frames, so
             // this is equivalent to `shouldKeepFrame`'s own early-return branches.
-            let samples = FrameSamples(frame)
-            let similarity = lastKeptFrame.map { deduplicator.computeSimilarity(samples, $0) }
+            let samples = rawSimilarity == nil ? FrameSamples(frame) : nil
+            let similarity = rawSimilarity ?? lastKeptFrame.flatMap { last in samples.map { deduplicator.computeSimilarity($0, last) } }
             let keepBySimilarity = similarity.map { $0 <= currentConfig.deduplicationThreshold } ?? true
-            let keepByMouseMovement = Self.shouldKeepFrameForMouseMovement(
-                enabled: currentConfig.keepFramesOnMouseMovement,
-                previousMousePosition: lastKeptMousePosition,
-                currentMousePosition: currentMousePosition
-            )
             let shouldKeep = keepBySimilarity || keepByMouseMovement
 
             if shouldKeep {
                 lastKeptFrame = samples
+                lastKeptScreen.remember(screen)
+                // 27 MB that need not wait for the lookup of an address.
+                screen.image = nil
                 lastKeptMousePosition = currentMousePosition
                 let enrichedFrame = await enrichFrameMetadata(frame, trigger: trigger)
                 dedupedFrameContinuation?.yield(enrichedFrame)
@@ -1142,6 +1246,8 @@ public actor CaptureManager: CaptureProtocol {
                 )
             }
         } else {
+            lastKeptScreen.remember(screen)
+            screen.image = nil
             let enrichedFrame = await enrichFrameMetadata(frame, trigger: trigger)
             dedupedFrameContinuation?.yield(enrichedFrame)
 
@@ -1178,6 +1284,7 @@ public actor CaptureManager: CaptureProtocol {
                 category: .capture
             )
         }
+        return true
     }
 
     private func reportMouseClickOutcome(_ outcome: MouseClickCaptureOutcome) {

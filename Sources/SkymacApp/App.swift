@@ -162,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .record: RecorderHost.shared.startRecording()
         case .history: history.show()
         case .settings: RecorderHost.shared.showSettings()
+        case .key: RecorderHost.shared.showKeySettings()
         case .dryRun: dryRun.show()
         case .permissions: permissions.show()
         case .island:

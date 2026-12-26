@@ -2583,16 +2583,39 @@ public class SearchViewModel: ObservableObject {
     public func askOpenRouterAI(query: String? = nil, exportResult: Bool = false) {
         let question = (query ?? searchQuery).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
-        let startedAt = Date()
+        guard Self.configuredAnswerProvider() != .onDevice else {
+            askAI(question, cloudKey: .missing, exportResult: exportResult)
+            return
+        }
+        // macOS may ask the person about the key first. The main thread, and with it the recording, must not wait for the answer.
+        openRouterTask?.cancel()
+        isAIGenerating = true
+        aiError = nil
+        aiGeneratedAnswer = ""
+        aiCitations = []
+        showAIAnswerPanel = true
+        if exportResult { AIAskResultExport.write(["status": "running", "question": question, "startedAt": AIAskResultExport.iso(Date())]) }
+        openRouterTask = Task { [weak self] in
+            let key = await OpenRouterCredentialsManager.askForKey()
+            guard let self, !Task.isCancelled else { return }
+            OpenRouterCredentialsManager.correctStoredFlag(after: key)
+            self.isAIGenerating = false
+            self.askAI(question, cloudKey: key, exportResult: exportResult)
+        }
+    }
 
+    private func askAI(_ question: String, cloudKey: OpenRouterCredentialsManager.KeyRead, exportResult: Bool) {
+        let startedAt = Date()
         let provider = Self.configuredAnswerProvider()
-        let cloudKeyAvailable = OpenRouterCredentialsManager.hasAPIKey()
+        let cloudKeyAvailable = if case .key = cloudKey { true } else { false }
         let localAvailable = OnDeviceLanguageModel.isAvailable
         let cloudAllowed = provider != .onDevice && cloudKeyAvailable
         let localAllowed = provider != .openrouter && localAvailable
         guard cloudAllowed || localAllowed else {
             aiError = provider == .onDevice
                 ? "Apple's on-device model is not available: \(OnDeviceLanguageModel.availabilityDescription())"
+                : cloudKey == .refused
+                ? "macOS did not let skymac read your OpenRouter key. Ask again, and allow it when macOS asks (Apple on-device fallback unavailable: \(OnDeviceLanguageModel.availabilityDescription()))"
                 : "Please configure your OpenRouter API Key in Settings > AI & Models (Apple on-device fallback unavailable: \(OnDeviceLanguageModel.availabilityDescription()))"
             showAIAnswerPanel = true
             if exportResult {

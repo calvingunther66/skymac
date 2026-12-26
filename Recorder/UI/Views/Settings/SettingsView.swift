@@ -507,6 +507,10 @@ public struct SettingsView: View {
                 shellViewModel.selectedTab = .tags
                 shellViewModel.pendingScrollTargetID = nil
             }
+            .onReceive(NotificationCenter.default.publisher(for: .openSettingsAI)) { _ in
+                shellViewModel.selectedTab = .ai
+                shellViewModel.pendingScrollTargetID = nil
+            }
             .onReceive(NotificationCenter.default.publisher(for: .openSettingsPauseReminderInterval)) { _ in
                 requestNavigation(to: Self.pauseReminderIntervalTargetID)
             }

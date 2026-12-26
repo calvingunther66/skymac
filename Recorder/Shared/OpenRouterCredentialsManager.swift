@@ -22,75 +22,68 @@ public enum OpenRouterCredentialsManager {
     /// posture than local-only OCR.
     public static let semanticIndexingEnabledDefaultsKey = "semanticIndexingEnabled"
 
-    private static let lock = NSLock()
-    private static var cachedAPIKey: String?
-
     // MARK: - Key Retrieval & Storage
 
-    /// Retrieves the stored OpenRouter API key from Keychain (cached in memory for session).
+    /// What a read of the saved key found. `refused` says nothing about whether the key is still there.
+    public enum KeyRead: Equatable, Sendable {
+        case key(String)
+        case missing
+        case refused
+    }
+
+    private static let store = OpenRouterKeyStore(
+        keychain: .init(
+            ask: { service in
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: keychainAccount,
+                    kSecReturnData as String: true,
+                    kSecMatchLimit as String: kSecMatchLimitOne,
+                ]
+                var item: CFTypeRef?
+                switch QuietKeychain.whileAsking({ SecItemCopyMatching(query as CFDictionary, &item) }) {
+                case errSecSuccess: return (item as? Data).map(QuietKeychain.Answer.found) ?? .refused
+                case errSecItemNotFound: return .missing
+                default: return .refused
+                }
+            },
+            look: { QuietKeychain.read(service: $0, account: keychainAccount) },
+            write: write),
+        settings: settings)
+
+    /// The key, for something the person just did. macOS may ask them first, and this waits for the answer: not for the main thread.
     public static func getAPIKey() -> String? {
-        lock.lock()
-        if let cached = cachedAPIKey, !cached.isEmpty {
-            lock.unlock()
-            return cached
-        }
-        lock.unlock()
-
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let keyString = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !keyString.isEmpty else {
-            return nil
-        }
-
-        lock.lock()
-        cachedAPIKey = keyString
-        lock.unlock()
-
-        return keyString
+        if case .key(let key) = store.read() { return key }
+        return nil
     }
 
-    /// Copies the key that Retrace kept. macOS asks the person first, and this waits for the answer.
-    public static func adoptEarlierKey() {
-        guard getAPIKey() == nil else { return }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "io.retrace.app.openrouter",
-            kSecAttrAccount as String: keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
-            let key = String(data: data, encoding: .utf8)
-        else { return }
-        do { try saveAPIKey(key) } catch {
-            Log.error("[OpenRouterCredentials] The earlier key was not kept: \(error)", category: .app)
+    /// The same without holding up the caller.
+    public static func askForKey() async -> KeyRead {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: store.read()) }
         }
     }
 
-    /// Checks if an API key is stored (verified against Keychain, not just UserDefaults).
-    public static func hasAPIKey(defaults: UserDefaults? = nil) -> Bool {
-        if getAPIKey() != nil { return true }
-        // If Keychain lookup failed but UserDefaults still claims a key exists,
-        // clear the stale flag to prevent phantom-key state (e.g. after Keychain reset).
-        let defaults = defaults ?? (UserDefaults(suiteName: settingsSuiteName) ?? .standard)
-        if defaults.bool(forKey: hasKeyDefaultsKey) {
-            defaults.set(false, forKey: hasKeyDefaultsKey)
-            Log.warning("[OpenRouterCredentials] Keychain empty but hasKey flag was true – cleared stale flag", category: .app)
-        }
-        return false
+    /// The key for work that the person did not start. macOS never shows a prompt for it.
+    public static func getAPIKeyQuietly() -> KeyRead { store.readQuietly() }
+
+    /// Background work was refused the key, and waits for the person.
+    public static var keyNeedsPerson: Bool { store.needsPerson }
+
+    /// Copies the key that Retrace kept, if macOS allows it without asking. Otherwise that waits until the person needs a key.
+    public static func adoptEarlierKey() { store.adoptEarlierKey() }
+
+    private static var settings: UserDefaults { UserDefaults(suiteName: settingsSuiteName) ?? .standard }
+
+    // MARK: - Is there a key?
+
+    /// Corrects the setting that remembers a key. Only a key that is really gone clears it: a refused read proves nothing.
+    public static func correctStoredFlag(after result: KeyRead, defaults: UserDefaults? = nil) {
+        let defaults = defaults ?? settings
+        guard result == .missing, defaults.bool(forKey: hasKeyDefaultsKey) else { return }
+        defaults.set(false, forKey: hasKeyDefaultsKey)
+        Log.warning("[OpenRouterCredentials] The key is gone from the keychain: cleared the setting that remembers it", category: .app)
     }
 
     /// Saves or updates the OpenRouter API key in Keychain.
@@ -101,74 +94,42 @@ public enum OpenRouterCredentialsManager {
             try deleteAPIKey(defaults: defaults)
             return false
         }
-
-        guard let keyData = trimmed.data(using: .utf8) else {
-            return false
-        }
-
-        // Try deleting existing item first
-        let deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount
-        ]
-        SecItemDelete(deleteQuery as CFDictionary)
-
-        let addQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecValueData as String: keyData,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecAttrSynchronizable as String: false
-        ]
-
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw NSError(domain: "OpenRouterCredentialsManager", code: Int(status), userInfo: [
-                NSLocalizedDescriptionKey: "Failed to store OpenRouter API key in Keychain (status: \(status))"
-            ])
-        }
-
-        lock.lock()
-        cachedAPIKey = trimmed
-        lock.unlock()
-
-        let defaults = defaults ?? (UserDefaults(suiteName: settingsSuiteName) ?? .standard)
-        defaults.set(true, forKey: hasKeyDefaultsKey)
+        try store.save(trimmed)
+        (defaults ?? settings).set(true, forKey: hasKeyDefaultsKey)
         return true
     }
 
     /// Deletes the OpenRouter API key from Keychain.
     @discardableResult
     public static func deleteAPIKey(defaults: UserDefaults? = nil) throws -> Bool {
-        let deleteQuery: [String: Any] = [
+        defer { (defaults ?? settings).set(false, forKey: hasKeyDefaultsKey) }
+        try store.save(nil)
+        return true
+    }
+
+    /// Replaces the key in the keychain, or deletes it.
+    private static func write(_ key: String?) throws {
+        let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: keychainAccount
         ]
-
-        let status = SecItemDelete(deleteQuery as CFDictionary)
-
-        lock.lock()
-        cachedAPIKey = nil
-        lock.unlock()
-
-        let defaults = defaults ?? (UserDefaults(suiteName: settingsSuiteName) ?? .standard)
-        defaults.set(false, forKey: hasKeyDefaultsKey)
-
-        if status == errSecItemNotFound || status == errSecSuccess {
-            return true
+        let deleted = SecItemDelete(item as CFDictionary)
+        guard let key else {
+            guard deleted == errSecItemNotFound || deleted == errSecSuccess else { throw failure("delete", deleted) }
+            return
         }
-        throw NSError(domain: "OpenRouterCredentialsManager", code: Int(status), userInfo: [
-            NSLocalizedDescriptionKey: "Failed to delete OpenRouter API key from Keychain (status: \(status))"
-        ])
+        let added = SecItemAdd(item.merging([
+            kSecValueData as String: Data(key.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecAttrSynchronizable as String: false
+        ]) { $1 } as CFDictionary, nil)
+        guard added == errSecSuccess else { throw failure("store", added) }
     }
 
-    /// Clear in-memory cached key (e.g. on test teardown or screen lock).
-    public static func clearMemoryCache() {
-        lock.lock()
-        cachedAPIKey = nil
-        lock.unlock()
+    private static func failure(_ what: String, _ status: OSStatus) -> NSError {
+        NSError(domain: "OpenRouterCredentialsManager", code: Int(status), userInfo: [
+            NSLocalizedDescriptionKey: "Failed to \(what) the OpenRouter API key in Keychain (status: \(status))"
+        ])
     }
 }

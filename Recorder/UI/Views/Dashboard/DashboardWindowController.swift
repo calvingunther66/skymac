@@ -347,6 +347,9 @@ struct DashboardContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openSettingsTags)) { _ in
             handleOpenSettingsTags()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsAI)) { _ in
+            handleOpenSettingsAI()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openSettingsPauseReminderInterval)) { _ in
             handleOpenSettingsPauseReminderInterval()
         }
@@ -433,6 +436,17 @@ struct DashboardContentView: View {
         initialSettingsTab = .tags
         initialSettingsScrollTargetID = nil
         currentSettingsTabTitle = SettingsTab.tags.rawValue
+        withAnimation(.easeInOut(duration: 0.2)) {
+            selectedView = .settings
+        }
+        DashboardWindowController.shared.show()
+        updateDashboardWindowTitle()
+    }
+
+    private func handleOpenSettingsAI() {
+        initialSettingsTab = .ai
+        initialSettingsScrollTargetID = nil
+        currentSettingsTabTitle = SettingsTab.ai.rawValue
         withAnimation(.easeInOut(duration: 0.2)) {
             selectedView = .settings
         }

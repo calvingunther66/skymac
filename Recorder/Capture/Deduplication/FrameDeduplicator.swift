@@ -116,12 +116,7 @@ struct FrameSamples: Sendable {
             pixels = []
             return
         }
-        let target = 10_000.0
-        let aspectRatio = Double(frame.width) / Double(frame.height)
-        let rows = max(1, Int((target / aspectRatio).squareRoot()))
-        let columns = max(1, Int(Double(rows) * aspectRatio))
-        let stepX = max(1, frame.width / columns)
-        let stepY = max(1, frame.height / rows)
+        let (stepX, stepY) = Self.steps(width: frame.width, height: frame.height)
 
         var pixels: [SIMD3<UInt8>] = []
         pixels.reserveCapacity((frame.width / stepX + 1) * (frame.height / stepY + 1))
@@ -136,6 +131,15 @@ struct FrameSamples: Sendable {
             }
         }
         self.pixels = pixels
+    }
+
+    /// Distances between the pixels that are looked at.
+    static func steps(width: Int, height: Int) -> (x: Int, y: Int) {
+        let target = 10_000.0
+        let aspectRatio = Double(width) / Double(height)
+        let rows = max(1, Int((target / aspectRatio).squareRoot()))
+        let columns = max(1, Int(Double(rows) * aspectRatio))
+        return (max(1, width / columns), max(1, height / rows))
     }
 
     var byteCount: Int { pixels.count * MemoryLayout<SIMD3<UInt8>>.stride }

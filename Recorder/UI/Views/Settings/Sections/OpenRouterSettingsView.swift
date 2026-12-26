@@ -19,6 +19,7 @@ public struct OpenRouterSettingsView: View {
 
     @State private var apiKeyInput: String = ""
     @State private var hasStoredKey: Bool = false
+    @State private var keyWasRefused: Bool = false
     @State private var isShowingKey: Bool = false
     @State private var isTestingConnection: Bool = false
     @State private var testStatusMessage: String? = nil
@@ -184,7 +185,16 @@ public struct OpenRouterSettingsView: View {
                         }
                     }
 
-                    if hasStoredKey {
+                    if keyWasRefused {
+                        HStack(spacing: 6) {
+                            RecorderSymbol("exclamationmark.triangle.fill", size: 11)
+                                .foregroundColor(.recorderWarningText)
+                            Text("Your key is saved, but macOS did not let skymac read it. Press Test API Connection and allow it when macOS asks.")
+                                .font(.recorderMeta)
+                                .foregroundColor(.recorderMuted)
+                        }
+                        .padding(.top, 2)
+                    } else if hasStoredKey {
                         HStack(spacing: 6) {
                             RecorderSymbol("checkmark.shield.fill", size: 11)
                                 .foregroundColor(.recorderGood)
@@ -438,8 +448,19 @@ public struct OpenRouterSettingsView: View {
         }
     }
 
+    /// macOS may ask the person first, and the window must not freeze meanwhile.
+    private func withStoredKey(ifMissing: @escaping @MainActor () -> Void = {}, _ body: @escaping @MainActor (String) -> Void) {
+        Task { @MainActor in
+            let read = await OpenRouterCredentialsManager.askForKey()
+            OpenRouterCredentialsManager.correctStoredFlag(after: read)
+            hasStoredKey = read != .missing
+            keyWasRefused = read == .refused
+            if case .key(let key) = read { body(key) } else if read == .missing { ifMissing() }
+        }
+    }
+
     private func loadKeyStatus() {
-        hasStoredKey = OpenRouterCredentialsManager.hasAPIKey()
+        withStoredKey { _ in }
         // A persisted literal `"custom"` is the stale picker sentinel from before the Picker/
         // @AppStorage decoupling fix, not a real (if unrecognized) model slug — treating it as
         // one would populate the text field with the word "custom" and, if the user hits Apply
@@ -467,15 +488,17 @@ public struct OpenRouterSettingsView: View {
     private func toggleKeyVisibility() {
         isShowingKey.toggle()
         if isShowingKey && apiKeyInput.isEmpty && hasStoredKey {
-            if let stored = OpenRouterCredentialsManager.getAPIKey() {
-                apiKeyInput = stored
+            withStoredKey { stored in
+                if isShowingKey, apiKeyInput.isEmpty { apiKeyInput = stored }
             }
         }
     }
 
     private func copyKey() {
-        let key = apiKeyInput.isEmpty ? (OpenRouterCredentialsManager.getAPIKey() ?? "") : apiKeyInput
-        guard !key.isEmpty else { return }
+        if apiKeyInput.isEmpty { withStoredKey(copy) } else { copy(apiKeyInput) }
+    }
+
+    private func copy(_ key: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(key, forType: .string)
         testStatusMessage = "API Key copied to clipboard"
@@ -488,6 +511,7 @@ public struct OpenRouterSettingsView: View {
         do {
             try OpenRouterCredentialsManager.saveAPIKey(trimmed)
             hasStoredKey = true
+            keyWasRefused = false
             testStatusMessage = "API Key saved securely to Keychain ✓"
             testStatusIsError = false
         } catch {
@@ -500,6 +524,7 @@ public struct OpenRouterSettingsView: View {
         do {
             try OpenRouterCredentialsManager.deleteAPIKey()
             hasStoredKey = false
+            keyWasRefused = false
             apiKeyInput = ""
             testStatusMessage = "API Key removed from Keychain."
             testStatusIsError = false
@@ -513,17 +538,17 @@ public struct OpenRouterSettingsView: View {
         let trimmedInput = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedInput.isEmpty {
             saveKey()
+            testConnection(with: trimmedInput)
+        } else {
+            withStoredKey(ifMissing: {
+                testStatusMessage = "Please enter an API Key first"
+                testStatusIsError = true
+            }, testConnection)
         }
+    }
 
-        let key = trimmedInput.isEmpty ? (OpenRouterCredentialsManager.getAPIKey() ?? "") : trimmedInput
+    private func testConnection(with key: String) {
         let model = (selectedModel == "custom" || isCustomModel) ? customModelInput.trimmingCharacters(in: .whitespacesAndNewlines) : selectedModel
-
-        guard !key.isEmpty else {
-            testStatusMessage = "Please enter an API Key first"
-            testStatusIsError = true
-            return
-        }
-
         isTestingConnection = true
         testStatusMessage = nil
 

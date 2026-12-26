@@ -29,6 +29,21 @@ final class SemanticIndexerGateTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    func testWithoutPermissionForTheKeyTheCloudWaitsAndSaysSo() async {
+        let refused = await indexer.cloudKey { .refused }
+        let status = await indexer.currentStatus
+        let message = await indexer.currentStatusMessage
+        XCTAssertNil(refused)
+        XCTAssertEqual(status, .needsPermission)
+        XCTAssertTrue(message?.contains("Needs your OK") == true)
+
+        let allowed = await indexer.cloudKey { .key("invented") }
+        XCTAssertEqual(allowed, "invented")
+        _ = await indexer.cloudKey { .missing }
+        let missing = await indexer.currentStatus
+        XCTAssertEqual(missing, .awaitingKey)
+    }
+
     func testWithoutAModelTheFirstGroupsAreSentAndNothingIsRecorded() async throws {
         await indexer.useGate(modelURL: folder.appendingPathComponent("missing.json"), mode: "on")
         let result = try await run(limit: 2)

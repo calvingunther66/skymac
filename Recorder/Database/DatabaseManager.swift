@@ -4599,7 +4599,7 @@ public actor DatabaseManager: DatabaseProtocol {
         ]
 
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = QuietKeychain.whileAsking { SecItemCopyMatching(query as CFDictionary, &result) }
         guard status == errSecSuccess, let data = result as? Data else {
             throw DatabaseError.connectionFailed(underlying: "Failed to load encryption key from Keychain")
         }
@@ -4680,7 +4680,7 @@ public actor DatabaseManager: DatabaseProtocol {
         ]
 
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = QuietKeychain.whileAsking { SecItemCopyMatching(query as CFDictionary, &result) }
 
         guard status == errSecSuccess, let _ = result as? Data else {
             throw NSError(domain: "skymac.recorder.keychain", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Failed to verify encryption key in Keychain (status: \(status))"])

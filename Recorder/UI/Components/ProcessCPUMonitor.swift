@@ -22,8 +22,8 @@ final class ProcessCPUMonitor: ObservableObject {
     private var activeConsumers: Set<Consumer> = []
 
     private static let fastPollingInterval: TimeInterval = 1
-    private static let slowPollingInterval: TimeInterval = 15
-    private static let batteryPollingInterval: TimeInterval = 30
+    /// While its window is closed nobody looks, and the history is kept by the minute.
+    private static let closedPollingInterval: TimeInterval = 60
     private static let snapshotWindowDuration: TimeInterval = 12 * 60 * 60
     private static let idleWarmWindowDuration: TimeInterval = 60
 
@@ -67,31 +67,20 @@ final class ProcessCPUMonitor: ObservableObject {
         }
 
         guard sampleIntervalSeconds != desiredInterval else { return }
+        // The first sample still covers the time since the last one, which was taken at the old pace.
+        let gap = max(sampleIntervalSeconds, desiredInterval)
         sampleIntervalSeconds = desiredInterval
-        restartSamplingLoop()
+        restartSamplingLoop(expecting: gap)
     }
 
     private func preferredSamplingInterval() -> TimeInterval {
-        if !activeConsumers.isEmpty {
-            return Self.fastPollingInterval
-        }
-
-        if ProcessInfo.processInfo.isLowPowerModeEnabled {
-            return Self.batteryPollingInterval
-        }
-
-        let powerSource = PowerStateMonitor.shared.getCurrentPowerSource()
-        if powerSource == .battery {
-            return Self.batteryPollingInterval
-        }
-
-        return Self.slowPollingInterval
+        activeConsumers.isEmpty ? Self.closedPollingInterval : Self.fastPollingInterval
     }
 
-    private func restartSamplingLoop() {
+    private func restartSamplingLoop(expecting gap: TimeInterval? = nil) {
         let previousSamplingTask = samplingTask
         previousSamplingTask?.cancel()
-        let initialInterval = max(1, sampleIntervalSeconds)
+        let initialInterval = max(1, gap ?? sampleIntervalSeconds)
         let taskPriority: TaskPriority = activeConsumers.isEmpty ? .utility : .userInitiated
 
         samplingTask = Task(priority: taskPriority) { [weak self] in
@@ -460,6 +449,8 @@ actor ProcessCPULogSampler {
     private static let nanosecondUnit = "ns"
     private static let acceptedSampleGapMultiplier: TimeInterval = 4.0
     private static let minimumAcceptedSampleGapSeconds: TimeInterval = 4.0
+    /// Longer than that, the Mac probably slept.
+    private static let longestAcceptedSampleGapSeconds: TimeInterval = 120
     private static let memoryCompositionLoggingDefaultsKey = "recorder.debug.processMonitorMemoryCompositionLoggingEnabled"
     private static let memoryLedgerSummaryIntervalSeconds: TimeInterval = 30
     private static let memoryLedgerSamplerStateTag = "ui.systemMonitor.samplerWindow"
@@ -711,7 +702,7 @@ actor ProcessCPULogSampler {
             let duration = now.timeIntervalSince(lastSampleDate)
             let acceptedSampleGap = max(
                 Self.minimumAcceptedSampleGapSeconds,
-                max(1, expectedIntervalSeconds) * Self.acceptedSampleGapMultiplier
+                min(max(1, expectedIntervalSeconds) * Self.acceptedSampleGapMultiplier, Self.longestAcceptedSampleGapSeconds)
             )
 
             let groupResidentBytes = aggregatedResidentBytes(

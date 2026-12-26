@@ -233,6 +233,7 @@ extension Notification.Name {
     static let openSettingsAppearance = Notification.Name("openSettingsAppearance")
     static let openSettingsPower = Notification.Name("openSettingsPower")
     static let openSettingsTags = Notification.Name("openSettingsTags")
+    static let openSettingsAI = Notification.Name("OpenSettingsAI")
     static let openSettingsPauseReminderInterval = Notification.Name("openSettingsPauseReminderInterval")
     static let openSettingsPowerOCRCard = Notification.Name("openSettingsPowerOCRCard")
     static let openSettingsPowerOCRPriority = Notification.Name("openSettingsPowerOCRPriority")

@@ -168,7 +168,7 @@ public enum SQLiteReadOnlyConnectionFactory {
         ]
 
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = QuietKeychain.whileAsking { SecItemCopyMatching(query as CFDictionary, &result) }
         guard status == errSecSuccess, let data = result as? Data else {
             throw DatabaseConnectionError.connectionConfigurationFailed(
                 error: "Failed to load skymac database encryption key from Keychain (status: \(status))"
