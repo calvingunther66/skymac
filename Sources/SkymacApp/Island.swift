@@ -1,0 +1,351 @@
+import Foundation
+import SkymacControl
+
+/// What skymac is doing, for the pill below the menu bar. Facts go in, and what is shown follows from them.
+///
+/// It has no clock: `now` is passed in. The answer, what is typed, keys, words that are searched for and
+/// Claude's error output have no way in.
+struct Island: Equatable {
+    /// `needsYou` is never drawn: the approval card is the question.
+    enum Mood: CaseIterable { case listening, thinking, remembering, acting, needsYou, watching, speaking, done, stopped, failed }
+    enum Shape { case none, pill, peek, open }
+    enum Failure: Equatable { case missing, start, noAnswer, other }
+    enum Ending: Equatable { case done(isSilent: Bool), stopped, failed(Failure) }
+    enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, other }
+    /// What Stop and Finish act on.
+    enum Target: Equatable { case microphone, lesson, request(String) }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish }
+
+    enum Event: Equatable {
+        case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
+        case began(id: String, text: String, place: String)
+        /// Nil when it has ended.
+        case tool(id: String, Tool?)
+        case step(id: String, StepNote, isOver: Bool)
+        /// `speech`: what Voice will report about, if the answer is read aloud.
+        case ended(id: String, Ending, speech: UUID?)
+        case speechBegan(UUID, seconds: Double), speechEnded(UUID)
+        case entered, left, clicked, tick
+        /// Pressed, with what was there when the button was drawn.
+        case stop(Target), finish
+    }
+
+    /// Seconds. The hold bridges the short wait between two steps.
+    static let stepHold = 0.4
+    static let openDwell = 0.25, closeDelay = 0.4
+    static let peekDone = 2.0, peekStopped = 1.5, peekFailed = 5.0
+    static let peekAfterLeave = 1.0, peekLimit = 10.0
+    /// `Voice.record` gives up after 15.
+    static let speechWait = 20.0, speechSlack = 2.0
+    /// A press this soon was meant for what was there before, as on the approval card.
+    static let buttonGuard = 0.6
+    /// Finish this soon after they turned to it does not move the end of the lesson.
+    static let turnLasts = 3.0
+
+    private struct Request: Equatable { let id, text, place: String }
+    private struct Speech: Equatable {
+        let id: UUID
+        var hasBegun = false
+        var deadline: Date
+    }
+    private struct Peek: Equatable { var ends, limit: Date }
+
+    private(set) var isOn = true
+    private var isCovered = false
+    private var isAsking = false
+    private var isListening = false
+    private var isRecording = false
+    private var lesson: Teacher.Lesson?
+
+    /// Stays until the peek is over.
+    private var request: Request?
+    private var isRunning = false
+    private var tool: Tool?
+    private var step: StepNote?
+    /// Set once the step is over.
+    private var stepEnds: Date?
+    private var opened: String?
+    private var ending: Ending?
+    private var speech: Speech?
+    private var wasSpoken = false
+    private var peek: Peek?
+
+    private(set) var isInside = false
+    private var isOpen = false
+    private var isPinned = false
+    private var opensAt: Date?
+    private var closesAt: Date?
+    /// When the buttons appeared, or got something else to act on.
+    private var buttonsSince: Date?
+    /// When they last turned to it during this lesson.
+    private var turned: Date?
+
+    // MARK: Facts
+
+    mutating func take(_ event: Event, at now: Date) -> [Effect] {
+        let before = (isOpen: isOpen, target: target)
+        // First what is due, so that nothing old comes back after it was hidden.
+        var effects = expire(now)
+        let wasOpen = isOpen
+        switch event {
+        case .on(let isOn): self.isOn = isOn
+        case .covered(let isCovered): self.isCovered = isCovered
+        case .asking(let isAsking): self.isAsking = isAsking
+        case .microphone(let isOpen): isListening = isOpen
+        case .recording(let isRecording): self.isRecording = isRecording
+        case .lesson(let lesson):
+            if lesson != self.lesson { turned = nil }
+            self.lesson = lesson
+        case .began(let id, let text, let place):
+            forget()
+            let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            (request, isRunning) = (Request(id: id, text: Self.cut(line, 400), place: place), true)
+        case .tool(let id, let tool):
+            guard isRunning, id == request?.id else { break }
+            self.tool = tool
+            if tool != nil { opened = nil }
+        case .step(let id, let note, let isOver):
+            guard isRunning, id == request?.id else { break }
+            (step, stepEnds) = (note, isOver ? now + Self.stepHold : nil)
+            opened = isOver && note.kind == .open ? note.app : nil
+        case .ended(let id, let ending, let speech):
+            guard isRunning, id == request?.id else { break }
+            (isRunning, tool, step, stepEnds, opened, self.ending) = (false, nil, nil, nil, nil, ending)
+            if let speech { self.speech = Speech(id: speech, deadline: now + Self.speechWait) } else { startPeek(now) }
+            if ending == .done(isSilent: true), isOn { effects.append(.announce("Done")) }
+        case .speechBegan(let id, let seconds):
+            guard speech?.id == id else { break }
+            speech = Speech(id: id, hasBegun: true, deadline: now + seconds + Self.speechSlack)
+        case .speechEnded(let id):
+            guard let speech, speech.id == id else { break }
+            // Cut short is not read aloud.
+            wasSpoken = speech.hasBegun && now >= speech.deadline - Self.speechSlack - 0.5
+            self.speech = nil
+            startPeek(now)
+        case .entered:
+            guard !isInside else { break }
+            (isInside, closesAt) = (true, nil)
+            // They turned to it again, and what they did in between belonged to the task.
+            if isOpen { effects += turn(now) } else { opensAt = now + Self.openDwell }
+        case .left:
+            (isInside, opensAt) = (false, nil)
+            if isOpen, !isPinned { closesAt = now + Self.closeDelay }
+            if let peek { self.peek?.ends = max(peek.ends, min(now + Self.peekAfterLeave, peek.limit)) }
+        case .clicked:
+            // Shut, or open by hover: it stays open. The next click shuts it.
+            isPinned.toggle()
+            (isOpen, opensAt, closesAt) = (isPinned, nil, nil)
+        case .tick: break
+        case .stop(let target): if target == self.target, mayPress(now) { effects.append(.stop(target)) }
+        case .finish:
+            guard target == .lesson, mayPress(now) else { break }
+            // It was open for a while, or never: what they did until now belonged to the task.
+            if turned.map({ now >= $0 + Self.turnLasts }) ?? true { effects += turn(now) }
+            effects.append(.finish)
+        }
+        if isOpen, !wasOpen { effects += turn(now) }
+        // After a card or a full-screen app it comes back as a pill.
+        if shape == .none { (isInside, isOpen, isPinned, opensAt, closesAt) = (false, false, false, nil, nil) }
+        if target != before.target || isOpen && !before.isOpen { buttonsSince = now }
+        return effects
+    }
+
+    private func mayPress(_ now: Date) -> Bool { buttonsSince.map { now >= $0 + Self.buttonGuard } ?? true }
+
+    /// Only while watching. A lesson that is already being worked on has its end.
+    private mutating func turn(_ now: Date) -> [Effect] {
+        guard mood == .watching else { return [] }
+        turned = now
+        return [.turnedHere]
+    }
+
+    private mutating func expire(_ now: Date) -> [Effect] {
+        var effects: [Effect] = []
+        if let stepEnds, now >= stepEnds { (step, self.stepEnds) = (nil, nil) }
+        if let opensAt, now >= opensAt {
+            (isOpen, self.opensAt) = (true, nil)
+            effects += turn(now)
+        }
+        if let closesAt, now >= closesAt { (isOpen, self.closesAt) = (false, nil) }
+        if let speech, now >= speech.deadline {
+            self.speech = nil
+            startPeek(speech.deadline)
+        }
+        if let peekEnds, now >= peekEnds { forget() }
+        return effects
+    }
+
+    private mutating func startPeek(_ now: Date) {
+        let seconds =
+            switch ending {
+            case .stopped: Self.peekStopped
+            case .failed: Self.peekFailed
+            case .done, nil: Self.peekDone
+            }
+        peek = Peek(ends: now + seconds, limit: now + Self.peekLimit)
+    }
+
+    /// Longer while the pointer is on it, but never for good.
+    private var peekEnds: Date? { peek.map { isInside && isOpen ? $0.limit : $0.ends } }
+
+    /// All that belongs to one request.
+    private mutating func forget() {
+        (request, isRunning, tool, step, stepEnds, opened) = (nil, false, nil, nil, nil, nil)
+        (ending, speech, wasSpoken, peek) = (nil, nil, false, nil)
+    }
+
+    // MARK: What follows from them
+
+    var mood: Mood? {
+        if isAsking { return .needsYou }
+        if isListening { return .listening }
+        if isRunning {
+            if step != nil { return .acting }
+            return [.recall, .study, .skill, .hub].contains(tool) ? .remembering : .thinking
+        }
+        if speech == nil, ending != nil, endingMood != .done { return endingMood }
+        if lesson != nil { return .watching }
+        if let speech { return speech.hasBegun ? .speaking : .thinking }
+        return endingMood
+    }
+
+    private var endingMood: Mood? {
+        switch ending {
+        case .done: .done
+        case .stopped: .stopped
+        case .failed: .failed
+        case nil: nil
+        }
+    }
+
+    var shape: Shape {
+        guard isOn, !isCovered, !isAsking, let mood else { return .none }
+        if isOpen { return .open }
+        return [.done, .stopped, .failed].contains(mood) ? .peek : .pill
+    }
+
+    /// When to send the next tick. Nil when nothing is due. Below a full-screen app only the end of
+    /// a request counts, so that nobody goes on looking for a change of Space after it.
+    var wake: Date? {
+        guard isOn, !isAsking, mood != nil else { return nil }
+        let ends = [speech?.deadline, peekEnds]
+        return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt]).compactMap(\.self).min()
+    }
+
+    // MARK: Words
+
+    var word: String {
+        switch mood {
+        case .listening: "Listening"
+        case .thinking: "Thinking"
+        case .remembering: "Remembering"
+        case .acting: "Working"
+        case .needsYou: "Needs your OK"
+        case .watching: isWatchingInVain ? "Not recording" : "Watching"
+        case .speaking: "Speaking"
+        case .done: ending == .done(isSilent: true) ? "Done" : "Finished"
+        case .stopped: "Stopped"
+        case .failed: "Didn’t work"
+        case nil: ""
+        }
+    }
+
+    /// Where the request went. Nil while nothing was sent.
+    var place: String? { isAboutRequest ? request?.place : nil }
+
+    /// The request, or what is being shown.
+    var subject: String? {
+        if mood == .watching { return lesson?.name.map { "“\(Self.cut($0))”" } }
+        return isAboutRequest ? request?.text : nil
+    }
+
+    private var isAboutRequest: Bool { ![.listening, .watching, .needsYou].contains(mood) }
+
+    var canStop: Bool { ![nil, .needsYou, .done, .stopped, .failed].contains(mood) }
+    var canFinish: Bool { mood == .watching }
+    var target: Target? {
+        guard canStop else { return nil }
+        return isListening ? .microphone : canFinish ? .lesson : request.map { .request($0.id) }
+    }
+    var isWatchingInVain: Bool { mood == .watching && !isRecording }
+
+    var line: String? {
+        switch mood {
+        case .listening: "The microphone is open."
+        case .thinking where !isRunning: "Getting ready to speak."
+        case .thinking, .remembering: toolLine
+        case .acting: step.map(Self.line)
+        case .watching: isWatchingInVain ? "Nothing is recorded right now. Start it in skymac’s menu." : "Show me, then choose Finish."
+        case .speaking: "Reading the answer aloud."
+        case .done: wasSpoken ? "The answer was read aloud." : nil
+        case .stopped: "You stopped it."
+        case .failed: failure
+        case .needsYou, nil: nil
+        }
+    }
+
+    private var toolLine: String {
+        switch tool {
+        case .look(let app): app.map { "Looking at \(Self.cut($0))." } ?? "Looking at the app in front."
+        case .act: opened.map { "Waiting for \(Self.cut($0))." } ?? "Checking the screen."
+        case .recall: "Looking in your screen history."
+        case .study: "Going over what you showed."
+        case .skill: "Reading a skill you taught."
+        case .web: "Searching the web."
+        case .hub: "Looking in the Agent Hub."
+        case .other, nil: "Working out what to do."
+        }
+    }
+
+    private static func line(_ step: StepNote) -> String {
+        let (app, name) = (cut(step.app), step.name.map { "“\(cut($0))”" })
+        return switch step.kind {
+        case .press, .click: "Pressing \(name ?? "something") in \(app)."
+        case .type: name.map { "Typing into \($0) in \(app)." } ?? "Typing in \(app)."
+        case .keys: "Pressing keys in \(app)."
+        case .scroll: "Scrolling in \(app)."
+        case .open: "Opening \(app)."
+        }
+    }
+
+    private var failure: String? {
+        guard case .failed(let failure) = ending else { return nil }
+        return switch failure {
+        case .missing: "Claude Code isn’t installed."
+        case .start: "Claude Code didn’t start."
+        case .noAnswer: "Claude Code gave no answer."
+        case .other: "The request ended early."
+        }
+    }
+
+    private static func cut(_ text: String, _ limit: Int = 40) -> String { text.count > limit ? text.prefix(limit) + "…" : text }
+}
+
+extension Island.Tool {
+    /// A tool as Claude calls it, or as skymac's own server does. What is searched for is not kept.
+    init(_ name: String, _ arguments: [String: Any]) {
+        self =
+            switch name.replacing("mcp__skymac__", with: "") {
+            case "look": .look((arguments["app"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+            case "act": .act
+            case "recall": .recall
+            case "learn" where arguments["finish"] as? Bool == true || arguments["from"] != nil: .study
+            case "skill" where arguments["save"] == nil && arguments["forget"] == nil: .skill
+            case "WebSearch": .web
+            case "mcp__claude_ai_AgentPages__hub_read": .hub
+            default: .other
+            }
+    }
+}
+
+extension Island.Failure {
+    init(_ error: any Error) {
+        self =
+            switch error as? ClaudeCode.Problem {
+            case .missing: .missing
+            case .start: .start
+            case .noAnswer: .noAnswer
+            case nil: .other
+            }
+    }
+}

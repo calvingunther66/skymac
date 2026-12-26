@@ -30,6 +30,16 @@ public struct Question: Equatable, Sendable {
     }
 }
 
+/// A step, in words for the person. What is typed and which keys are pressed stay out of it.
+public struct StepNote: Equatable, Sendable {
+    public enum Kind: Sendable { case press, click, type, keys, scroll, open }
+    public let kind: Kind
+    /// The control's own label. Nil if its words can be content.
+    public let name: String?
+    /// For `open`: what is opened.
+    public let app: String
+}
+
 public enum StepResult: Equatable, Sendable {
     case done(String)
     /// Refused, declined, stopped or failed, with what to do next.
@@ -61,8 +71,26 @@ public final class Hands {
     public var onStop: () -> Void = {}
     /// Just before a press or typing: where, on what and in which app. For the pointer that shows it.
     public var onAim: @MainActor (CGRect, String, pid_t) async -> Void = { _, _, _ in }
+    /// A step that may go ahead begins, and later ends: request, step, whether it is over. It only reports.
+    public var onStep: @MainActor (String, StepNote, Bool) -> Void = { _, _, _ in }
     /// The brain has read the screen history in this conversation. See `Gate.judge`.
     public var knowsHistory = false
+    /// Whether the person is using that app now. A test puts its own in this place.
+    lazy var isInUse: @MainActor (NSRunningApplication) -> Bool = {
+        Apps.frontmost?.processIdentifier == $0.processIdentifier
+            && CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!) <= 0.8
+    }
+
+    /// The apps that were asked for their web page in this request. Once is enough.
+    private var asked: Set<pid_t> = []
+    /// Those of them where skymac turned the setting on, and no one else can count on it. The recorder also needs it, in an
+    /// app that the person uses, and asks each app only once. So an app that comes to the front is taken out and keeps it.
+    private var woken: [NSRunningApplication] = []
+    private var fronts: (any NSObjectProtocol)?
+    /// Where it was turned off, and when. The app may take a moment.
+    private var putBack: [pid_t: ContinuousClock.Instant] = [:]
+    /// The latest such change. Each one waits for the one before.
+    private var waking: Task<Void, Never>?
 
     public init(log: ActionLog, approve: @escaping Approver) {
         self.log = log
@@ -74,16 +102,24 @@ public final class Hands {
             tap.resetKillSwitch()
             if request != nil { stop() }
         }
+        fronts = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated { self?.woken.removeAll { $0.processIdentifier == pid } }
+        }
     }
 
     /// The tap does not hold on to what it calls, so it has to end first.
-    isolated deinit { tap.stop() }
+    isolated deinit {
+        tap.stop()
+        if let fronts { NSWorkspace.shared.notificationCenter.removeObserver(fronts) }
+    }
 
     // MARK: Requests
 
     /// The person asked for something: that alone lifts a Stop. Returns the request's id, which
     /// every step has to bring. A request that was still running may do nothing more.
     public func begin() -> String {
+        letPagesGo()
         let id = UUID().uuidString
         (request, isStopped) = (id, false)
         // An Escape from before does not count as the first of two.
@@ -93,7 +129,10 @@ public final class Hands {
     }
 
     /// The request is done or given up. What it still has under way may do nothing more.
-    public func end() { request = nil }
+    public func end() {
+        request = nil
+        letPagesGo()
+    }
 
     /// Throws if this request may not go on. To be asked again after every wait.
     public func check(_ request: String?) throws(HandsError) {
@@ -114,6 +153,7 @@ public final class Hands {
     public func stop() {
         isStopped = true
         executor.releaseAll()
+        letPagesGo()
         onStop()
     }
 
@@ -128,10 +168,146 @@ public final class Hands {
             }
     }
 
-    public func look(at app: NSRunningApplication, limit: Int = 150) async throws(HandsError) -> Reading {
+    /// Only the running `request` may ask an app for its web page. Without one, what is there is read.
+    public func look(at app: NSRunningApplication, limit: Int = 150, for request: String? = nil) async throws(HandsError) -> Reading {
         guard AXPermission.trusted else { throw .needsAccessibility }
         if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
-        return await reader.read(app, limit: min(max(limit, 20), 400))
+        let limit = min(max(limit, 20), 400)
+        await waking?.value
+        var reading = await reader.read(app, limit: limit)
+        if let since = putBack.removeValue(forKey: app.processIdentifier) {
+            // It can still show its page, and is about to lose it.
+            while reading.hasPage, ContinuousClock.now < since + .seconds(1), !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                reading = await reader.read(app, limit: limit)
+            }
+        }
+        guard reading.hasWindow, !reading.hasPage, await engine(of: app) != nil else { return reading }
+        if await askForPage(app, for: request) {
+            let end = ContinuousClock.now + .seconds(2)
+            var before = -1
+            // Until it is there and no longer grows.
+            while ContinuousClock.now < end, !(reading.hasPage && reading.lines.count == before), !Task.isCancelled, (try? check(request)) != nil {
+                before = reading.lines.count
+                try? await Task.sleep(for: .milliseconds(100))
+                reading = await reader.read(app, limit: limit)
+            }
+        }
+        reading.isPageMissing = !reading.hasPage
+        return reading
+    }
+
+    /// Looks for what a step should have brought, for about 3 s or until it is there. It reads and touches nothing.
+    /// Throws as soon as the request may not go on.
+    public func sees(_ expected: Expected, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
+        guard AXPermission.trusted else { throw .needsAccessibility }
+        if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
+        let pid = app.processIdentifier
+        let hasEngine = await engine(of: app) != nil
+        let end = ContinuousClock.now + .seconds(3)
+        var wasMet = false
+        while !app.isTerminated {
+            // A slow app may take all of the time for one reading. The request can end in the middle of it.
+            var sight: ScreenReader.Sight?
+            let left = ContinuousClock.now.duration(to: end) / .seconds(1)
+            Task { sight = await ScreenReader.glance(pid, seconds: max(left, 0.3), all: expected.gone != nil) }
+            while sight == nil { try await pause(0.02, for: request) }
+            try check(request)
+            guard var sight else { break }
+            if hasEngine, !sight.hasPage {
+                // Nothing is known of what a sleeping page shows.
+                sight.isWhole = false
+                _ = await askForPage(app, for: request)
+            }
+            let isMet = expected.isMet(by: sight)
+            // What is gone has to be gone twice. It may only not be there yet, or be drawn anew.
+            if isMet, expected.gone == nil || wasMet { return true }
+            guard ContinuousClock.now < end else { break }
+            wasMet = isMet
+            try await pause(isMet ? 0.2 : 0.15, for: request)
+        }
+        return false
+    }
+
+    /// Whether it is so already, before the step. Then seeing it afterwards says nothing about the step.
+    public func isAlready(_ expected: Expected, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
+        try check(request)
+        guard AXPermission.trusted else { throw .needsAccessibility }
+        if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
+        guard try await hasPage(app, for: request) else { return false }
+        let sight = await ScreenReader.glance(app.processIdentifier, seconds: 1, all: expected.gone != nil)
+        try check(request)
+        return expected.isMet(by: sight)
+    }
+
+    private func pause(_ seconds: Double, for request: String?) async throws(HandsError) {
+        try check(request)
+        do { try await Task.sleep(for: .seconds(seconds)) } catch { throw .over }
+        try check(request)
+    }
+
+    // MARK: Web pages
+
+    private func engine(of app: NSRunningApplication) async -> PageEngine? {
+        let bundle = app.bundleURL
+        return await away { PageEngine.of(bundle) }
+    }
+
+    /// False if the app is made for web pages and none can be read, also after asking for it.
+    private func hasPage(_ app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
+        // What is off limits is refused by the gate, and is not looked at here.
+        guard Gate.offLimits(Self.context(app)) == nil, await engine(of: app) != nil else { return true }
+        return try await look(at: app, for: request).hasPage
+    }
+
+    nonisolated private static let pageSetting = "AXManualAccessibility"
+
+    /// Chromium describes a page only once something asks for it. This asks, for the one app that the running request
+    /// looks at or works in. It is the only thing done to an app without a step. A setting is put back when the request ends.
+    /// True if it asked just now.
+    private func askForPage(_ app: NSRunningApplication, for request: String?) async -> Bool {
+        let pid = app.processIdentifier
+        guard (try? check(request)) != nil, Gate.offLimits(Self.context(app)) == nil, !asked.contains(pid), let engine = await engine(of: app),
+            (try? check(request)) != nil, asked.insert(pid).inserted
+        else { return false }
+        // Google Chrome needs only this: a question about the app itself, not about its windows. It changes no setting,
+        // so there is nothing to put back. `AXEnhancedUserInterface` would do it too, but changes how windows move.
+        _ = await away { AXNode.application(pid: pid).role }
+        guard engine == .electron else { return true }
+        await waking?.value
+        // If someone else turned it on, they count on it. If the app does not say, that may be so too.
+        let was = await away { AXNode.application(pid: pid).attr(Self.pageSetting) as? Bool }
+        guard was != true, (try? check(request)) != nil else { return true }
+        if was == false, Apps.frontmost?.processIdentifier != pid { woken.append(app) }
+        await setPage(true, [app], for: request).value
+        return true
+    }
+
+    /// The setting that Electron made for this.
+    private func setPage(_ isOn: Bool, _ apps: [NSRunningApplication], for request: String? = nil) -> Task<Void, Never> {
+        let before = waking
+        let task = Task {
+            await before?.value
+            for app in apps where !app.isTerminated && (!isOn || (try? check(request)) != nil) {
+                let pid = app.processIdentifier
+                let isSet = await away {
+                    let app = AXNode.application(pid: pid)
+                    return app.set(Self.pageSetting, isOn ? kCFBooleanTrue : kCFBooleanFalse) || app.attr(Self.pageSetting) as? Bool == isOn
+                }
+                if isOn, !isSet { woken.removeAll { $0.processIdentifier == pid } }
+            }
+        }
+        waking = task
+        return task
+    }
+
+    /// A page's description costs its app memory.
+    private func letPagesGo() {
+        asked = []
+        guard !woken.isEmpty else { return }
+        _ = setPage(false, woken)
+        for app in woken { putBack[app.processIdentifier] = .now }
+        woken = []
     }
 
     public func windowTitles(of app: NSRunningApplication) async -> [String] {
@@ -141,8 +317,10 @@ public final class Hands {
 
     /// Nil if the whole window could not be read.
     func secureFrames(of app: NSRunningApplication) async -> [CGRect]? {
-        let result = await WindowReader.read(app.processIdentifier, limit: 1300)
-        guard !result.isLate, !result.isCut else { return nil }
+        var result = await WindowReader.read(app.processIdentifier, limit: 1300, all: true)
+        // Something may have changed in the middle of it.
+        if result.hasUnread, !result.isLate { result = await WindowReader.read(app.processIdentifier, limit: 1300, all: true) }
+        guard !result.isLate, !result.isCut, !result.hasUnread else { return nil }
         return result.items.filter { $0.entry.info.role == "AXSecureTextField" }.map {
             let frame = $0.entry.snapshot.frame
             return CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
@@ -161,7 +339,9 @@ public final class Hands {
         /// For the card and the log. Typed text is not in the log.
         let says: String
         var frame: CGRect?
-        let perform: @MainActor () -> ExecOutcome
+        /// For the island.
+        var label: String?
+        let perform: @MainActor () async throws(HandsError) -> ExecOutcome
     }
 
     /// `request`: the id from `begin`. Only the request that is running now gets anything done.
@@ -184,22 +364,37 @@ public final class Hands {
         if case .open(let what, let show) = step { return try await open(what, show: show, for: request) }
         guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
 
-        let resolved = try await resolve(step, in: app)
+        // In a page that sleeps, nothing says what has the cursor or what is at a place.
+        let isBlind =
+            switch step {
+            case .keys, .click, .type(_, nil, _): try await !hasPage(app, for: request)
+            default: false
+            }
+        let resolved = try await resolve(step, in: app, isBlind: isBlind, for: request)
         try check(request)
         let context = Self.context(app)
         if let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, for: request) { return refusal }
         if let busy = try await waitForPerson(in: app, for: request) { return busy }
+        let note = Self.note(step, resolved.label, context)
+        onStep(request ?? "", note, false)
+        defer { onStep(request ?? "", note, true) }
         if let frame = resolved.frame { await onAim(frame, Self.name(resolved.target), app.processIdentifier) }
+        // They may have turned to this app in the meantime.
+        if let busy = try await waitForPerson(in: app, for: request) { return busy }
 
         // The person took time to answer, or typed: it must still be the same thing.
-        let now = try await resolve(step, in: app)
+        let now = try await resolve(step, in: app, isBlind: isBlind, for: request)
         guard now.target == resolved.target, now.says == resolved.says else {
             return .failed("what is there has changed. Look again.")
         }
         executor.targetApp = app.bundleIdentifier ?? app.localizedName
+        // The executor finds the app by that name, so what is meant for a second copy would go to the first.
+        guard let name = executor.targetApp, Apps.find(name)?.processIdentifier == app.processIdentifier else {
+            return .failed("a second copy of that app is running, and skymac cannot tell them apart. Tell the person.")
+        }
         // Nothing may wait between this and the step.
         try check(request)
-        let outcome = now.perform()
+        let outcome = try await now.perform()
         return finish(outcome, resolved.says, context)
     }
 
@@ -221,18 +416,50 @@ public final class Hands {
 
     private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext) -> StepResult {
         log.write(app: app.name, step: says, verdict: outcome.ok ? "done" : "failed", detail: outcome.error ?? outcome.via)
-        if outcome.ok { return .done(says) }
+        if outcome.ok { return .done(outcome.via == "ax-select" ? "selected the row of " + says.dropFirst("press ".count) : says) }
         switch outcome.error {
         case "secure_field": return .failed("that is a password field, or the focus cannot be read. The person has to type there.")
         case "stale_target", "off_target_element": return .failed("that control has changed. Look again.")
         case "element_disabled": return .failed("that control is disabled.")
+        case "another_control": return .failed("another control is in the middle of it. Press that one by its own id, if it is the right one.")
+        case "ax_focus_failed": return .failed("that control did not say that it took it. Look before you try again.")
+        case "no_focus": return .failed("the cursor did not go to that field, so nothing was typed. Look again.")
         case let error: return .failed("it did not work (\(error ?? "unknown")). Look again, or try another control.")
         }
     }
 
     // MARK: From a step to what is on the screen
 
-    private func resolve(_ step: Step, in app: NSRunningApplication) async throws(HandsError) -> Resolved {
+    /// Where the cursor is. If the page cannot be read, that is somewhere unknown in it, unless it is a field.
+    private static func target(_ focused: AXNode, isBlind: Bool) -> ActionTarget {
+        var target = ScreenReader.target(focused)
+        if isBlind, !target.isText, !target.isSecure { (target.names, target.isInWebPage) = ([], true) }
+        return target
+    }
+
+    private static let containers: Set = [
+        "AXApplication", "AXWindow", "AXSheet", "AXPopover", "AXDrawer", "AXGroup", "AXSplitGroup", "AXTabGroup", "AXRadioGroup", "AXScrollArea", "AXLayoutArea",
+        "AXWebArea", "AXToolbar", "AXList", "AXTable", "AXOutline", "AXBrowser", "AXGrid", "AXUnknown", "",
+    ]
+
+    /// Whether this is around a place, and not what is there.
+    private static func isAround(_ node: AXNode) -> Bool {
+        let role = node.role
+        return containers.contains(role) || role != "AXStaticText" && !node.children.isEmpty
+    }
+
+    /// It or what is around it, if that is a field or takes a press. A click goes there.
+    private static func pressable(_ node: AXNode?) -> AXNode? {
+        var next = node
+        for _ in 0..<12 {
+            guard let here = next, !["AXWebArea", "AXWindow", "AXApplication"].contains(here.role) else { return nil }
+            if here.isText || here.isPressable { return here }
+            next = here.parent
+        }
+        return nil
+    }
+
+    private func resolve(_ step: Step, in app: NSRunningApplication, isBlind: Bool, for request: String?) async throws(HandsError) -> Resolved {
         let pid = app.processIdentifier
         switch step {
         case .press(let id):
@@ -241,18 +468,12 @@ public final class Hands {
         case .click(let point):
             // What is pressed is what was judged: the control under the point, not the point.
             let deepest = await away { AXNode.application(pid: pid).elementOrDeepest(at: point) }
-            var hit = deepest
-            for _ in 0..<5 {
-                guard let node = hit, !node.isText, !AXNode.pressRoles.contains(node.role) else { break }
-                hit = node.parent
-            }
-            if let node = hit, node.isText || AXNode.pressRoles.contains(node.role), let snapshot = ElementReader.snapshot(node) {
-                return press(node, snapshot)
-            }
-            let (x, y, mapping) = try pixel(point)
-            let under = deepest.map(ScreenReader.target)
+            if let node = Self.pressable(deepest), let snapshot = ElementReader.snapshot(node) { return press(node, snapshot) }
+            guard Displays.containing(point) != nil else { throw .offScreen }
+            // A window, a page or a group is around the place and not at it, so its name does not say what is there.
+            let under = deepest.flatMap { isBlind || Self.isAround($0) ? nil : ScreenReader.target($0) }
             return Resolved(action: .press, target: under.flatMap { $0.names.isEmpty ? nil : $0 }, says: "click \(Self.name(under)) at \(Int(point.x)), \(Int(point.y))") {
-                [executor] in executor.execute(.click(x: x, y: y, button: .left, count: 1), mapping: mapping)
+                Self.send([.mouseMoved, .leftMouseDown, .leftMouseUp], at: point, to: pid)
             }
         case .type(let text, let id, let replacing):
             let app = AXNode.application(pid: app.processIdentifier)
@@ -260,21 +481,31 @@ public final class Hands {
             if let id { node = try find(id, in: app.pid).node } else if let focused = app.focused { node = focused } else { throw .noFocus }
             guard node.isText || node.isSecure || id == nil else { throw .notAField }
             guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
-            let target = ScreenReader.target(node)
+            let target = Self.target(node, isBlind: isBlind)
             let shown = text.count > 200 ? text.prefix(200) + "…" : text
-            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot)) { [executor] in
+            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name)) { [self] () async throws(HandsError) in
+                var snapshot = snapshot
+                if id != nil {
+                    let focus = try await focus(node, snapshot, for: request)
+                    guard focus.ok else { return focus }
+                    // The field may have scrolled into view.
+                    guard let now = ElementReader.snapshot(node), now.role == snapshot.role, now.name == snapshot.name else { throw .gone }
+                    snapshot = now
+                }
                 let mapping = Self.mapping(snapshot)
                 if replacing {
-                    let focus = executor.executeElement(.focusElement(n: 1), node: node, expected: snapshot, mapping: mapping)
-                    guard focus.ok else { return focus }
                     let all = executor.execute(.press(keys: ["cmd", "a"]), mapping: mapping)
                     guard all.ok else { return all }
                 }
-                return executor.executeElement(.typeElement(n: 1, text: text), node: node, expected: snapshot, mapping: mapping)
+                if id != nil { return executor.executeElement(.typeElement(n: 1, text: text), node: node, expected: snapshot, mapping: mapping, axOnly: true) }
+                // Without a field the executor would take the one it used last. Keys go to what has the cursor.
+                executor.preferAX = node.isText
+                defer { executor.preferAX = true }
+                return executor.execute(.type(text: text), mapping: mapping)
             }
         case .keys(let keys):
             let focused = AXNode.application(pid: app.processIdentifier).focused
-            let target = focused.map(ScreenReader.target)
+            let target = focused.map { Self.target($0, isBlind: isBlind) }
             return Resolved(action: .keys(keys), target: target, says: "press \(keys.joined(separator: "+")) on \(Self.name(target))") { [executor] in
                 executor.execute(.press(keys: keys), mapping: ScreenReader.pixels(of: Displays.main))
             }
@@ -285,19 +516,73 @@ public final class Hands {
                 frame = node.windows.first?.frame
             }
             guard let frame else { throw .gone }
-            let (x, y, mapping) = try pixel(CGPoint(x: frame.midX, y: frame.midY))
-            return Resolved(action: .scroll, target: nil, says: "scroll") { [executor] in
-                executor.execute(.scroll(x: x, y: y, dx: right, dy: down), mapping: mapping)
+            let middle = CGPoint(x: frame.midX, y: frame.midY)
+            guard Displays.containing(middle) != nil else { throw .offScreen }
+            return Resolved(action: .scroll, target: nil, says: "scroll") {
+                Self.send([.scrollWheel], at: middle, to: pid, down: down, right: right)
             }
         case .open, .wait: throw .gone
         }
     }
 
     private func press(_ node: AXNode, _ snapshot: ElementSnapshot) -> Resolved {
+        // A click on a text in a control presses the control, so that is what is judged and pressed.
+        if let around = Self.pressable(node), !CFEqual(around.element, node.element), let its = ElementReader.snapshot(around) { return press(around, its) }
         let target = ScreenReader.target(node)
-        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot)) { [executor] in
-            executor.executeElement(.pressElement(n: 1), node: node, expected: snapshot, mapping: Self.mapping(snapshot))
+        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name)) { [executor] in
+            // A row or a text has no press of its own. A row can be selected, which is what a click does. Anything else gets a click.
+            if !node.isText, !node.actions.contains(kAXPressAction) {
+                guard snapshot.enabled else { return ExecOutcome(ok: false, error: "element_disabled", via: "none") }
+                if Self.select(node) { return ExecOutcome(ok: true, via: "ax-select") }
+                let frame = Self.frame(snapshot)
+                let middle = CGPoint(x: frame.midX, y: frame.midY)
+                guard Self.isAlone(node, at: middle) else { return ExecOutcome(ok: false, error: "another_control", via: "none") }
+                return Self.send([.mouseMoved, .leftMouseDown, .leftMouseUp], at: middle, to: snapshot.pid)
+            }
+            // Its own click after a press that failed names no window. It would do nothing and still count as done.
+            return executor.executeElement(.pressElement(n: 1), node: node, expected: snapshot, mapping: nil, axOnly: true)
         }
+    }
+
+    /// Puts the cursor in a field and waits until it is there. Chromium says yes at once and does it a moment later,
+    /// and what is typed goes to the field that has the cursor.
+    private func focus(_ node: AXNode, _ snapshot: ElementSnapshot, for request: String?) async throws(HandsError) -> ExecOutcome {
+        let outcome = executor.executeElement(.focusElement(n: 1), node: node, expected: snapshot, mapping: nil, axOnly: true)
+        guard outcome.ok else { return outcome }
+        let app = AXNode.application(pid: node.pid)
+        for _ in 0..<25 {
+            if let focused = app.focused, CFEqual(focused.element, node.element) { return outcome }
+            try await pause(0.02, for: request)
+        }
+        return ExecOutcome(ok: false, error: "no_focus", via: "none")
+    }
+
+    /// Selects the row that this is, or whose text or cell it is. A list in the background ignores the first click, so a click
+    /// would do nothing. Anything else in a row, such as a picture, may do something of its own.
+    private static func select(_ node: AXNode) -> Bool {
+        guard ["AXRow", "AXCell", "AXStaticText"].contains(node.role) else { return false }
+        var next: AXNode? = node
+        for _ in 0..<5 {
+            guard let here = next, !here.isText, !AXNode.pressRoles.contains(here.role) else { return false }
+            if here.role == "AXRow" {
+                return here.set(kAXSelectedAttribute, kCFBooleanTrue) && here.attr(kAXSelectedAttribute) as? Bool == true
+            }
+            next = here.parent
+        }
+        return false
+    }
+
+    /// Whether a click there goes to what was judged, and not to another control in it, over it or around it.
+    private static func isAlone(_ node: AXNode, at point: CGPoint) -> Bool {
+        var next = AXNode.application(pid: node.pid).elementOrDeepest(at: point)
+        var isFound = false
+        for _ in 0..<200 {
+            guard let here = next else { return false }
+            if ["AXWindow", "AXApplication"].contains(here.role) { return isFound }
+            if CFEqual(here.element, node.element) { isFound = true } else if here.isText || here.isSecure || here.isPressable { return false }
+            next = here.parent
+        }
+        return false
     }
 
     private func find(_ id: String, in app: NSRunningApplication) throws(HandsError) -> ScreenReader.Known {
@@ -310,11 +595,51 @@ public final class Hands {
         return item
     }
 
-    private func pixel(_ point: CGPoint) throws(HandsError) -> (Int, Int, Mapping) {
-        guard let display = Displays.containing(point) else { throw .offScreen }
-        let mapping = ScreenReader.pixels(of: display)
-        guard let pixel = mapping.toShot(point.x, point.y) else { throw .offScreen }
-        return (pixel.x, pixel.y, mapping)
+    /// Sends a click or a scroll to the window of that app under a place. The real pointer and the focus stay where they are.
+    ///
+    /// Freefall's own such events name no window. macOS 27.4 delivers them all the same, and then the app has
+    /// nowhere to put them: nothing happens, without an error. AppKit's events carry the window and the place in it.
+    private static func send(_ kinds: [CGEventType], at point: CGPoint, to pid: pid_t, down: Int = 0, right: Int = 0) -> ExecOutcome {
+        let failed = ExecOutcome(ok: false, error: "no window of that app is there", via: "none")
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        var target: (number: Int, frame: CGRect)?
+        for window in windows where window[kCGWindowOwnerPID as String] as? pid_t == pid {
+            guard let number = window[kCGWindowNumber as String] as? Int, let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
+            else { continue }
+            target = (number, frame)
+            break
+        }
+        guard let target, let height = NSScreen.screens.first?.frame.height else { return failed }
+        // The place in the window from its top left, turned over as AppKit counts from the bottom of the main display.
+        let place = NSPoint(x: point.x - target.frame.minX, y: height - (point.y - target.frame.minY))
+        let events = kinds.compactMap { kind in
+            NSEvent.mouseEvent(
+                with: kind == .scrollWheel ? .mouseMoved : NSEvent.EventType(rawValue: UInt(kind.rawValue))!, location: place, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.number, context: nil, eventNumber: 0,
+                clickCount: kind == .mouseMoved || kind == .scrollWheel ? 0 : 1, pressure: kind == .leftMouseDown ? 1 : 0)?.cgEvent
+        }
+        guard events.count == kinds.count else { return failed }
+        InjectedInput.shared.begin()
+        defer { InjectedInput.shared.end() }
+        for (kind, event) in zip(kinds, events) {
+            if kind == .scrollWheel {
+                event.type = .scrollWheel
+                for (lines, line, exact, points) in [
+                    (down, CGEventField.scrollWheelEventDeltaAxis1, CGEventField.scrollWheelEventFixedPtDeltaAxis1, CGEventField.scrollWheelEventPointDeltaAxis1),
+                    (right, .scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventPointDeltaAxis2),
+                ] {
+                    let lines = -min(max(lines, -200), 200)
+                    event.setIntegerValueField(line, value: Int64(lines))
+                    event.setIntegerValueField(points, value: Int64(lines * 10))
+                    event.setDoubleValueField(exact, value: Double(lines))
+                }
+            }
+            // So that it can never pass for the person's own click.
+            event.setIntegerValueField(.eventSourceUserData, value: Freefall.eventTag)
+            event.postToPid(pid)
+        }
+        return ExecOutcome(ok: true, via: "window-events")
     }
 
     private static func frame(_ snapshot: ElementSnapshot) -> CGRect {
@@ -324,6 +649,29 @@ public final class Hands {
     private static func mapping(_ snapshot: ElementSnapshot) -> Mapping {
         let middle = CGPoint(x: snapshot.frame[0] + snapshot.frame[2] / 2, y: snapshot.frame[1] + snapshot.frame[3] / 2)
         return ScreenReader.pixels(of: Displays.containing(middle) ?? Displays.main)
+    }
+
+    /// Not the words of a row, a link or anything that is named by the text inside it: those can be a
+    /// message, or what was just typed into a search.
+    static func label(_ target: ActionTarget, _ snapshotName: String) -> String? {
+        guard let name = target.names.first else { return nil }
+        if target.isText { return name }
+        // Its title and its label come first there.
+        let own = snapshotName.split(separator: "\u{1F}", omittingEmptySubsequences: false).prefix(2)
+        return target.role != "AXLink" && AXNode.pressRoles.contains(target.role) && own.contains { $0 == name } ? name : nil
+    }
+
+    private static func note(_ step: Step, _ label: String?, _ app: AppContext) -> StepNote {
+        let kind: StepNote.Kind =
+            switch step {
+            case .press: .press
+            case .click: .click
+            case .type: .type
+            case .keys: .keys
+            case .scroll, .wait: .scroll
+            case .open: .open
+            }
+        return StepNote(kind: kind, name: label, app: app.name)
     }
 
     private static func name(_ target: ActionTarget?) -> String {
@@ -341,8 +689,26 @@ public final class Hands {
         if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) { return .failed("not allowed: \(why).") }
         executor.mode = show ? .drive : .background
         defer { executor.mode = .background }
+        let note = StepNote(kind: .open, name: nil, app: place(what))
+        onStep(request ?? "", note, false)
+        defer { onStep(request ?? "", note, true) }
+        // Nothing may come between this and the step.
         try check(request)
         return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
+    }
+
+    /// The site of an address, or an app or folder that is there. Anything else can hold words that
+    /// were typed or searched for.
+    func place(_ what: String) -> String {
+        let text = what.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parts = URLComponents(string: text), parts.scheme != nil, let host = parts.host, !host.isEmpty { return host }
+        if text.contains(":") { return "a link" }
+        // As the executor will look it up.
+        return switch executor.resolveOpen(text) {
+        case .app(let path): URL(filePath: path).deletingPathExtension().lastPathComponent
+        case .folder(let path): URL(filePath: path).lastPathComponent
+        case .link, nil: "something"
+        }
     }
 
     // MARK: The person comes first
@@ -351,8 +717,7 @@ public final class Hands {
     private func waitForPerson(in app: NSRunningApplication, for request: String?) async throws(HandsError) -> StepResult? {
         for _ in 0..<40 {
             try check(request)
-            let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
-            if Apps.frontmost?.processIdentifier != app.processIdentifier || idle > 0.8 { return nil }
+            if !isInUse(app) { return nil }
             try? await Task.sleep(for: .milliseconds(250))
         }
         return .failed("the person is using that app. Wait a little, then look again.")

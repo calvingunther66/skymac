@@ -11,6 +11,8 @@ final class MacTools: ToolHost {
     private var pictures: [pid_t: CGRect] = [:]
     /// Calls run one after another, even from two chats.
     private var last: Task<Void, Never>?
+    /// A tool of the request that runs begins, and nil when it has ended. It only reports.
+    var onCall: (String, Island.Tool?) -> Void = { _, _ in }
 
     init(_ hands: Hands, _ memory: MemoryTools) { (self.hands, self.memory) = (hands, memory) }
 
@@ -24,9 +26,11 @@ final class MacTools: ToolHost {
         do {
             // It may have been replaced while it waited for its turn.
             try hands.check(request)
+            onCall(request ?? "", Island.Tool(tool, arguments))
+            defer { onCall(request ?? "", nil) }
             switch tool {
             case "look":
-                let reply = await look(arguments)
+                let reply = await look(arguments, for: request)
                 try hands.check(request)
                 return reply
             case "act": return await act(arguments, for: request)
@@ -39,12 +43,12 @@ final class MacTools: ToolHost {
 
     // MARK: look
 
-    private func look(_ arguments: [String: Any]) async -> ToolReply {
+    private func look(_ arguments: [String: Any], for request: String?) async -> ToolReply {
         let name = arguments["app"] as? String
         guard let app = hands.app(named: name) else {
             return ToolReply("\(name ?? "That app") is not running. Open it with act. \(running)", isError: true)
         }
-        var reply = await show(app, limit: arguments["limit"] as? Int ?? 150)
+        var reply = await show(app, limit: arguments["limit"] as? Int ?? 150, for: request)
         if name == nil { reply.text += "\n" + running }
         if !reply.isError, arguments["picture"] as? Bool == true {
             do {
@@ -56,13 +60,14 @@ final class MacTools: ToolHost {
         return reply
     }
 
-    private func show(_ app: NSRunningApplication, limit: Int = 150) async -> ToolReply {
+    private func show(_ app: NSRunningApplication, limit: Int = 150, for request: String?) async -> ToolReply {
         let name = app.localizedName ?? "App"
         do {
-            let reading = try await hands.look(at: app, limit: limit)
+            let reading = try await hands.look(at: app, limit: limit, for: request)
             let titles = await hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
             var text = "\(name)\(app.isActive ? " (in front)" : ""). Windows: \(titles.isEmpty ? "none on this desktop" : titles).\n"
             text += reading.lines.isEmpty ? "No controls to list." : reading.lines.joined(separator: "\n")
+            if reading.isPageMissing { text += "\nIts web page is empty or could not be read yet. Look again, or ask for a picture." }
             if reading.isLate { text += "\nThe app answered slowly, so this is only a part. Look again if you need the rest." }
             if reading.isCut { text += "\nThere is more. Use a higher limit." }
             if reading.hasHidden { text += "\nSome of it is out of view. Scroll to see more." }
@@ -80,18 +85,24 @@ final class MacTools: ToolHost {
         guard let raw = arguments["steps"] as? [[String: Any]], (1...8).contains(raw.count) else {
             return ToolReply("steps must hold 1 to 8 steps.", isError: true)
         }
-        var app = (arguments["app"] as? String).map { hands.app(named: $0) } ?? hands.app(named: nil)
+        // What is in front has nothing to do with a batch that opens its own app.
+        let opensFirst = arguments["app"] == nil && raw[0]["open"] != nil
+        var app = opensFirst ? nil : hands.app(named: arguments["app"] as? String)
         var report: [String] = []
         var failed = false
         steps: for (index, item) in raw.enumerated() {
             let step: Step
-            switch Self.step(item, picture: app.flatMap { pictures[$0.processIdentifier] }) {
-            case .success(let parsed): step = parsed
-            case .failure(let problem):
-                report.append("\(index + 1). \(problem.why)")
+            let expected: Expected?
+            do {
+                step = try Self.step(item, picture: app.flatMap { pictures[$0.processIdentifier] }).get()
+                expected = try Self.expectation(item).get()
+            } catch {
+                report.append("\(index + 1). \(error.why)")
                 failed = true
                 break steps
             }
+            var wasSo = false
+            if let expected, let app, item["open"] == nil { wasSo = (try? await hands.isAlready(expected, in: app, for: request)) == true }
             switch await hands.run(step, in: app, for: request) {
             case .done(let what): report.append("\(index + 1). Done: \(what)")
             case .failed(let why):
@@ -100,6 +111,12 @@ final class MacTools: ToolHost {
                 break steps
             }
             if case .open(let what, _) = step { app = await opened(what, for: request) }
+            if let expected, let missing = await missing(expected, in: app, for: request) {
+                report[index] += ". The step was made, but its result was not seen: \(missing)"
+                failed = true
+                break steps
+            }
+            if wasSo { report[index] += ". What it should bring was so before the step too, and does not show that it worked." }
             // Let the app react before the next step reads it.
             try? await Task.sleep(for: .milliseconds(200))
         }
@@ -107,10 +124,20 @@ final class MacTools: ToolHost {
         var text = report.joined(separator: "\n")
         if let app, !isOver(request) {
             try? await Task.sleep(for: .milliseconds(250))
-            let now = await show(app).text
+            let now = await show(app, for: request).text
             if !isOver(request) { text += "\n\nNow: " + now }
         }
         return ToolReply(text, isError: failed)
+    }
+
+    /// Nil if what the step should bring is there. The answer goes to the brain, and into no log.
+    private func missing(_ expected: Expected, in app: NSRunningApplication?, for request: String?) async -> String? {
+        guard let app else { return "the app is not running." }
+        do {
+            if try await hands.sees(expected, in: app, for: request) { return nil }
+        } catch { return error.localizedDescription }
+        let parts = [expected.text.map { "“\($0)” did not appear" }, expected.gone.map { "“\($0)” may still be there" }]
+        return parts.compactMap(\.self).joined(separator: ", or ") + ", after 3 s."
     }
 
     /// The app something opened in, once it has a window.
@@ -129,6 +156,18 @@ final class MacTools: ToolHost {
     }
 
     struct Problem: Error { let why: String }
+
+    /// Nil if the step does not say what it should bring.
+    static func expectation(_ item: [String: Any]) -> Result<Expected?, Problem> {
+        var texts: [String: String] = [:]
+        for key in ["expect", "gone"] where item[key] != nil {
+            guard let text = item[key] as? String, text.contains(where: { !$0.isWhitespace }), text.count <= 200 else {
+                return .failure(Problem(why: "\(key) must be a short text."))
+            }
+            texts[key] = text
+        }
+        return .success(texts.isEmpty ? nil : Expected(text: texts["expect"], gone: texts["gone"]))
+    }
 
     /// `picture`: where the window was in the last picture of the app.
     static func step(_ item: [String: Any], picture: CGRect?) -> Result<Step, Problem> {

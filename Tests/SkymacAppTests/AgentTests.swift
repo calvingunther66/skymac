@@ -98,6 +98,48 @@ import Testing
         #expect(agent.current == "two")
     }
 
+    /// Finder is only read. Without the permission, that nothing was seen is just as true.
+    @Test func aResultThatIsNotSeenStopsTheBatch() async throws {
+        var events: [Island.Event] = []
+        agent.onIsland = { events.append($0) }
+        let id = try await ask("one")
+        let steps: [[String: Any]] = [["wait": 0.0, "expect": "Xyzzy moved"], ["wait": 0.0]]
+        let reply = await agent.tools.call("act", ["app": "Finder", "steps": steps], for: id)
+        #expect(reply.isError)
+        #expect(reply.text.contains("1. Done: waited. The step was made, but its result was not seen: "))
+        #expect(!reply.text.contains("2. Done") && reply.text.contains("The other steps were not tried."))
+        #expect(reply.text.contains("Now: "))
+        // Something wrong in it is found before the step.
+        let wrong = await agent.tools.call("act", ["app": "Finder", "steps": [["wait": 0.0, "gone": ""]]], for: id)
+        #expect(wrong.isError && !wrong.text.contains("Done"))
+        // A replaced request does not wait for it, and shows nothing.
+        let batch = call("act", ["app": "Finder", "steps": steps], id)
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try await ask("two")
+        let report = await batch.value
+        #expect(report.contains(over) && !report.contains("Now:"))
+        // What it looks for is nobody else's business.
+        #expect(!"\(events)".contains("Xyzzy"))
+        let log = try? String(contentsOf: folder.appending(path: "actions.log"), encoding: .utf8)
+        #expect(log?.contains("Xyzzy") != true)
+    }
+
+    /// The app in front has nothing to do with an app that could not be opened, so it is neither read nor asked for anything.
+    @Test func aFailedOpenLeavesTheAppInFrontAlone() async throws {
+        let id = try await ask("one")
+        for step in [["open": "Xyzzy No Such App"], ["open": 3]] as [[String: Any]] {
+            let reply = await agent.tools.call("act", ["steps": [step]], for: id)
+            #expect(reply.isError && !reply.text.contains("Now:"), "\(reply.text)")
+        }
+    }
+
+    /// Without the permission it says that instead.
+    @Test func saysWhatWasSoBeforeTheStep() async throws {
+        let id = try await ask("one")
+        let reply = await agent.tools.call("act", ["app": "Finder", "steps": [["wait": 0.0, "gone": "Xyzzy moved"]]], for: id)
+        #expect(reply.text.contains("was so before the step too") || reply.isError, "\(reply.text)")
+    }
+
     @Test func aCallFromOutsideBringsItsRequest() async throws {
         let first = try await ask("one")
         #expect(try await callFromOutside([first]).contains("1. Done: waited"))
@@ -202,6 +244,81 @@ import Testing
         #expect(await call("act", waits(0), first).value.contains(over))
     }
 
+    /// What the island hears. The answer itself is not in it.
+    @Test func theIslandHearsOfARequest() async throws {
+        var events: [Island.Event] = []
+        agent.onIsland = { events.append($0) }
+        let first = try await ask("one")
+        #expect(events == [.began(id: first, text: "one", place: "Test")])
+        brain.use("mcp__skymac__look")
+        brain.use("WebSearch")
+        #expect(events.dropFirst() == [.tool(id: first, .web)])
+        _ = await call("skill", [:], first).value
+        #expect(events.dropFirst(2) == [.tool(id: first, .skill), .tool(id: first, nil)])
+        brain.finish("The secret is 4.")
+        try await until { self.agent.current == nil }
+        #expect(events.dropFirst(4) == [.ended(id: first, .done(isSilent: false), speech: nil)])
+        // A call that comes late is not reported.
+        _ = await call("skill", [:], first).value
+        #expect(events.count == 5)
+
+        let second = try await ask("two")
+        brain.finish("secret", isError: true)
+        try await until { self.agent.current == nil }
+        #expect(events.last == .ended(id: second, .failed(.other), speech: nil))
+        let third = try await ask("three")
+        brain.finish("Done")
+        try await until { self.agent.current == nil }
+        #expect(events.last == .ended(id: third, .done(isSilent: true), speech: nil))
+        #expect(!"\(events)".contains("secret"))
+    }
+
+    @Test func theIslandHearsOfAStopButNotOfAReplacement() async throws {
+        var events: [Island.Event] = []
+        agent.onIsland = { events.append($0) }
+        let (first, second) = (try await ask("one"), try await ask("two"))
+        #expect(events == [.began(id: first, text: "one", place: "Test"), .began(id: second, text: "two", place: "Test")])
+        escapeTwice()
+        #expect(events.last == .ended(id: second, .stopped, speech: nil))
+        #expect(events.count == 3)
+    }
+
+    /// The island is gone before the card opens, and comes back after the answer.
+    @Test func theIslandMakesRoomForACard() async throws {
+        var island = Island()
+        var questions: [Bool] = []
+        agent.onIsland = { [weak self] in
+            if case .asking(let isAsking) = $0 {
+                questions.append(isAsking)
+                if isAsking { #expect(self?.cards.isEmpty == true) }
+            }
+            _ = island.take($0, at: .now)
+        }
+        let saving = call("skill", save, try await ask("one"))
+        try await until { !self.cards.isEmpty }
+        #expect(questions == [true] && island.shape == .none)
+        cards.removeFirst().resume(returning: true)
+        _ = await saving.value
+        #expect(questions == [true, false] && island.shape == .pill)
+    }
+
+    /// A second one is refused at once while the first card stays.
+    @Test func aSecondQuestionDoesNotBringTheIslandBackEarly() async throws {
+        var island = Island()
+        agent.onIsland = { _ = island.take($0, at: .now) }
+        let first = call("skill", save, try await ask("one"))
+        try await until { self.cards.count == 1 }
+        // Past the line in which calls wait for each other.
+        let second = Task { await agent.memory.call("skill", save) {}.text }
+        try await until { self.cards.count == 2 }
+        cards.removeLast().resume(returning: false)
+        _ = await second.value
+        #expect(island.mood == .needsYou && island.shape == .none)
+        cards.removeLast().resume(returning: false)
+        _ = await first.value
+        #expect(island.shape == .pill)
+    }
+
     /// The way that a check from a script takes.
     @Test func anAnswerCanBeWaitedFor() async throws {
         let answer = Task { try await agent.answer("one") }
@@ -215,21 +332,26 @@ import Testing
 
 @MainActor
 private final class FakeBrain: Brain {
+    let place = "Test"
+    private var onTool: (String) -> Void = { _ in }
     private(set) var ids: [String] = []
     private(set) var requests: [String] = []
     private(set) var stops = 0
     private var running: CheckedContinuation<Answer, any Error>?
 
     func run(
-        _ request: String, id: String, continuing _: String?, skills _: [Skill], onTool _: @escaping @MainActor (String) -> Void
+        _ request: String, id: String, continuing _: String?, skills _: [Skill], onTool: @escaping @MainActor (String) -> Void
     ) async throws -> Answer {
         ids.append(id)
         requests.append(request)
+        self.onTool = onTool
         return try await withCheckedThrowingContinuation { running = $0 }
     }
 
-    func finish(_ text: String) {
-        running?.resume(returning: Answer(text: text, session: nil, isError: false))
+    func use(_ tool: String) { onTool(tool) }
+
+    func finish(_ text: String, isError: Bool = false) {
+        running?.resume(returning: Answer(text: text, session: nil, isError: isError))
         running = nil
     }
 
