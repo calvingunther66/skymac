@@ -1,0 +1,699 @@
+[
+  {
+    "name": "one question", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "an answer with scores", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "scores": {"e1": 0.4}}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "two sessions at once", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s2", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"skymac": {"type": "observe", "session": "s2", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s2", "n": 1, "seen": 1, "pick": "none"}, "then": "take", "close": "finished"},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "screens go on while the model works", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 2, "propose": {"press": "e1"}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "done", "then": "done"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 4, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "done"}]}},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 4, "done": "archived"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "an answer after the cancel is dropped", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"skymac": {"type": "close", "session": "s1", "reason": "cancelled"}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "drop"},
+      {"model": {"type": "error", "session": "s1", "code": "cannot", "message": "Late"}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "an answer after the time limit is dropped", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"later": 5.5},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "drop", "close": "time_limit"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "pick": "e1"}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "a second answer is dropped", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "take", "close": "finished"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "pick": "none"}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "a session that was never opened", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"model": {"type": "output", "session": "s9", "n": 1, "seen": 1, "pick": "e1"}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "a pick that is not one of the options is no answer", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e7"}, "then": "error", "code": "bad_message", "close": "bad_output"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "pick": "e1"}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "a score for what is not one of the options", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "scores": {"e1": 0.5, "e7": 0.5}}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "a pick when nothing was asked yet", "jobs": ["judge"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["judge"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "judge", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "judge compares two screens", "jobs": ["judge"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["judge"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "judge", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["yes", "no", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 2, "pick": "yes"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "an answer about a screen that was never sent", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 2, "pick": "e1"}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "a job that asks for a pick gets no steps", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "ground points at a place", "jobs": ["ground"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["ground"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "ground", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"click": {"x": 0.2, "y": 0.3}}}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "ground says that it is not there", "jobs": ["ground"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["ground"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "ground", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "none"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "ground does not type", "jobs": ["ground"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["ground"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "ground", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"type": "x"}}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "answer comes in pieces", "jobs": ["answer"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["answer"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "answer", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "text": "Three "}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "text": "unread."}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "done": ""}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "a step on an element that is not on the screen", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"type": "x", "into": "e7"}}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "a place on an old screen is late, and an element that is still the same is not", "jobs": ["control"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["control"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "control", "goal": "archive this message", "time_limit": 300}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"later": 1.5},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"path": [[0, 0, 0], [0.5, 0.5, 0.1]]}}, "then": "late"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "propose": {"click": {"x": 0.5, "y": 0.5}}}, "then": "late"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "late"}, {"output": 3, "result": "late"}]}},
+      {"model": {"type": "output", "session": "s1", "n": 4, "seen": 3, "propose": {"click": {"x": 0.5, "y": 0.5}}}, "then": "take"}
+    ]
+  },
+  {
+    "name": "a place on the newest screen is never late", "jobs": ["control"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["control"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "control", "goal": "archive this message", "time_limit": 60}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"later": 20},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"click": {"x": 0.5, "y": 0.5}}}, "then": "take"}
+    ]
+  },
+  {
+    "name": "eight steps may wait, and none runs without the one before it", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 4, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 5, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 6, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 7, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 8, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 9, "seen": 1, "propose": {"press": "e1"}}, "then": "skipped"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "done", "then": "done"},
+      {"model": {"type": "output", "session": "s1", "n": 10, "seen": 1, "propose": {"press": "e1"}}, "then": "skipped"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 9, "result": "skipped"}, {"output": 1, "result": "done"}, {"output": 10, "result": "skipped"}]}},
+      {"model": {"type": "output", "session": "s1", "n": 11, "seen": 2, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 12, "seen": 2, "propose": {"press": "e1"}}, "then": "skipped"}
+    ]
+  },
+  {
+    "name": "n has to go up", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 60}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "error", "code": "bad_message", "close": "bad_output", "dropped": [2]}
+    ]
+  },
+  {
+    "name": "the person declined, so the session is over", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "declined", "then": "declined", "close": "declined", "dropped": [1, 2]},
+      {"turn": 2, "session": "s1", "then": "drop"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "propose": {"press": "e1"}}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "a model gives up", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "error", "session": "s1", "code": "cannot", "message": "OutOfMemory"}, "then": "gave_up", "close": "gave_up"},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "rubbish does not end a session", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"line": "pick e1", "then": "error", "code": "bad_message"},
+      {"model": {"type": "tools/call"}, "then": "error", "code": "unknown_type"},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "ten mistakes", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"line": "x", "then": "error", "code": "bad_message", "hang_up": true}
+    ]
+  },
+  {
+    "name": "a line that is too long", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "pad_to": 1000001, "then": "error", "code": "too_large", "hang_up": true}
+    ]
+  },
+  {
+    "name": "an output before the hello", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "error", "code": "bad_message", "hang_up": true}
+    ]
+  },
+  {
+    "name": "rubbish before the hello", "jobs": ["choose"],
+    "steps": [
+      {"line": "GET / HTTP/1.1", "then": "error", "code": "bad_message", "hang_up": true}
+    ]
+  },
+  {
+    "name": "a second hello", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "error", "code": "bad_message"}
+    ]
+  },
+  {
+    "name": "no version in common", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [2, 3], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "error", "code": "version", "hang_up": true}
+    ]
+  },
+  {
+    "name": "the wrong key", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-2", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "error", "code": "key", "hang_up": true}
+    ]
+  },
+  {
+    "name": "a model that nobody chose", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "other", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "error", "code": "key", "hang_up": true}
+    ]
+  },
+  {
+    "name": "a card with more than was agreed to", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements", "image"], "place": "thisMac"}}, "then": "error", "code": "card", "hang_up": true}
+    ]
+  },
+  {
+    "name": "a card that says it is hosted now", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "hosted"}}, "then": "error", "code": "card", "hang_up": true}
+    ]
+  },
+  {
+    "name": "a model that is connected already", "connected": true, "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "error", "code": "busy", "hang_up": true}
+    ]
+  },
+  {
+    "name": "the first contact is refused, and after a yes only the jobs that were given are open", "jobs": ["choose", "plan"], "agreed": false,
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose", "plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "error", "code": "card", "hang_up": true},
+      {"agree": ["choose"]},
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose", "plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome", "jobs": ["choose"]},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}, "never": true},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["e1", "none"]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "pick": "e1"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "the same id has another name on a newer screen", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Delete", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "failed"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Delete", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "failed"}]}},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 3, "propose": {"press": "e1"}}, "then": "take"}
+    ]
+  },
+  {
+    "name": "an element that has moved, and one that has moved by less than a point", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.1705, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.09, 0.11, 0.035]}]}},
+      {"turn": 1, "session": "s1", "then": "failed"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 4, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.09, 0.11, 0.035]}], "results": [{"output": 1, "result": "failed"}]}}
+    ]
+  },
+  {
+    "name": "an element that changes while the step waits for a yes", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"later": 40},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": []}},
+      {"turn": 1, "session": "s1", "then": "failed"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [], "results": [{"output": 1, "result": "failed"}]}}
+    ]
+  },
+  {
+    "name": "a click that was fresh when it arrived and is late at its turn", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"click": {"x": 0.5, "y": 0.5}}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"later": 40},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "done", "then": "done"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "done"}]}},
+      {"later": 1.5},
+      {"turn": 2, "session": "s1", "then": "late"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 2, "result": "late"}]}}
+    ]
+  },
+  {
+    "name": "a click on a screen without a view", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"click": {"x": 0.5, "y": 0.5}}}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "a refused step sends an unchanged screen with the result", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "done": "archived"}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "refused", "then": "refused", "why": "password managers are off limits"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}, "never": true},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "refused", "why": "password managers are off limits"}, {"output": 2, "result": "skipped"}, {"output": 3, "result": "skipped"}]}},
+      {"model": {"type": "output", "session": "s1", "n": 4, "seen": 2, "done": "it was not allowed"}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "a step that was sent before the model knew that the one before it failed", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "failed", "then": "failed"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "skipped"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "failed"}, {"output": 2, "result": "skipped"}]}},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 2, "propose": {"press": "e1"}}, "then": "take"}
+    ]
+  },
+  {
+    "name": "done waits for the steps before it", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "done": "archived"}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 4, "seen": 1, "propose": {"press": "e1"}}, "then": "drop"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "done", "then": "done"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "done"}]}},
+      {"turn": 2, "session": "s1", "then": "run"},
+      {"became": 2, "session": "s1", "result": "done", "then": "done", "close": "finished"}
+    ]
+  },
+  {
+    "name": "a cancel drops every step, also the one that waits for a yes", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"skymac": {"type": "close", "session": "s1", "reason": "cancelled"}, "dropped": [1, 2, 3]},
+      {"turn": 1, "session": "s1", "then": "drop"},
+      {"turn": 2, "session": "s1", "then": "drop"},
+      {"became": 1, "session": "s1", "result": "done", "then": "drop"}
+    ]
+  },
+  {
+    "name": "Stop drops every step", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"became": 1, "session": "s1", "result": "done", "then": "done"},
+      {"skymac": {"type": "close", "session": "s1", "reason": "stopped"}, "dropped": [2]},
+      {"turn": 2, "session": "s1", "then": "drop"}
+    ]
+  },
+  {
+    "name": "a mistake drops the steps before it", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "propose": {"press": "e7"}}, "then": "error", "code": "bad_message", "close": "bad_output", "dropped": [1, 2]},
+      {"turn": 1, "session": "s1", "then": "drop"}
+    ]
+  },
+  {
+    "name": "giving up drops the steps before it", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "error", "session": "s1", "code": "cannot", "message": "OutOfMemory"}, "then": "gave_up", "close": "gave_up", "dropped": [1]},
+      {"turn": 1, "session": "s1", "then": "drop"}
+    ]
+  },
+  {
+    "name": "the time limit drops the steps that wait", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"later": 121},
+      {"turn": 1, "session": "s1", "then": "drop", "close": "time_limit", "dropped": [1]},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "drop"}
+    ]
+  },
+  {
+    "name": "a newer path replaces the ones before it", "jobs": ["control"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["control"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "control", "goal": "archive this message", "time_limit": 300}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"path": [[0.1, 0.1, 0], [0.2, 0.2, 0.5]]}}, "then": "take"},
+      {"turn": 1, "session": "s1", "then": "run"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 2, "propose": {"path": [[0.1, 0.1, 0], [0.3, 0.3, 0.5]]}}, "then": "take"},
+      {"became": 1, "session": "s1", "result": "done", "then": "drop"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "replaced"}]}},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 3, "propose": {"path": [[0.1, 0.1, 0], [0.4, 0.4, 0.5]]}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 4, "seen": 3, "propose": {"path": [[0.1, 0.1, 0], [0.5, 0.5, 0.5]]}}, "then": "take"},
+      {"turn": 3, "session": "s1", "then": "drop"},
+      {"turn": 4, "session": "s1", "then": "run"},
+      {"became": 4, "session": "s1", "result": "done", "then": "done"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 4, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 2, "result": "replaced"}, {"output": 3, "result": "replaced"}, {"output": 4, "result": "done"}]}}
+    ]
+  },
+  {
+    "name": "a path that is late at its turn does not run, and the next one does", "jobs": ["control"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["control"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "control", "goal": "archive this message", "time_limit": 300}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"path": [[0.1, 0.1, 0], [0.2, 0.2, 0.5]]}}, "then": "take"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"later": 1.5},
+      {"turn": 1, "session": "s1", "then": "late"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 2, "propose": {"path": [[0.1, 0.1, 0], [0.3, 0.3, 0.5]]}}, "then": "take"},
+      {"turn": 2, "session": "s1", "then": "run"},
+      {"skymac": {"type": "observe", "session": "s1", "n": 3, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "results": [{"output": 1, "result": "late"}]}}
+    ]
+  },
+  {
+    "name": "ground may take its time", "jobs": ["ground"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["ground"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "ground", "goal": "archive this message", "time_limit": 10}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["none"]}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 2, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "options": ["none"]}},
+      {"later": 3},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"click": {"x": 0.5, "y": 0.5}}}, "then": "take", "close": "finished"}
+    ]
+  },
+  {
+    "name": "too much text", "jobs": ["answer"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["answer"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "answer", "goal": "archive this message", "time_limit": 60}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "text": "x"}, "then": "take", "text_times": 100000},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "text": "x"}, "then": "error", "code": "bad_message", "close": "bad_output"}
+    ]
+  },
+  {
+    "name": "fifty steps in a row that did not work", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}},
+      {"model": {"type": "output", "session": "s1", "n": 1, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 2, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 3, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 4, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 5, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 6, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 7, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 8, "seen": 1, "propose": {"press": "e1"}}, "then": "take"},
+      {"model": {"type": "output", "session": "s1", "n": 9, "seen": 1, "propose": {"press": "e1"}}, "then": "skipped", "times": 49},
+      {"model": {"type": "output", "session": "s1", "n": 58, "seen": 1, "propose": {"press": "e1"}}, "then": "skipped", "close": "bad_output", "dropped": [1, 2, 3, 4, 5, 6, 7, 8]}
+    ]
+  },
+  {
+    "name": "more than 500 messages in a second, though each of them would be dropped", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"model": {"type": "output", "session": "s9", "n": 1, "seen": 1, "pick": "e1"}, "then": "drop", "times": 499},
+      {"model": {"type": "output", "session": "s9", "n": 500, "seen": 1, "pick": "e1"}, "then": "error", "code": "too_many", "hang_up": true}
+    ]
+  },
+  {
+    "name": "500 messages, and a second later the next", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"model": {"type": "output", "session": "s9", "n": 1, "seen": 1, "pick": "e1"}, "then": "drop", "times": 499},
+      {"later": 1},
+      {"model": {"type": "output", "session": "s9", "n": 500, "seen": 1, "pick": "e1"}, "then": "drop", "times": 500}
+    ]
+  },
+  {
+    "name": "ten mistakes in ten hours", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600},
+      {"line": "x", "then": "error", "code": "bad_message"},
+      {"later": 3600}
+    ]
+  },
+  {
+    "name": "eight sessions may be open", "jobs": ["choose"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["choose"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s2", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s3", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s4", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s5", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s6", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s7", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s8", "job": "choose", "goal": "archive this message", "time_limit": 5}},
+      {"skymac": {"type": "open", "session": "s9", "job": "choose", "goal": "archive this message", "time_limit": 5}, "never": true},
+      {"skymac": {"type": "close", "session": "s1", "reason": "cancelled"}},
+      {"skymac": {"type": "open", "session": "s9", "job": "choose", "goal": "archive this message", "time_limit": 5}}
+    ]
+  },
+  {
+    "name": "a screen shows only the senses on the card", "jobs": ["plan"],
+    "steps": [
+      {"model": {"type": "hello", "versions": [1], "key": "k-1", "card": {"id": "mine", "jobs": ["plan"], "senses": ["elements"], "place": "thisMac"}}, "then": "welcome"},
+      {"skymac": {"type": "open", "session": "s1", "job": "plan", "goal": "archive this message", "time_limit": 120}},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "pointer": {"x": 0.5, "y": 0.5}}, "never": true},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "picture": {"format": "jpeg", "width": 64, "height": 40, "bytes": 100}}, "never": true},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}], "picture": {"format": "bgra", "width": 64, "height": 40, "bytes": 10240}}, "never": true},
+      {"skymac": {"type": "observe", "session": "s1", "n": 1, "at": 0, "view": {"width": 1000, "height": 800}, "elements": [{"id": "e1", "role": "button", "name": "Archive", "frame": [0.17, 0.05, 0.11, 0.035]}]}}
+    ]
+  }
+]
