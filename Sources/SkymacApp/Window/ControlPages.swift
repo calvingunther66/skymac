@@ -1,3 +1,4 @@
+import SkymacLook
 import SwiftUI
 
 // The pages of the control side's settings. They show its switches and its facts, and have no switch that weakens anything.
