@@ -2,7 +2,7 @@
 
 You are responsible for the **Search** module of skymac. Your job is to implement search functionality including query parsing, full-text search via SQLite FTS5, and result ranking.
 
-**Status**: ✅ Full-text search with FTS5 fully implemented. Query parser supports filters (app:, date:, -exclude). ✅ Dense vector/semantic search is also implemented — collectively the **Cognitive Memory System (CMS)**: a SIMD/BLAS vector engine (`AcceleratedVectorEngine`, using Apple Accelerate + NaturalLanguage embeddings — **not** llama.cpp), a knowledge graph over extracted entities (`EntityMeshManager`), episodic clustering of frames into sessions (`CognitiveSessionizer`), a multi-hop reasoner over the mesh/episodes (`CognitiveReasoner`), and an OpenRouter-backed semantic indexing pipeline (`Search/OpenRouter/`).
+**Status**: ✅ Full-text search with FTS5 fully implemented. Query parser supports filters (app:, after:, before:, -exclude). ✅ Dense vector/semantic search is also implemented — collectively the **Cognitive Memory System (CMS)**: a SIMD/BLAS vector engine (`AcceleratedVectorEngine`, using Apple Accelerate + NaturalLanguage embeddings — **not** llama.cpp), a knowledge graph over extracted entities (`EntityMeshManager`), episodic clustering of frames into sessions (`CognitiveSessionizer`), a multi-hop reasoner over the mesh/episodes (`CognitiveReasoner`), and an OpenRouter-backed semantic indexing pipeline (`Search/OpenRouter/`).
 
 ## Your Directory
 
@@ -63,7 +63,7 @@ Dense vectors persist as `vectors.bin` plus an append-only `vectors.journal` und
 
 ### 2. `QueryParserProtocol` (from `Shared/Protocols/SearchProtocol.swift`)
 - Parse query syntax
-- Extract filters (app:, date:, -exclude)
+- Extract filters (app:, after:, before:, -exclude)
 
 ### 3. CMS Protocols (from `Shared/Protocols/CognitiveMemoryProtocols.swift`)
 - `AcceleratedVectorEngineProtocol` — dense vector indexing/search (implemented by `AcceleratedVectorEngine`)
@@ -393,10 +393,10 @@ throw SearchError.modelLoadFailed(modelName: "MiniLM")
 
 ## Known Issues
 
-### Cloud frame descriptions fail: NVIDIA free endpoint outage (since 2026-12-18)
+### Cloud frame descriptions fail (no success since 2026-12-18)
 
-- **Symptom**: every request to the default indexing model, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, fails with 503 or times out after 90 s. The last successful request was on 2026-12-17.
-- **Cause**: external. When routed through `openrouter/free`, NVIDIA's reply was `content safety screening is temporarily unavailable`. `nvidia/nemotron-3.5-super-vl:free` also returned 503. It is not a rate limit, and OpenRouter's status data still showed the endpoints as up.
+- **Symptom**: no request to the default indexing model, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`, has succeeded since 2026-12-18; the last success was on 2026-12-17. At first the free model answered HTTP 429; later most requests timed out (the limit is 90 s).
+- **Cause**: outside skymac's code, and not settled further. An earlier look also found 503, and through `openrouter/free` the reply `content safety screening is temporarily unavailable`. `nvidia/nemotron-3.5-super-vl:free` returned 503 as well.
 - **Impact**: new frames get no cloud description and stay queued. Capture, OCR, text search and on-device indexing are not affected.
-- **What to do**: nothing in code. The indexer retries at least every 20 minutes and resumes by itself. To avoid waiting, set another vision model in Settings; the free Gemma models returned 429 on every request on 2026-12-24, and `openrouter/auto` is billed.
+- **What to do**: nothing in code. After an error the indexer waits at most 20 minutes and tries again; after a daily-limit 429 it waits until midnight UTC. To avoid waiting, set another vision model in Settings; the free Gemma models returned 429 on every request on 2026-12-24, and `openrouter/auto` is billed.
 - **Check**: `SELECT id, status, httpStatus, errorMessage FROM semantic_index_requests ORDER BY id DESC LIMIT 5;`. Remove this entry once requests succeed again.

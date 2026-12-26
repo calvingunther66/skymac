@@ -10,7 +10,7 @@ You are responsible for the **Capture** module of skymac: event-driven screen ca
 Capture/
 ├── CaptureManager.swift           # CaptureProtocol implementation: priority capture scheduler + dedup pipeline
 ├── ScreenCapture/
-│   ├── CGWindowListCapture.swift  # One-shot capture (CGDisplayCreateImage) + per-capture exclusion/redaction
+│   ├── CGWindowListCapture.swift  # One-shot capture (CGDisplayCreateImage, through the ScreenImage module) + per-capture exclusion/redaction
 │   ├── ExcludedWindowMasker.swift # Blurs excluded regions; returns nil (no frame) if any step fails
 │   ├── WindowServerAccess.swift   # Injectable window list / display image / display bounds reads
 │   ├── DisplayMonitor.swift       # Display enumeration, active-display resolution
@@ -42,7 +42,7 @@ Capture/
 │                                  #   (cache, in-flight join, timeout/denied/syntax cooldowns)
 ├── AppleScriptHelper/
 │   └── main.swift                 # Separate `skymac-script` executable target (excluded from the
-│                                  #   Capture target in Package.swift). Runs one AppleScript source via
+│                                  #   RecorderCapture target in Package.swift). Runs one AppleScript source via
 │                                  #   NSAppleScript with activation policy .prohibited, launched as a subprocess
 │                                  #   by BrowserURLExtractor instead of /usr/bin/osascript so AppleEvents do not
 │                                  #   flash a Dock icon on skymac's own process.
@@ -53,7 +53,7 @@ Capture/
 │   ├── MeetingDetection/MeetingDetector.swift
 │   ├── Microphone/MicrophoneAudioCapture.swift
 │   └── SystemAudio/SystemAudioCapture.swift   # ScreenCaptureKit audio-only stream
-└── Tests/                         # CaptureTests target (path: Capture/Tests)
+└── Tests/                         # RecorderCaptureTests target
     ├── AccessibilityInspectorTest.swift          # Interactive-only (skips unless RUN_INTERACTIVE_ACCESSIBILITY_INSPECTOR=1) + browser recognizer check
     ├── BrowserURLAppleScriptCoordinatorTests.swift # Cache/cooldown/in-flight-join behavior, active-tab window selection script, browser recognition, AX URL normalization
     ├── BrowserWindowMatcherTests.swift           # Window-scoped URL lookup: background, same-titled, moving and unidentified windows
@@ -68,18 +68,18 @@ Capture/
     ├── LiveInputContextProviderTests.swift       # Real display layout / window / geometry (no AX permission assumed)
     ├── TestLogger.swift
     └── _future/
-        └── PrivateWindowDetectorTests.swift      # Despite the name, picked up by CaptureTests (see below)
+        └── PrivateWindowDetectorTests.swift      # Despite the name, picked up by RecorderCaptureTests (see below)
 ```
 
 ### Files that look live but are not
 
 - `ScreenCapture/PrivateWindowMonitor.swift` (`actor PrivateWindowMonitor`) is **unreferenced** (`grep -rn PrivateWindowMonitor` finds only its own declaration). Private-window redaction runs inside `CGWindowListCapture.computeExcludedWindowIDs` on every capture via `PrivateWindowDetector`; it does not use this monitor.
 - `Deduplication/PerceptualHash.swift` (dHash) is **unreferenced**. `FrameDeduplicator` does its own sampled-pixel comparison. Do not describe the dedup path as perceptual hashing.
-- `Tests/_future/` is **not excluded** from the `CaptureTests` target. `Package.swift` sets `exclude: ["_future"]` only for `DatabaseTests`; `CaptureTests` has `path: "Capture/Tests"` with no `exclude`, so SwiftPM compiles `Tests/_future/PrivateWindowDetectorTests.swift` along with the rest (the `Capture` library target excludes the whole `Tests` dir, which is a different thing). The name is misleading: treat `_future` here as ordinary tests. Derived from `Package.swift`; not confirmed by a test run. Other modules' `_future` dirs (`Database/Tests/_future`, `Processing/Tests/_future`) are separate and must be checked in their own targets.
+- `Tests/_future/` is **not excluded** from the `RecorderCaptureTests` target. `Package.swift` sets `testsLeaveOut: ["_future"]` only for `RecorderDatabaseTests`; `RecorderCaptureTests` leaves nothing out, so SwiftPM compiles `Tests/_future/PrivateWindowDetectorTests.swift` along with the rest (the `RecorderCapture` library target excludes the whole `Tests` dir, which is a different thing). The name is misleading: treat `_future` here as ordinary tests. Derived from `Package.swift`; not confirmed by a test run. Other modules' `_future` dirs (`Database/Tests/_future`, `Processing/Tests/_future`) are separate and must be checked in their own targets.
 
 ## System Requirements
 
-- **macOS 13.0+**, **Apple Silicon only**
+- **macOS 27** (`Package.swift`), **Apple Silicon only**
 - **Permissions**: Screen Recording (required), Accessibility (required for app/window context and private-window detection; also what lets input logging record *what* was clicked and verify secure fields), Input Monitoring (optional; click-triggered capture and input event logging), Automation/AppleEvents (optional; browser URL / private-mode AppleScript)
 
 ## Protocols You Must Implement
@@ -117,12 +117,12 @@ There is **no `Timer.scheduledTimer` poll**. `CaptureManager` (an actor) keeps a
 
 ### Input event logging (`Input/`)
 
-Off by default (`CaptureConfig.inputEventLoggingEnabled`, independent of `captureOnMouseClick`). A second listen-only `CGEvent` tap (`InputEventMonitor`; `MouseClickMonitor` is untouched) feeds a pure `InputEventAggregator`, then a context lookup, then `InputPrivacyPolicy`, then `CaptureManager.onInputEvent` (App persists it, see `Core/InputEventWriter.swift`).
+Off by default (`CaptureConfig.inputEventLoggingEnabled`, independent of `captureOnMouseClick`). A second listen-only `CGEvent` tap (`InputEventMonitor`; `MouseClickMonitor` is untouched) feeds a pure `InputEventAggregator`, then a context lookup, then `InputPrivacyPolicy`, then `CaptureManager.onInputEvent` (Core persists it, see `Core/InputEventWriter.swift`).
 
 - **Privacy contract.** Only key *codes* and modifier flags are read; `keyboardEventUnicodeString` is never touched (`InputRawEventFactoryTests` proves a Unicode payload does not survive). Typing is only a count; shortcuts are only a spelled-out combo (`cmd+shift+t`). Opt/Shift-only key-downs are typing (they produce characters), not shortcuts. AX is read for role/subrole/title/description/identifier/geometry only, **never `AXValue`**; names are truncated to 80 chars.
 - **Fail-closed.** Dropped (and counted): secure text field focused, `IsSecureEventInputEnabled()`, excluded app, window-title pattern, private window. If a check cannot be completed (no Accessibility, private state unknown) the event is kept but tagged `privacyState != "ok"`; export skips those by default.
 - **Latency.** The tap callback stamps wall-clock time on the tap thread (same clock/truncation as `frame.createdAt`) and yields into a FIFO `AsyncStream`. The pump handles mouse-down immediately (`onMouseDown` -> forced `inputPre` capture + AX snapshot at mouse-down); slow AX work runs on a separate completion consumer and a dedicated serial queue with 0.2 s per-app messaging timeouts. Never set a timeout on the system-wide AX element (it is process-global).
-- **Frame links.** Capture does not know frame ids. `onInputPreCaptureOutcome` reports the stored forced frame's exact timestamp (`InputPreCaptureResult.keptFrameTimestampMs`); the App layer links `pre` (strict last frame <= mouse-down), `down` (forced frame, exact timestamp) and `post` lazily by timestamp (`InputEventQueries.resolveLinks`).
+- **Frame links.** Capture does not know frame ids. `onInputPreCaptureOutcome` reports the stored forced frame's exact timestamp (`InputPreCaptureResult.keptFrameTimestampMs`); Core links `pre` (strict last frame <= mouse-down), `down` (forced frame, exact timestamp) and `post` lazily by timestamp (`InputEventQueries.resolveLinks`).
 - **Chromium/Electron** only build their AX tree after `AXManualAccessibility` is set; the provider sets it once per process for apps it hit-tests (same switch the URL extractor uses). This can raise those apps' CPU while logging is on.
 - Key names assume an ANSI layout (physical key positions), so some letter/punctuation names are wrong on other layouts.
 
@@ -137,7 +137,7 @@ Not a stream and not ScreenCaptureKit. Each `captureFrame(displayID:)` call:
    - browser URL substring rules (`redactBrowserURLPatterns`; fast path on title, then a lookup of *that window's* URL; if the window cannot be identified, every window it could be is tested, so it is redacted rather than missed)
    - capture-block states: `loginwindow` or screensaver window visible (`captureBlockReason`), and session-locked / screensaver / display-asleep from `ScreenLockStateMonitor`. When blocked the capture returns `nil` (a skipped tick, logged once as `[CapturePause]`).
    - window list or display bounds unavailable while any exclusion rule is configured: also a blocked tick (`window-list-unavailable`), because "nothing excluded" would be a guess
-2. `captureWithFiltering`: no exclusions uses `CGDisplayCreateImage(displayID)`. With exclusions it first tries `CGImage(windowListFromArrayScreenBounds:)` over included layer-0 windows (only when nothing needs redaction); if that API fails it sets `arrayCaptureBroken` and permanently uses `captureWithMasking`. When redaction is needed (`forceMasking`) it takes the full-display image and replaces the **visible** (non-occluded) parts of redacted windows with a heavily blurred patch of the screen (`ExcludedWindowMasker`: blur radius 400 over the full region, plus a rounded border). Only layer-0 windows with alpha >= 1 count as covering a redacted window; window alpha cannot reveal per-pixel transparency. If the window list, geometry, blur or drawing fails, the frame is **dropped** (`nil`), never returned unmasked. Note the `CaptureConfig` doc comments still say "black placeholder pixels"; the code blurs.
+2. `captureWithFiltering`: no exclusions uses `ScreenImageCreateForDisplay` (`CGDisplayCreateImage`). With exclusions it first tries `ScreenImageCreateFromWindows` (`CGWindowListCreateImageFromArray`) over included layer-0 windows (only when nothing needs redaction); if that API fails it sets `arrayCaptureBroken` and permanently uses `captureWithMasking`. When redaction is needed (`forceMasking`) it takes the full-display image and replaces the **visible** (non-occluded) parts of redacted windows with a heavily blurred patch of the screen (`ExcludedWindowMasker`: blur radius 400 over the full region, plus a rounded border). Only layer-0 windows with alpha >= 1 count as covering a redacted window; window alpha cannot reveal per-pixel transparency. If the window list, geometry, blur or drawing fails, the frame is **dropped** (`nil`), never returned unmasked. Note the `CaptureConfig` doc comments still say "black placeholder pixels"; the code blurs.
 3. Converts to BGRA `Data` (downscaling to `maxResolution`) and returns a `CapturedFrame` whose `FrameMetadata` carries app/window context and `redactionReason` (window name is withheld when a redaction applied).
 
 Successfully redacted frames are **kept** (with blurred patches over the redacted regions). A dropped tick is not an error: `CaptureManager` schedules the next interval capture and recording continues. Capture covers **one display per tick** (the active/current display chosen by `CaptureManager.displayIDForCapture`); there is no `captureAllDisplays` setting in `CaptureConfig`.
@@ -163,7 +163,7 @@ Successfully redacted frames are **kept** (with blurred patches over the redacte
 
 ### 6. Audio (dormant)
 
-`Capture/Audio/*` compiles as part of the `Capture` target and conforms to `AudioCaptureProtocol`, but `AudioCaptureManager` is **not constructed** anywhere: the audio lines in `Core/ServiceContainer.swift` are commented out ("Release 2 only"). Nothing here runs in the shipping app. Do not enable it without the owner's explicit decision.
+`Capture/Audio/*` compiles as part of the `RecorderCapture` target and conforms to `AudioCaptureProtocol`, but `AudioCaptureManager` is **not constructed** anywhere: the audio lines in `Core/ServiceContainer.swift` are commented out ("Release 2 only"). Nothing here runs in the shipping app. Do not enable it without the owner's explicit decision.
 
 ## Excluded apps
 
@@ -179,7 +179,7 @@ Tests live in `Capture/Tests` and run with `swift test --filter RecorderCaptureT
 
 ## Dependencies
 
-- **Output to**: STORAGE and PROCESSING via the App layer (`CapturedFrame` from `frameStream`)
+- **Output to**: STORAGE and PROCESSING via Core (`CapturedFrame` from `frameStream`)
 - **Uses types**: `CapturedFrame`, `FrameMetadata`, `CaptureConfig`, `CaptureStatistics`, `DisplayInfo`, `ResourcePressureMonitor` (Shared)
 
 ## DO NOT

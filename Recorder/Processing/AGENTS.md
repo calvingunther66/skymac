@@ -362,7 +362,7 @@ After grouping, `SemanticIndexer.applyGate` may reuse a description the cloud mo
 same app. The model comes from `ml/index-gate` in the skymac repository and is read from
 `~/Library/Application Support/io.github.calvingunther66.skymac/index-gate/model.json`.
 
-- Mode: `semanticIndexGateMode` in the `io.retrace.app` defaults: `off`, `shadow` or `on`. Not set means `shadow` when a
+- Mode: `semanticIndexGateMode` in the `io.github.calvingunther66.skymac` defaults: `off`, `shadow` or `on`. Not set means `shadow` when a
   valid model exists. Without one, or with a file that fails validation, the indexer behaves as if there were no gate.
 - `shadow` sends the same frames as before and records `semantic_index_gate` rows (ids and numbers only).
 - A reused description has `semanticStatus = 2` like any other, but its frame is in no answered
@@ -391,7 +391,7 @@ extension VisionOCR {
     func createCGImage(from frame: CapturedFrame) -> CGImage? {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
 
-        // Assume BGRA format from ScreenCaptureKit
+        // CAPTURE sends BGRA
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
 
         guard let context = CGContext(
