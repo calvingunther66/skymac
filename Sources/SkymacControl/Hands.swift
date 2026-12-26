@@ -24,9 +24,24 @@ public struct Question: Equatable, Sendable {
     public let why: String
     /// Shown in full, for something long that they agree to, such as a skill.
     public let detail: String?
+    /// What a picture shows there. It comes from the screen, so it is shown as a quotation and is not part of skymac's own sentences.
+    public let drawn: Drawing?
 
-    public init(app: String, what: String, why: String, detail: String? = nil) {
-        (self.app, self.what, self.why, self.detail) = (app, what, why, detail)
+    public struct Drawing: Equatable, Sendable {
+        /// On one line and short.
+        public let text: String
+        /// Around a place, and not on a control.
+        public let isAround: Bool
+
+        /// Nil if there is nothing to show.
+        public init?(_ text: String, isAround: Bool) {
+            (self.text, self.isAround) = (Drawn.line(text, limit: 80), isAround)
+            if self.text.isEmpty { return nil }
+        }
+    }
+
+    public init(app: String, what: String, why: String, detail: String? = nil, drawn: Drawing? = nil) {
+        (self.app, self.what, self.why, self.detail, self.drawn) = (app, what, why, detail, drawn)
     }
 }
 
@@ -56,7 +71,8 @@ public final class Hands {
     public typealias Approver = @MainActor (Question) async -> Bool
 
     private let executor = Executor(mode: .background)
-    private let reader = ScreenReader()
+    let reader = ScreenReader()
+    var words = WordReader()
     private let approve: Approver
     private let log: ActionLog
     private let tap = UserInputTap(clock: SessionClock())
@@ -80,6 +96,16 @@ public final class Hands {
         Apps.frontmost?.processIdentifier == $0.processIdentifier
             && CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!) <= 0.8
     }
+
+    /// Where pictures come from. A test puts its own in this place.
+    lazy var photograph: @MainActor (NSRunningApplication, Spot, String?) async throws -> MaskedPicture = { [weak self] app, spot, request in
+        guard let self else { throw HandsError.over }
+        return try await masked(app, spot, for: request)
+    }
+    /// Asked before Vision is loaded for one. A test puts its own in this place, too.
+    lazy var mayPhotograph: @MainActor (NSRunningApplication, String?) throws -> Void = { [weak self] in try self?.allowPicture(of: $0, for: $1) }
+    /// Apps where a look could not read a picture in time, or none was allowed. The next one would only wait again, so this request tries no more.
+    var unread: Set<pid_t> = []
 
     /// The apps that were asked for their web page in this request. Once is enough.
     private var asked: Set<pid_t> = []
@@ -301,9 +327,10 @@ public final class Hands {
         return task
     }
 
-    /// A page's description costs its app memory.
+    /// A page's description costs its app memory. What was read in pictures goes too.
     private func letPagesGo() {
-        asked = []
+        reader.forgetDrawn()
+        (asked, unread) = ([], [])
         guard !woken.isEmpty else { return }
         _ = setPage(false, woken)
         for app in woken { putBack[app.processIdentifier] = .now }
@@ -341,6 +368,8 @@ public final class Hands {
         var frame: CGRect?
         /// For the island.
         var label: String?
+        /// Where a picture could say more about it.
+        var spot: Spot?
         let perform: @MainActor () async throws(HandsError) -> ExecOutcome
     }
 
@@ -373,7 +402,18 @@ public final class Hands {
         let resolved = try await resolve(step, in: app, isBlind: isBlind, for: request)
         try check(request)
         let context = Self.context(app)
-        if let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, for: request) { return refusal }
+        // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
+        var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
+        var wasAsked = false
+        let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, drawn: drawn?.text, for: request) { [self] in
+            wasAsked = true
+            guard let spot = resolved.spot else { return nil }
+            if resolved.action == .press || drawn != nil, !Gate.hasName(resolved.target) { drawn = await read(spot, in: app, for: request) }
+            var isAround = false
+            if case .place = spot { isAround = true }
+            return drawn.flatMap { Question.Drawing($0.text, isAround: isAround) }
+        }
+        if let refusal { return refusal }
         if let busy = try await waitForPerson(in: app, for: request) { return busy }
         let note = Self.note(step, resolved.label, context)
         onStep(request ?? "", note, false)
@@ -381,6 +421,17 @@ public final class Hands {
         if let frame = resolved.frame { await onAim(frame, Self.name(resolved.target), app.processIdentifier) }
         // They may have turned to this app in the meantime.
         if let busy = try await waitForPerson(in: app, for: request) { return busy }
+
+        // They said yes to what was drawn there. That can change while the control and its place stay the same. Two readings can differ by a
+        // letter, and that is no change. If it cannot be read this time, nothing is known against it, and what is compared below decides.
+        if wasAsked, let before = drawn {
+            let here = try await resolve(step, in: app, isBlind: isBlind, for: request)
+            if let spot = here.spot, let seen = await read(spot, in: app, asInLook: Gate.hasName(here.target), for: request), seen.isChange(from: before, at: spot, here.target) {
+                if case .control(let node, _) = spot { reader.keep(seen.text, on: node, role: here.target?.role ?? "") }
+                return .failed("what is drawn there has changed. Look again.")
+            }
+            if let busy = try await waitForPerson(in: app, for: request) { return busy }
+        }
 
         // The person took time to answer, or typed: it must still be the same thing.
         let now = try await resolve(step, in: app, isBlind: isBlind, for: request)
@@ -398,15 +449,21 @@ public final class Hands {
         return finish(outcome, resolved.says, context)
     }
 
-    /// Nil when it may go ahead.
-    private func permit(_ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, for request: String?) async throws(HandsError) -> StepResult? {
-        switch Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory) {
+    /// Nil when it may go ahead. `drawn`: see `Gate.judge`. `look` is only called if the person is asked, and says what to show them of the picture.
+    private func permit(
+        _ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, drawn: String? = nil, for request: String?,
+        look: @MainActor () async -> Question.Drawing? = { nil }
+    ) async throws(HandsError) -> StepResult? {
+        switch Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory, drawn: drawn) {
         case .allow: return nil
         case .deny(let why):
             log.write(app: app.name, step: says, verdict: "denied", detail: why)
             return .failed("not allowed: \(why). Do not try another way.")
         case .ask(let why):
-            let yes = await approve(Question(app: app.name, what: says, why: why))
+            let shown = await look()
+            // The request can end while the picture is read.
+            try check(request)
+            let yes = await approve(Question(app: app.name, what: says, why: why, drawn: shown))
             log.write(app: app.name, step: says, verdict: yes ? "approved" : "declined", detail: why)
             // A yes is for the request that asked, and does not outlive it.
             try check(request)
@@ -472,7 +529,7 @@ public final class Hands {
             guard Displays.containing(point) != nil else { throw .offScreen }
             // A window, a page or a group is around the place and not at it, so its name does not say what is there.
             let under = deepest.flatMap { isBlind || Self.isAround($0) ? nil : ScreenReader.target($0) }
-            return Resolved(action: .press, target: under.flatMap { $0.names.isEmpty ? nil : $0 }, says: "click \(Self.name(under)) at \(Int(point.x)), \(Int(point.y))") {
+            return Resolved(action: .press, target: under.flatMap { $0.names.isEmpty ? nil : $0 }, says: "click \(Self.name(under)) at \(Int(point.x)), \(Int(point.y))", spot: .place(point)) {
                 Self.send([.mouseMoved, .leftMouseDown, .leftMouseUp], at: point, to: pid)
             }
         case .type(let text, let id, let replacing):
@@ -506,7 +563,7 @@ public final class Hands {
         case .keys(let keys):
             let focused = AXNode.application(pid: app.processIdentifier).focused
             let target = focused.map { Self.target($0, isBlind: isBlind) }
-            return Resolved(action: .keys(keys), target: target, says: "press \(keys.joined(separator: "+")) on \(Self.name(target))") { [executor] in
+            return Resolved(action: .keys(keys), target: target, says: "press \(keys.joined(separator: "+")) on \(Self.name(target))", spot: focused.map { .control($0, $0.frame ?? .null) }) { [executor] in
                 executor.execute(.press(keys: keys), mapping: ScreenReader.pixels(of: Displays.main))
             }
         case .scroll(let id, let down, let right):
@@ -529,7 +586,7 @@ public final class Hands {
         // A click on a text in a control presses the control, so that is what is judged and pressed.
         if let around = Self.pressable(node), !CFEqual(around.element, node.element), let its = ElementReader.snapshot(around) { return press(around, its) }
         let target = ScreenReader.target(node)
-        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name)) { [executor] in
+        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name), spot: .control(node, Self.frame(snapshot))) { [executor] in
             // A row or a text has no press of its own. A row can be selected, which is what a click does. Anything else gets a click.
             if !node.isText, !node.actions.contains(kAXPressAction) {
                 guard snapshot.enabled else { return ExecOutcome(ok: false, error: "element_disabled", via: "none") }
@@ -601,16 +658,7 @@ public final class Hands {
     /// nowhere to put them: nothing happens, without an error. AppKit's events carry the window and the place in it.
     private static func send(_ kinds: [CGEventType], at point: CGPoint, to pid: pid_t, down: Int = 0, right: Int = 0) -> ExecOutcome {
         let failed = ExecOutcome(ok: false, error: "no window of that app is there", via: "none")
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var target: (number: Int, frame: CGRect)?
-        for window in windows where window[kCGWindowOwnerPID as String] as? pid_t == pid {
-            guard let number = window[kCGWindowNumber as String] as? Int, let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
-            else { continue }
-            target = (number, frame)
-            break
-        }
-        guard let target, let height = NSScreen.screens.first?.frame.height else { return failed }
+        guard let target = window(of: pid, at: point), let height = NSScreen.screens.first?.frame.height else { return failed }
         // The place in the window from its top left, turned over as AppKit counts from the bottom of the main display.
         let place = NSPoint(x: point.x - target.frame.minX, y: height - (point.y - target.frame.minY))
         let events = kinds.compactMap { kind in
@@ -640,6 +688,18 @@ public final class Hands {
             event.postToPid(pid)
         }
         return ExecOutcome(ok: true, via: "window-events")
+    }
+
+    /// The first window of that app under a place, from the front.
+    static func window(of pid: pid_t, at point: CGPoint) -> (number: Int, frame: CGRect)? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for window in windows where window[kCGWindowOwnerPID as String] as? pid_t == pid {
+            guard let number = window[kCGWindowNumber as String] as? Int, let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
+            else { continue }
+            return (number, frame)
+        }
+        return nil
     }
 
     private static func frame(_ snapshot: ElementSnapshot) -> CGRect {

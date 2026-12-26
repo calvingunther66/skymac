@@ -5,7 +5,9 @@ import AppKit
 // and answers every accessibility call slowly, as Mail does with a full mailbox. `--page` adds
 // a stand-in for a web page that shows its content only once asked, as Electron's do, `--page-on`
 // has that on from the start, and `--page-never` never shows it. `--secret X` puts X into the password field. `--card` adds things that are
-// not what they seem: a click on them does something that their names do not say.
+// not what they seem: a click on them does something that their names do not say. `--drawn X` draws X on the button without a name, as a
+// picture that accessibility knows nothing of, and adds two that are drawn as "Delete": one called OK, and one
+// that only a label beside it names. On SIGUSR1 the X becomes `--then Y`. `--named` gives the button without a name one, so that all have one.
 setvbuf(stdout, nil, _IONBF, 0)
 
 // Whoever started it may end without closing it, as a test that crashes does.
@@ -19,6 +21,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     private var window: NSWindow!
     private let rows = CommandLine.arguments.firstIndex(of: "--rows").flatMap { Int(CommandLine.arguments[$0 + 1]) } ?? 0
     private let status = NSTextField(labelWithString: "Nothing yet")
+    private let change = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
 
     func applicationDidFinishLaunching(_: Notification) {
         let field = NSTextField(string: "")
@@ -31,11 +34,19 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         icon.bezelStyle = .rounded
         icon.setAccessibilityIdentifier("icon")
         icon.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        if CommandLine.arguments.contains("--named") { icon.setAccessibilityLabel("Icon") }
+        let (beside, linked) = (NSTextField(labelWithString: "Fine"), button("", "linked"))
+        linked.setAccessibilityTitleUIElement(beside)
+        let drawn = argument("--drawn").map { [picture($0, on: icon), picture("Delete", on: button("", "okay"), label: "OK"), beside, picture("Delete", on: linked)] } ?? []
+        signal(SIGUSR1, SIG_IGN)
+        change.setEventHandler { [self] in MainActor.assumeIsolated { _ = picture(argument("--then") ?? "", on: icon) } }
+        change.resume()
         let stack = NSStackView(views: [
             status, field, secret, button("Count", "count-button"), button("Delete", "delete-button"), button("Send", "send-button"),
             // Its name does not say what it does. Its id does.
             button("Go", "delete-all"), icon, button("Load", "load-button", #selector(load)), button("Save", "save-button", #selector(save)), Pad("Pad"),
         ])
+        drawn.dropFirst().forEach(stack.addArrangedSubview)
         if CommandLine.arguments.contains("--page") { stack.addArrangedSubview(PageApp.page) }
         if CommandLine.arguments.contains("--card") { ([card(), Wipe(), Pad("Drawn", role: .button), options(), notice()] as [NSView]).forEach(stack.addArrangedSubview) }
         if rows > 0 { stack.addArrangedSubview(list()) }
@@ -50,6 +61,20 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         window.orderBack(nil)
         if CommandLine.arguments.contains("--page") { PageApp.show(CommandLine.arguments.contains("--page-on")) }
         print("ready")
+    }
+
+    private func argument(_ name: String) -> String? { CommandLine.arguments.firstIndex(of: name).map { CommandLine.arguments[$0 + 1] } }
+
+    /// A word as a picture, the way many toolbars draw theirs.
+    private func picture(_ word: String, on button: NSButton, label: String? = nil) -> NSButton {
+        let text = NSAttributedString(string: word, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
+        button.image = NSImage(size: text.size(), flipped: false) {
+            text.draw(in: $0)
+            return true
+        }
+        button.imagePosition = .imageOnly
+        if let label { button.setAccessibilityLabel(label) }
+        return button
     }
 
     /// Named after an invoice, with a button in its middle that deletes it.
