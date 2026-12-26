@@ -50,10 +50,13 @@ public final class Hands {
     private let approve: Approver
     private let log: ActionLog
     private let tap = UserInputTap(clock: SessionClock())
-    private var lastActive = Date.distantPast
     private var tapping = false
+    /// Without the permission macOS would ask for another one here. A test puts its own in this place.
+    lazy var startTap: @MainActor () -> Bool = { [tap] in AXPermission.trusted && tap.start() }
 
-    /// Set by Stop, and only cleared by the person.
+    /// The one request that may look and act. Nil between requests, and then nothing may.
+    public private(set) var request: String?
+    /// Set by Stop, and only cleared by a new request.
     public private(set) var isStopped = false
     public var onStop: () -> Void = {}
     /// Just before a press or typing: where, on what and in which app. For the pointer that shows it.
@@ -69,17 +72,50 @@ public final class Hands {
             // Escape twice stops skymac only while it is at work, and otherwise belongs to the app in front.
             guard decision == .killAll, let self else { return }
             tap.resetKillSwitch()
-            if lastActive.timeIntervalSinceNow > -30 { stop() }
+            if request != nil { stop() }
         }
     }
+
+    /// The tap does not hold on to what it calls, so it has to end first.
+    isolated deinit { tap.stop() }
+
+    // MARK: Requests
+
+    /// The person asked for something: that alone lifts a Stop. Returns the request's id, which
+    /// every step has to bring. A request that was still running may do nothing more.
+    public func begin() -> String {
+        let id = UUID().uuidString
+        (request, isStopped) = (id, false)
+        // An Escape from before does not count as the first of two.
+        tap.resetKillSwitch()
+        listen()
+        return id
+    }
+
+    /// The request is done or given up. What it still has under way may do nothing more.
+    public func end() { request = nil }
+
+    /// Throws if this request may not go on. To be asked again after every wait.
+    public func check(_ request: String?) throws(HandsError) {
+        // An old request learns that it is over, also while a Stop holds.
+        if let current = self.request, current != request { throw .over }
+        if isStopped { throw .stopped }
+        if request == nil || self.request == nil { throw .over }
+    }
+
+    /// Escape works from the start of a request, also before the first step and while a card is open.
+    private func listen() {
+        if !tapping { tapping = startTap() }
+    }
+
+    /// One press of Escape, as the tap hears it. For tests, which send no real keys.
+    func hearEscape(at time: Double) { tap.handle(ObservedInput(kind: .keyDown, keyCode: Keys.escapeKeyCode, time: time)) }
 
     public func stop() {
         isStopped = true
         executor.releaseAll()
         onStop()
     }
-
-    public func resume() { isStopped = false }
 
     // MARK: Looking
 
@@ -128,38 +164,47 @@ public final class Hands {
         let perform: @MainActor () -> ExecOutcome
     }
 
-    public func run(_ step: Step, in app: NSRunningApplication?) async -> StepResult {
-        guard !isStopped else { return .failed("stopped: the person pressed Stop. Do not go on. Wait for a new request.") }
-        guard AXPermission.trusted else { return .failed(HandsError.needsAccessibility.localizedDescription) }
+    /// `request`: the id from `begin`. Only the request that is running now gets anything done.
+    public func run(_ step: Step, in app: NSRunningApplication?, for request: String?) async -> StepResult {
+        do { return try await attempt(step, in: app, for: request) } catch { return .failed(error.localizedDescription) }
+    }
+
+    private func attempt(_ step: Step, in app: NSRunningApplication?, for request: String?) async throws(HandsError) -> StepResult {
+        try check(request)
         if case .wait(let seconds) = step {
-            try? await Task.sleep(for: .seconds(min(max(seconds, 0), 10)))
+            let end = ContinuousClock.now + .seconds(min(max(seconds, 0), 10))
+            while ContinuousClock.now < end {
+                try? await Task.sleep(until: min(end, .now + .milliseconds(200)), clock: .continuous)
+                try check(request)
+            }
             return .done("waited")
         }
-        watch()
-        if case .open(let what, let show) = step { return await open(what, show: show) }
+        guard AXPermission.trusted else { throw .needsAccessibility }
+        listen()
+        if case .open(let what, let show) = step { return try await open(what, show: show, for: request) }
         guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
 
-        let resolved: Resolved
-        do { resolved = try await resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
+        let resolved = try await resolve(step, in: app)
+        try check(request)
         let context = Self.context(app)
-        if let refusal = await permit(resolved.action, resolved.target, context, says: resolved.says) { return refusal }
-        if let busy = await waitForPerson(in: app) { return busy }
+        if let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, for: request) { return refusal }
+        if let busy = try await waitForPerson(in: app, for: request) { return busy }
         if let frame = resolved.frame { await onAim(frame, Self.name(resolved.target), app.processIdentifier) }
-        guard !isStopped else { return .failed("stopped: the person pressed Stop.") }
 
         // The person took time to answer, or typed: it must still be the same thing.
-        let now: Resolved
-        do { now = try await resolve(step, in: app) } catch { return .failed(error.localizedDescription) }
+        let now = try await resolve(step, in: app)
         guard now.target == resolved.target, now.says == resolved.says else {
             return .failed("what is there has changed. Look again.")
         }
         executor.targetApp = app.bundleIdentifier ?? app.localizedName
+        // Nothing may wait between this and the step.
+        try check(request)
         let outcome = now.perform()
         return finish(outcome, resolved.says, context)
     }
 
     /// Nil when it may go ahead.
-    private func permit(_ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String) async -> StepResult? {
+    private func permit(_ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, for request: String?) async throws(HandsError) -> StepResult? {
         switch Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory) {
         case .allow: return nil
         case .deny(let why):
@@ -168,14 +213,13 @@ public final class Hands {
         case .ask(let why):
             let yes = await approve(Question(app: app.name, what: says, why: why))
             log.write(app: app.name, step: says, verdict: yes ? "approved" : "declined", detail: why)
-            lastActive = .now
-            guard !isStopped else { return .failed("stopped: the person pressed Stop.") }
+            // A yes is for the request that asked, and does not outlive it.
+            try check(request)
             return yes ? nil : .failed("the person did not approve: \(says). Do not try another way. Tell them what is left.")
         }
     }
 
     private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext) -> StepResult {
-        lastActive = .now
         log.write(app: app.name, step: says, verdict: outcome.ok ? "done" : "failed", detail: outcome.error ?? outcome.via)
         if outcome.ok { return .done(says) }
         switch outcome.error {
@@ -289,38 +333,34 @@ public final class Hands {
 
     // MARK: Opening
 
-    private func open(_ what: String, show: Bool) async -> StepResult {
+    private func open(_ what: String, show: Bool, for request: String?) async throws(HandsError) -> StepResult {
         let context = AppContext(name: what, bundleID: nil)
-        if let refusal = await permit(.open(what), nil, context, says: "open \(what)") { return refusal }
+        if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", for: request) { return refusal }
         executor.targetApp = nil
         // An app that is off limits stays so under any name.
         if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) { return .failed("not allowed: \(why).") }
         executor.mode = show ? .drive : .background
         defer { executor.mode = .background }
+        try check(request)
         return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
     }
 
     // MARK: The person comes first
 
     /// Work in an app waits while the person is using that same app.
-    private func waitForPerson(in app: NSRunningApplication) async -> StepResult? {
+    private func waitForPerson(in app: NSRunningApplication, for request: String?) async throws(HandsError) -> StepResult? {
         for _ in 0..<40 {
-            guard !isStopped else { return .failed("stopped: the person pressed Stop.") }
+            try check(request)
             let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
             if Apps.frontmost?.processIdentifier != app.processIdentifier || idle > 0.8 { return nil }
             try? await Task.sleep(for: .milliseconds(250))
         }
         return .failed("the person is using that app. Wait a little, then look again.")
     }
-
-    private func watch() {
-        lastActive = .now
-        if !tapping { tapping = tap.start() }
-    }
 }
 
 public enum HandsError: LocalizedError, Equatable {
-    case needsAccessibility, gone, noFocus, notAField, offScreen
+    case needsAccessibility, gone, noFocus, notAField, offScreen, stopped, over
     case unknown(String)
     case offLimits(String)
 
@@ -331,6 +371,8 @@ public enum HandsError: LocalizedError, Equatable {
         case .noFocus: "nothing has the cursor. Name a field."
         case .notAField: "that is not a text field."
         case .offScreen: "that point is not on a display."
+        case .stopped: "stopped: the person pressed Stop. Do not go on. Wait for a new request."
+        case .over: "this request is over: the person asked for something else, or it has ended. Do not go on."
         case .unknown(let id): "there is no \(id) in that app. Look again and use an id from the result."
         case .offLimits(let why): "not allowed: \(why)."
         }

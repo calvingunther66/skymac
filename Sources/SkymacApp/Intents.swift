@@ -37,6 +37,12 @@ struct ClaudeMissing: Error, CustomLocalizedStringResourceConvertible {
     }
 }
 
+struct ToolsMissing: Error, CustomLocalizedStringResourceConvertible {
+    var localizedStringResource: LocalizedStringResource {
+        "skymac’s tools didn’t start. Quit skymac and open it again. Nothing was sent to Claude."
+    }
+}
+
 struct SkymacShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(

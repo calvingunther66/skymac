@@ -5,6 +5,12 @@ import AppKit
 // and answers every accessibility call slowly, as Mail does with a full mailbox.
 setvbuf(stdout, nil, _IONBF, 0)
 
+// Whoever started it may end without closing it, as a test that crashes does.
+let parent = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .main)
+parent.setEventHandler { exit(0) }
+parent.resume()
+if getppid() == 1 { exit(0) }
+
 @MainActor
 final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private var window: NSWindow!

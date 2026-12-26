@@ -18,6 +18,7 @@ extension LiveTests {
             process.arguments = ["--rows", "2000"]
             let output = Pipe()
             process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
             try process.run()
             _ = output.fileHandleForReading.availableData
             try await Task.sleep(for: .milliseconds(600))

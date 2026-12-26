@@ -11,7 +11,7 @@ final class ApprovalCard {
     static let readingSeconds = 180.0
     private static var open: ApprovalCard?
 
-    private let panel: NSPanel
+    let panel: NSPanel
     private let seconds: Double
     private var answer: CheckedContinuation<Bool, Never>?
     private var timer: Task<Void, Never>?
@@ -28,7 +28,7 @@ final class ApprovalCard {
     /// Stop also answers no.
     static func dismiss() { open?.finish(false) }
 
-    private init(_ question: Question) {
+    init(_ question: Question) {
         seconds = question.detail == nil ? Self.seconds : Self.readingSeconds
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .screenSaver
@@ -37,6 +37,8 @@ final class ApprovalCard {
         panel.isOpaque = false
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
+        // Closing the dashboard hides the app. The question stays.
+        panel.canHide = false
         panel.title = "skymac asks"
         // No brain sees the question, so none can write about it.
         panel.sharingType = .none

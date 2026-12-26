@@ -3,7 +3,8 @@ import Foundation
 
 /// Listens on a socket file that only this user can open, and answers each line.
 public final class SocketServer: @unchecked Sendable {
-    public typealias Handler = @Sendable (Data) async -> Data?
+    /// The line, and the id of the request that the connection belongs to.
+    public typealias Handler = @Sendable (Data, String?) async -> Data?
 
     public enum Failure: Error { case path, system(Int32) }
 
@@ -59,10 +60,13 @@ public final class SocketServer: @unchecked Sendable {
         unlink(path)
     }
 
-    /// One message at a time for each connection, in order.
+    /// One message at a time for each connection, in order. The first line may say
+    /// `request ID`. That holds for the whole connection and cannot be changed later.
     private static func serve(_ client: Int32, _ handler: @escaping Handler) {
         defer { Darwin.close(client) }
         var pending = Data()
+        var isFirst = true
+        var request: String?
         var buffer = [UInt8](repeating: 0, count: 65536)
         while true {
             let count = read(client, &buffer, buffer.count)
@@ -73,10 +77,16 @@ public final class SocketServer: @unchecked Sendable {
                 let line = Data(pending[..<end])
                 pending = Data(pending[(end + 1)...])
                 guard !line.isEmpty else { continue }
+                defer { isFirst = false }
+                if isFirst, line.starts(with: Data("request ".utf8)) {
+                    request = String(decoding: line.dropFirst(8), as: UTF8.self)
+                    continue
+                }
+                let named = request
                 let done = DispatchSemaphore(value: 0)
                 nonisolated(unsafe) var answer: Data?
                 Task {
-                    answer = await handler(line)
+                    answer = await handler(line, named)
                     done.signal()
                 }
                 done.wait()

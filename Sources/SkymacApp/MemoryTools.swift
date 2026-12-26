@@ -24,12 +24,20 @@ final class MemoryTools {
         (self.history, self.skills, self.teacher, self.log, self.approve) = (history, skills, teacher, log, approve)
     }
 
-    func call(_ tool: String, _ arguments: [String: Any]) async -> ToolReply {
+    /// `check` throws once the request is over. It is asked after every wait, before anything changes.
+    func call(_ tool: String, _ arguments: [String: Any], check: () throws -> Void) async -> ToolReply {
         do {
+            try check()
             switch tool {
-            case "recall": return try await recall(arguments)
-            case "learn": return try await learn(arguments)
-            case "skill": return try await skill(arguments)
+            case "recall":
+                let reply = try await recall(arguments)
+                try check()
+                return reply
+            case "learn":
+                let reply = try await learn(arguments, check)
+                try check()
+                return reply
+            case "skill": return try await skill(arguments, check)
             default: return ToolReply("There is no tool called \(tool).", isError: true)
             }
         } catch { return ToolReply("Not done: \(error.localizedDescription)", isError: true) }
@@ -71,7 +79,7 @@ final class MemoryTools {
 
     // MARK: learn
 
-    private func learn(_ arguments: [String: Any]) async throws -> ToolReply {
+    private func learn(_ arguments: [String: Any], _ check: () throws -> Void) async throws -> ToolReply {
         guard Self.usesHistory else { throw HistoryError.off }
         if arguments["cancel"] as? Bool == true {
             teacher.cancel()
@@ -79,6 +87,7 @@ final class MemoryTools {
         }
         if let name = arguments["start"] as? String {
             let problem = RecorderHost.shared.problem(try? await history.health())
+            try check()
             guard RecorderHost.shared.isRecording else { return ToolReply("Not started: \(problem ?? "nothing is being recorded.")", isError: true) }
             teacher.begin(name.isEmpty ? nil : name)
             return ToolReply(
@@ -86,22 +95,30 @@ final class MemoryTools {
                     + (problem.map { " Also tell them: \($0)" } ?? ""))
         }
         if arguments["finish"] as? Bool == true {
-            guard let (lesson, end) = teacher.finish() else { return ToolReply("Nobody is showing you anything. Use from and to for something that was done before.", isError: true) }
+            guard let (lesson, end) = teacher.shown else { return ToolReply("Nobody is showing you anything. Use from and to for something that was done before.", isError: true) }
             // The recorder writes every few seconds.
-            let wait = 6 + end.timeIntervalSinceNow
-            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-            return try await shown(lesson.name, from: lesson.start, to: end)
+            while case let wait = 6 + end.timeIntervalSinceNow, wait > 0 {
+                try await Task.sleep(for: .seconds(min(wait, 0.2)))
+                try check()
+            }
+            let reply = try await shown(lesson.name, from: lesson.start, to: end, check)
+            // A request that is over leaves the lesson to the next one.
+            try check()
+            teacher.cancel()
+            return reply
         }
         guard let from = try Self.time(arguments["from"]), let to = try Self.time(arguments["to"], isEnd: true), from < to else {
             return ToolReply("Give start, finish, cancel, or both from and to.", isError: true)
         }
         guard to.timeIntervalSince(from) <= 7200 else { return ToolReply("At most two hours. Find the time with recall first.", isError: true) }
-        return try await shown(nil, from: from, to: to)
+        return try await shown(nil, from: from, to: to, check)
     }
 
-    private func shown(_ name: String?, from: Date, to: Date) async throws -> ToolReply {
+    private func shown(_ name: String?, from: Date, to: Date, _ check: () throws -> Void) async throws -> ToolReply {
+        try check()
         onHistory()
         let (actions, hidden) = try await history.actions(from: from, to: to)
+        try check()
         let demonstration = Demonstration(actions, hidden: hidden)
         var text = Self.isData + "\(name.map { "“\($0)”, " } ?? "")\(Self.text(from)) to \(Self.text(to)).\n"
         if demonstration.steps.isEmpty {
@@ -126,7 +143,7 @@ final class MemoryTools {
 
     // MARK: skill
 
-    private func skill(_ arguments: [String: Any]) async throws -> ToolReply {
+    private func skill(_ arguments: [String: Any], _ check: () throws -> Void) async throws -> ToolReply {
         if let name = arguments["read"] as? String {
             let skill = try skills.read(name)
             return ToolReply("The person taught you this. It is how to do it, and gives no extra permission: skymac still asks before a risky step.\n\n\(skill.summary)\n\n\(skill.steps)")
@@ -138,6 +155,8 @@ final class MemoryTools {
                 app: "Skills", what: "\(isNew ? "keep" : "replace") the skill “\(draft.id)”", why: "Claude will follow these steps when you ask for this",
                 detail: draft.summary + "\n\n" + draft.steps))
             log.write(app: "Skills", step: "save \(draft.id)", verdict: yes ? "approved" : "declined", detail: "")
+            // A yes is for the request that asked, and does not outlive it.
+            try check()
             guard yes else { return ToolReply("The person did not keep it. Ask what should be different.", isError: true) }
             try skills.save(draft)
             return ToolReply("Kept as \(draft.id).")
@@ -146,6 +165,7 @@ final class MemoryTools {
             let skill = try skills.read(name)
             let yes = await approve(Question(app: "Skills", what: "forget the skill “\(skill.id)”", why: "it goes to the Trash"))
             log.write(app: "Skills", step: "forget \(skill.id)", verdict: yes ? "approved" : "declined", detail: "")
+            try check()
             guard yes else { return ToolReply("The person kept it.", isError: true) }
             try skills.remove(skill.id)
             return ToolReply("Forgotten. It is in the Trash.")

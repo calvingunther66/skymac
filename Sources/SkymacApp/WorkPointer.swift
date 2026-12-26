@@ -52,7 +52,7 @@ final class WorkPointer {
         panel = nil
     }
 
-    private func make() -> NSPanel {
+    func make() -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -61,6 +61,7 @@ final class WorkPointer {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
+        panel.canHide = false
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
         return panel
