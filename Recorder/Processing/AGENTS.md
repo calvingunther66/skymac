@@ -356,6 +356,22 @@ counts any error from `extractText` as a failed attempt.
 `emitSummary`) once 256 are pending. Code that reads the ledger straight after writing must use the
 awaited `...Ordered` variants, which are never dropped; `remove` is async and waits for room.
 
+### Background reading (`FrameProcessingQueue+Recovery`, `Recorder/Read`)
+
+- New screens (under 10 minutes old) are read at once, unless a power setting pauses reading. Older ones, and all
+  labels, wait for power or 5 idle minutes, and never run in Low Power Mode, when hot, when memory pressure is not
+  nominal, or on a low battery. The rule is `BackgroundWork` in `Shared`. Tests and tools set no rule: nothing is held.
+- Old frames of a video that waits for a redaction or deletion rewrite are not held.
+- A frame that reading failed on is queued behind all others (priority -2).
+- Pending frames that lost their queue row are taken up every 30 s as far as there is room.
+- In the app, the queue's Vision calls run in the `skymac-read` helper (`ReadingHost`), which the app ends after
+  20 s on one frame (longer for a new helper's first, longest if none has worked yet) and starts again with growing pauses. It exits when the app does, or after
+  a minute without work. Tests, `skymac-history` and live screenshots read in their own process. Both ways build the
+  request and image with the code in `Recorder/Read`: keep it that way.
+- A watch restarts the reading when frames that may be read wait 5 minutes with none finished, then after 10, 20, 40
+  and every 60. It logs one line and records `ocr_stall` in `daily_metrics`.
+- A worker holds a `Claim` on its frame. Check it before writing anything: a claim can be taken from a hung worker.
+
 ### 5. Description Reuse (`SemanticIndexGate`)
 
 After grouping, `SemanticIndexer.applyGate` may reuse a description the cloud model wrote for an earlier screen of the
@@ -372,15 +388,17 @@ same app. The model comes from `ml/index-gate` in the skymac repository and is r
 
 ### 6. Frame Labels (`FrameClassifier`)
 
-After a frame's text is saved, `FrameProcessingQueue` hands it to `FrameClassifier`, which writes the activity, a sensitivity score and
+`FrameClassifier` takes screens that have text and no label from the database, at most three days back, 16 at a time
+in time order, when `BackgroundWork` allows. It writes the activity, a sensitivity score and
 "same task as before" to `frame_label` (V27). On trial: nothing reads that table yet. The model comes from `ml/frame-model` and is
 read from `~/Library/Application Support/io.github.calvingunther66.skymac/frame-classifier/`.
 
 - `frameClassifierMode` = `off` in the `io.github.calvingunther66.skymac` defaults switches it off. Without a model it does nothing.
-- The queue never waits for it. A failure stops the classifier until the next start, never the recording.
+- The queue knows nothing of it. A failure stops the classifier until the next start, never the recording.
+- The text comes from `labelSource`, as the training read it: main text only, no redacted lines, heights as saved.
 - Use `activity`, where NULL means unsure, and not `guess`. A low `sensitive` never means that a screen is harmless.
 - `ScreenText` must match `frame_model/render.py`. Change both, then regenerate the fixture.
-- The model is dropped from memory after two idle minutes, and is back in under a second.
+- The model is dropped from memory after two minutes without work, and at once when the person comes back on battery.
 
 ### 7. Handling Different Image Formats
 

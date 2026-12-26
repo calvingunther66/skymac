@@ -1,4 +1,5 @@
 import Foundation
+import RecorderRead
 import RecorderShared
 
 private struct BuildExtractedTextOutput {
@@ -43,6 +44,8 @@ public actor ProcessingManager: ProcessingProtocol {
     /// True while one frame owns `previousFrame` and `fullFrameCache`. See `beginFrameExtraction()`.
     private var isExtractingFrame = false
     private var frameExtractionWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Bumped when a hung extraction is given up, so that it cannot touch the region state if it returns.
+    private var extractionEpoch = 0
     private var useRegionBasedOCR: Bool = true
 
 
@@ -71,10 +74,22 @@ public actor ProcessingManager: ProcessingProtocol {
         self.config = config
     }
 
+    /// Reads in the helper process from now on. Call before the first frame.
+    public func useReader(_ reader: ReadingHelper) { ocr.reader = reader }
+
+    public func abandonExtraction() async {
+        guard isExtractingFrame else { return }
+        extractionEpoch += 1
+        previousFrame = nil
+        fullFrameCache = nil
+        endFrameExtraction()
+    }
+
 
     public func extractText(from frame: CapturedFrame) async throws -> ExtractedText {
         await beginFrameExtraction()
-        defer { endFrameExtraction() }
+        let epoch = extractionEpoch
+        defer { if epoch == extractionEpoch { endFrameExtraction() } }
 
         let instrumentation = await ProcessingExtractRequestInstrumentation.begin()
         let startTime = Date()
@@ -156,6 +171,8 @@ public actor ProcessingManager: ProcessingProtocol {
             fullFrameCache = FullFrameOCRCache()
         }
 
+        let epoch = extractionEpoch
+
         // Perform OCR (region-based or full-frame)
         let ocrOutput: OCRExtractionOutput
 
@@ -199,6 +216,7 @@ public actor ProcessingManager: ProcessingProtocol {
         }
 
         // Store frame for next comparison (region-based OCR)
+        guard epoch == extractionEpoch else { return ocrOutput }
         previousFrame = frame
         await updateMemoryLedger()
         return ocrOutput

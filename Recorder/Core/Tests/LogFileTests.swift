@@ -63,6 +63,24 @@ final class LogFileTests: XCTestCase {
         XCTAssertEqual(log.readLastLines(count: 1), ["rotation line 19"])
     }
 
+    func testALogThatWasMovedOrDeletedIsOpenedAnew() throws {
+        let log = LogFile(fileURL: url)
+        log.append("first", durably: true)
+        let aside = directory.appendingPathComponent("aside.log")
+        try FileManager.default.moveItem(at: url, to: aside)
+        log.append("second", durably: true)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "second\n")
+        XCTAssertEqual(try String(contentsOf: aside, encoding: .utf8), "first\n")
+
+        try FileManager.default.removeItem(at: directory)
+        log.append("third", durably: true)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "third\n")
+    }
+
+    func testTestsDoNotWriteToTheRealLog() {
+        XCTAssertFalse(Log.logFilePath.hasPrefix(NSHomeDirectory() + "/Library"))
+    }
+
     func testAppendDoesNotWaitForTheDisk() {
         let log = LogFile(fileURL: url)
         let line = String(repeating: "x", count: 1_000_000)

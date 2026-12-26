@@ -57,6 +57,11 @@ let recorderModules: [Target] =
         .systemLibrary(name: "CLlama", path: llama),
     ]
     + [.target(name: "ScreenImage", path: "Recorder/ScreenImage")]
+    // Text recognition, and the helper process that does it for the background queue.
+    + [
+        .target(name: "RecorderRead", path: "Recorder/Read", swiftSettings: swift5),
+        .executableTarget(name: "skymac-read", dependencies: ["RecorderRead"], path: "Recorder/ReadHelper", swiftSettings: swift5),
+    ]
     + recorder("Shared")
     + recorder(
         "Database", needs: ["RecorderShared", sqlcipher],
@@ -75,8 +80,9 @@ let recorderModules: [Target] =
         testsNeed: ["RecorderShared", "RecorderDatabase"])
     + recorder(
         "Processing",
-        needs: ["RecorderShared", "RecorderDatabase", "RecorderStorage", "RecorderSearch", "CWhisper"],
-        leavingOut: ["AGENTS.md"], testsNeed: ["RecorderShared", "RecorderDatabase", "RecorderStorage"])
+        needs: ["RecorderShared", "RecorderDatabase", "RecorderStorage", "RecorderSearch", "RecorderRead", "CWhisper"],
+        leavingOut: ["AGENTS.md"],
+        testsNeed: ["RecorderShared", "RecorderDatabase", "RecorderStorage", "RecorderSearch", "RecorderRead", "skymac-read"])
     + recorder(
         "Migration", needs: ["RecorderShared", sqlcipher])
     + recorder(
@@ -86,7 +92,7 @@ let recorderModules: [Target] =
         "Core",
         needs: [
             "RecorderShared", "RecorderDatabase", "RecorderStorage", "RecorderCapture", "RecorderProcessing",
-            "RecorderSearch", "RecorderMigration", "RecorderArchive", sqlcipher,
+            "RecorderSearch", "RecorderMigration", "RecorderArchive", "RecorderRead", sqlcipher,
         ],
         testsNeed: ["RecorderShared", "RecorderDatabase"])
     + [

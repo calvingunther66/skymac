@@ -661,6 +661,18 @@ public actor DatabaseManager: DatabaseProtocol {
         try withTracedDatabaseOperation("set_frame_label") { db in try FrameLabelQueries.set(db: db, label) }
     }
 
+    /// Frames recorded since `since` that have text but no label, oldest first.
+    public func unlabelledFrameIDs(since: Date, excluding: Set<Int64> = [], limit: Int) async throws -> [Int64] {
+        try withTracedDatabaseOperation("get_unlabelled_frames") { db in
+            try FrameLabelQueries.unlabelled(db: db, since: since, excluding: excluding, limit: limit)
+        }
+    }
+
+    /// What the classifier reads of one frame. Nil if it has no text, or the recorder redacted it.
+    public func labelSource(frameID: Int64) async throws -> FrameLabelSource? {
+        try withTracedDatabaseOperation("get_label_source") { db in try FrameLabelQueries.source(db: db, frameID: frameID) }
+    }
+
     public func frameLabel(frameID: Int64) async throws -> FrameLabel? {
         try withTracedDatabaseOperation("get_frame_label") { db in try FrameLabelQueries.get(db: db, frameID: frameID) }
     }
@@ -4806,7 +4818,12 @@ public actor DatabaseManager: DatabaseProtocol {
     /// Dequeue the next frame for processing (highest priority, oldest first)
     /// Atomically removes it from the queue and marks processingStatus = 1.
     /// Returns tuple of (queueID, frameID, retryCount) or nil if queue is empty
-    public func dequeueFrameForProcessing() async throws -> (queueID: Int64, frameID: Int64, retryCount: Int)? {
+    ///
+    /// With `newSince`, frames recorded since then come first, whatever their priority, and older ones are left
+    /// where they are unless `includeOld`. A priority below -1 marks a frame that reading failed on: it comes last.
+    public func dequeueFrameForProcessing(
+        newSince: Date? = nil, includeOld: Bool = true
+    ) async throws -> (queueID: Int64, frameID: Int64, retryCount: Int)? {
         try withTracedDatabaseOperation("dequeue_frame_for_processing") { db in
             var transactionOpen = false
             do {
@@ -4818,8 +4835,8 @@ public actor DatabaseManager: DatabaseProtocol {
                     SELECT pq.id, pq.frameId, pq.retryCount
                     FROM processing_queue pq
                     INNER JOIN frame f ON pq.frameId = f.id
-                    WHERE f.processingStatus = 0
-                    ORDER BY pq.priority DESC, pq.enqueuedAt ASC
+                    WHERE f.processingStatus = 0 \(newSince == nil || includeOld ? "" : "AND \(Self.countsAsNew("?1"))")
+                    ORDER BY \(newSince == nil ? "" : "pq.priority < -1, \(Self.countsAsNew("?1")) DESC,") pq.priority DESC, pq.enqueuedAt ASC
                     LIMIT 1;
                 """
 
@@ -4830,6 +4847,9 @@ public actor DatabaseManager: DatabaseProtocol {
 
                     guard sqlite3_prepare_v2(db, selectSql, -1, &selectStmt, nil) == SQLITE_OK else {
                         throw DatabaseError.queryFailed(query: selectSql, underlying: String(cString: sqlite3_errmsg(db)))
+                    }
+                    if let newSince {
+                        sqlite3_bind_int64(selectStmt, 1, Int64(newSince.timeIntervalSince1970 * 1000))
                     }
 
                     guard sqlite3_step(selectStmt) == SQLITE_ROW else {
@@ -4976,6 +4996,35 @@ public actor DatabaseManager: DatabaseProtocol {
         }
 
         return Int(sqlite3_changes(db))
+    }
+
+    /// Rows in the queue, whatever their frames' state. This is what the depth limit counts.
+    public func getProcessingQueueRowCount() async throws -> Int {
+        try countRows("SELECT COUNT(*) FROM processing_queue;")
+    }
+
+    /// Recorded since `since`, or in a video that waits to have pixels removed: its frames are not held back,
+    /// because the rewrite cannot run before they are read.
+    private static func countsAsNew(_ since: String) -> String {
+        "(f.createdAt >= \(since) OR EXISTS (SELECT 1 FROM frame r WHERE r.videoId = f.videoId AND r.processingStatus = 5))"
+    }
+
+    /// Frames without text yet (waiting or being read): those that count as new since `since`, or all of them.
+    public func countUnreadFrames(since: Date? = nil) async throws -> Int {
+        let ms = since.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0
+        return try countRows("SELECT COUNT(*) FROM frame f WHERE f.processingStatus IN (0, 1) AND \(Self.countsAsNew("\(ms)"));")
+    }
+
+    private func countRows(_ sql: String) throws -> Int {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else {
+            throw DatabaseError.queryFailed(query: sql, underlying: String(cString: sqlite3_errmsg(db)))
+        }
+        return Int(sqlite3_column_int64(stmt, 0))
     }
 
     /// Get count of frames that are pending or currently processing (status 0, 1, or rewrite-processing 6)
@@ -5221,14 +5270,19 @@ public actor DatabaseManager: DatabaseProtocol {
     }
 
     /// Retry a frame by re-adding it to the processing queue with incremented retry count
-    public func retryFrameProcessing(frameID: Int64, retryCount: Int, errorMessage: String) async throws {
+    public func retryFrameProcessing(frameID: Int64, retryCount: Int, errorMessage: String, priority: Int = 0) async throws {
         guard let db = db else {
             throw DatabaseError.connectionFailed(underlying: "Database not initialized")
         }
 
+        // One row per frame, also when the frame was queued again in the meantime.
+        guard sqlite3_exec(db, "DELETE FROM processing_queue WHERE frameId = \(frameID);", nil, nil, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(query: "DELETE FROM processing_queue", underlying: String(cString: sqlite3_errmsg(db)))
+        }
+
         let sql = """
             INSERT INTO processing_queue (frameId, enqueuedAt, priority, retryCount, lastError)
-            VALUES (?, ?, 0, ?, ?);
+            VALUES (?, ?, \(priority), ?, ?);
         """
 
         var stmt: OpaquePointer?

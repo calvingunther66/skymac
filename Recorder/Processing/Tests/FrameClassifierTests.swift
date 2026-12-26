@@ -1,6 +1,7 @@
 import RecorderDatabase
 import XCTest
 @testable import RecorderProcessing
+import RecorderShared
 
 final class FrameClassifierTests: XCTestCase {
     private struct Row: Decodable {
@@ -71,9 +72,8 @@ final class FrameClassifierTests: XCTestCase {
     func testWithoutAModelNothingHappens() async {
         let nowhere = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let classifier = FrameClassifier(database: DatabaseManager(databasePath: ":memory:"), folder: nowhere)
-        let line = ScreenText.Line(text: "some words", height: 1)
-        await classifier.add(.init(frameID: 1, time: Date(), bundleID: nil, title: nil, url: nil, lines: [line, line, line]))
-        await classifier.finish()
+        await classifier.start { WorkConditions(onPower: true, idleSeconds: 600) }
+        await classifier.stop()
     }
 
     /// Real screens against Python. Only numbers are printed. See ml/frame-model/frame_model/fixture.py.

@@ -1,6 +1,7 @@
 import Foundation
 import Vision
 import CoreGraphics
+import RecorderRead
 import RecorderShared
 
 // MARK: - VisionOCR
@@ -9,6 +10,8 @@ import RecorderShared
 public final class VisionOCR: OCRProtocol, @unchecked Sendable {
     /// Recognition languages for OCR
     private let recognitionLanguages: [String]
+    /// Where the background queue's recognition is done, if not here. Set before the first frame.
+    var reader: ReadingHelper?
 
     public init(recognitionLanguages: [String] = ["en-US"]) {
         self.recognitionLanguages = recognitionLanguages
@@ -650,6 +653,14 @@ public final class VisionOCR: OCRProtocol, @unchecked Sendable {
         config: ProcessingConfig,
         requestConfig: RecognitionRequestConfig
     ) async throws -> EnvelopeRecognitionOutput {
+        if let reader {
+            let request = readRequest(width: width, height: height, bytesPerRow: bytesPerRow, config: config, requestConfig: requestConfig)
+            let lines = try await reader.read(request, pixels: imageData)
+            return EnvelopeRecognitionOutput(
+                regions: Self.regions(lines, in: requestConfig.regionOfInterest, width: width, height: height),
+                blindResidualClaim: nil)
+        }
+
         let residualEpoch = await MemoryLedger.beginResidualEpoch(
             ownerFunction: requestConfig.memoryFunction,
             candidateConcurrentFunctions: ["capture.screen_capture"]
@@ -951,18 +962,16 @@ public final class VisionOCR: OCRProtocol, @unchecked Sendable {
             )
         }
 
+        let spec = readRequest(
+            width: outputWidth, height: outputHeight, bytesPerRow: outputWidth * 4, config: config, requestConfig: requestConfig)
+
         // Split into two autoreleasepool scopes (setup, then results-processing)
         // straddling the `await` below: `autoreleasepool(invoking:)` only accepts a
         // synchronous closure, so it cannot wrap a suspension point directly.
         let (request, handler, performBaselineFootprintBytes, setupResidualBytes) = autoreleasepool {
             () -> (VNRecognizeTextRequest, VNImageRequestHandler, UInt64?, Int64) in
             let setupBaselineFootprintBytes = VisionOCRMemoryLedger.currentFootprintBytes()
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = Self.recognitionLevel(for: config)
-            request.recognitionLanguages = recognitionLanguages
-            request.usesLanguageCorrection = requestConfig.usesLanguageCorrection
-            request.preferBackgroundProcessing = config.preferBackgroundProcessing
-            request.regionOfInterest = requestConfig.regionOfInterest ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+            let request = spec.visionRequest()
 
             let handler = VNImageRequestHandler(cgImage: image, options: [:])
             let postSetupFootprintBytes = VisionOCRMemoryLedger.currentFootprintBytes()
@@ -991,7 +1000,7 @@ public final class VisionOCR: OCRProtocol, @unchecked Sendable {
 
         return try autoreleasepool {
             let postPerformFootprintBytes = VisionOCRMemoryLedger.currentFootprintBytes()
-            let observations = request.results ?? []
+            _ = request.results
             let postObservationBridgeFootprintBytes = VisionOCRMemoryLedger.currentFootprintBytes()
             let observationBridgeBytes = VisionOCRMemoryLedger.measuredPhaseResidualBytes(
                 baselineFootprintBytes: postPerformFootprintBytes,
@@ -1021,53 +1030,9 @@ public final class VisionOCR: OCRProtocol, @unchecked Sendable {
                 delay: requestConfig.phaseResidualDuration
             )
 
-            var regions: [TextRegion] = []
-            regions.reserveCapacity(observations.count)
-            var retainedUTF16Units = 0
-            var retainedObservationCount = 0
-
-            for observation in observations {
-                guard observation.confidence >= config.minimumConfidence else { continue }
-                guard let topCandidate = observation.topCandidates(1).first else { continue }
-                let text = topCandidate.string
-                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                retainedObservationCount += 1
-                retainedUTF16Units += text.utf16.count
-
-                let roiBox = observation.boundingBox
-
-                let fullImageX: CGFloat
-                let fullImageY: CGFloat
-                let fullImageWidth: CGFloat
-                let fullImageHeight: CGFloat
-
-                if let regionOfInterest = requestConfig.regionOfInterest {
-                    fullImageX = regionOfInterest.origin.x + (roiBox.origin.x * regionOfInterest.width)
-                    fullImageY = regionOfInterest.origin.y + (roiBox.origin.y * regionOfInterest.height)
-                    fullImageWidth = roiBox.width * regionOfInterest.width
-                    fullImageHeight = roiBox.height * regionOfInterest.height
-                } else {
-                    fullImageX = roiBox.origin.x
-                    fullImageY = roiBox.origin.y
-                    fullImageWidth = roiBox.width
-                    fullImageHeight = roiBox.height
-                }
-
-                let flippedY = 1.0 - fullImageY - fullImageHeight
-                let pixelBounds = CGRect(
-                    x: fullImageX * CGFloat(outputWidth),
-                    y: flippedY * CGFloat(outputHeight),
-                    width: fullImageWidth * CGFloat(outputWidth),
-                    height: fullImageHeight * CGFloat(outputHeight)
-                )
-
-                regions.append(TextRegion(
-                    frameID: FrameID(value: 0),
-                    text: text,
-                    bounds: pixelBounds,
-                    confidence: Double(observation.confidence)
-                ))
-            }
+            let regions = Self.regions(spec.lines(of: request), in: requestConfig.regionOfInterest, width: outputWidth, height: outputHeight)
+            let retainedObservationCount = regions.count
+            let retainedUTF16Units = regions.reduce(0) { $0 + $1.text.utf16.count }
 
             let resultsGraphBytes = VisionOCRMemoryLedger.estimatedResultsGraphBytes(
                 observationCount: retainedObservationCount,
@@ -1125,6 +1090,35 @@ public final class VisionOCR: OCRProtocol, @unchecked Sendable {
                 regions: regions,
                 attributedBytes: totalAttributedBytes
             )
+        }
+    }
+
+    private func readRequest(
+        width: Int, height: Int, bytesPerRow: Int, config: ProcessingConfig, requestConfig: RecognitionRequestConfig
+    ) -> ReadRequest {
+        ReadRequest(
+            width: width, height: height, bytesPerRow: bytesPerRow, languages: recognitionLanguages,
+            fast: config.ocrAccuracyLevel == .fast, correction: requestConfig.usesLanguageCorrection,
+            background: config.preferBackgroundProcessing,
+            region: requestConfig.regionOfInterest ?? CGRect(x: 0, y: 0, width: 1, height: 1),
+            minimumConfidence: config.minimumConfidence)
+    }
+
+    /// Vision's lines as regions in the frame's pixels, from the top left.
+    private static func regions(_ lines: [ReadLine], in region: CGRect?, width: Int, height: Int) -> [TextRegion] {
+        lines.map { line in
+            var box = line.box
+            if let region {
+                box = CGRect(
+                    x: region.origin.x + box.origin.x * region.width, y: region.origin.y + box.origin.y * region.height,
+                    width: box.width * region.width, height: box.height * region.height)
+            }
+            return TextRegion(
+                frameID: FrameID(value: 0), text: line.text,
+                bounds: CGRect(
+                    x: box.origin.x * CGFloat(width), y: (1.0 - box.origin.y - box.height) * CGFloat(height),
+                    width: box.width * CGFloat(width), height: box.height * CGFloat(height)),
+                confidence: Double(line.confidence))
         }
     }
 }

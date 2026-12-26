@@ -235,6 +235,21 @@ public struct SystemMonitorView: View {
             model: ocrMonitorCardModel,
             hoveredIndex: $viewModel.hoveredOCRBarIndex
         ) {
+            // Why frames wait, when there is more to say than the lines below.
+            if let note = viewModel.readingNote, !viewModel.isPausedForBattery {
+                Rectangle().fill(Color.recorderBorder).frame(height: 1)
+
+                HStack(spacing: 8) {
+                    RecorderSymbol("clock", size: 12.5)
+                        .foregroundColor(.recorderInk2)
+                    Text(note)
+                        .font(.recorderCaption2)
+                        .foregroundColor(.recorderInk2)
+                    Spacer()
+                }
+                .padding(12)
+            }
+
             if viewModel.isPausedForBattery {
                 Rectangle().fill(Color.recorderBorder).frame(height: 1)
 
@@ -1759,6 +1774,8 @@ class SystemMonitorViewModel: ObservableObject {
 
     // Queue stats
     @Published var ocrQueueDepth: Int = 0
+    @Published var readingNote: String?
+    private var heldCount = 0
     @Published var ocrPendingCount: Int = 0
     @Published var ocrProcessingCount: Int = 0
     @Published var encodedQueueDepth: Int = 0
@@ -1942,6 +1959,9 @@ class SystemMonitorViewModel: ObservableObject {
         if isPausedForBattery || !ocrEnabled {
             return "processing time"
         }
+        if heldCount > 0, heldCount >= ocrQueueDepth {
+            return "older screens waiting"
+        }
         if isBacklogGrowingAtCurrentRates {
             return "backlog growing"
         }
@@ -2040,6 +2060,8 @@ class SystemMonitorViewModel: ObservableObject {
         // Get queue statistics
         if let stats = await dataProvider.getQueueStatistics() {
             ocrQueueDepth = stats.ocrQueueDepth
+            readingNote = stats.readingNote
+            heldCount = stats.heldCount
             ocrPendingCount = stats.ocrPendingCount
             ocrProcessingCount = stats.ocrProcessingCount
             rewriteQueueDepth = stats.rewriteQueueDepth

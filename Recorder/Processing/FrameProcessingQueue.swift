@@ -3,6 +3,7 @@ import Foundation
 import RecorderShared
 import RecorderDatabase
 import RecorderSearch
+import RecorderRead
 import ImageIO
 
 // MARK: - Trace Logging Helpers
@@ -492,13 +493,13 @@ public actor FrameProcessingQueue {
 
     // MARK: - Properties
 
-    private let databaseManager: DatabaseManager
+    let databaseManager: DatabaseManager
     private let storage: StorageProtocol
-    private let processing: ProcessingProtocol
+    let processing: ProcessingProtocol
     private let search: SearchProtocol
 
-    private let config: ProcessingQueueConfig
-    private var workers: [Task<Void, Never>] = []
+    let config: ProcessingQueueConfig
+    private(set) var workers: [Task<Void, Never>] = []
     /// Last worker count requested via `updatePowerConfig`. `workers.count` alone isn't a
     /// reliable restart target: if the pipeline is stalled *because* workers dropped to
     /// zero (e.g. every worker got wedged and cancelled out without being replaced), restarting
@@ -506,8 +507,19 @@ public actor FrameProcessingQueue {
     /// the configured count. Defaults to `config.workerCount` so a restart before the first
     /// `updatePowerConfig` call still has a sane target.
     private var lastConfiguredWorkerCount: Int
-    private var isRunning = false
+    private(set) var isRunning = false
     private var memoryReportTask: Task<Void, Never>?
+    private var watchTask: Task<Void, Never>?
+
+    /// Nil in tests and tools: then nothing is held back.
+    var conditions: (@Sendable () -> WorkConditions)?
+    var reader: ReadingHelper?
+    var watch = ProgressWatch()
+    var stallBegan: Date?
+    /// How often each frame hung its worker.
+    var hangs: [Int64: Int] = [:]
+    /// Frames that the helper failed on since it last read one. Many different ones mean the helper is at fault.
+    var framesFailedSinceRead: Set<Int64> = []
 
     // Statistics
     private var totalProcessed: Int = 0
@@ -529,7 +541,7 @@ public actor FrameProcessingQueue {
     private static let phraseRedactionEnabledDefaultsKey = "phraseLevelRedactionEnabled"
     private static let phraseRedactionExtraTokenSlack = 2
     private static let phraseRedactionMaxNodeSpan = 8
-    private var isPausedForMemoryPressure = false
+    private(set) var isPausedForMemoryPressure = false
     /// True while `applyMemoryBackpressureIfNeeded` is skipping dequeues because
     /// `VisionOCR.isPermanentlyDegraded` -- tracked separately from
     /// `isPausedForMemoryPressure` purely so the paused/resumed log lines aren't spammed
@@ -581,7 +593,7 @@ public actor FrameProcessingQueue {
     private var retryableRewriteRetryTask: Task<Void, Never>?
     private var startupRewriteRecoveryPending = false
     private var exhaustedAutomaticRewriteRetryVideoIDs: Set<Int64> = []
-    /// Frame IDs a currently-running (or not-yet-cancelled-out) worker Task has
+    /// Frames that a running (or not-yet-cancelled-out) worker Task has
     /// dequeued and is actively processing. `Task.cancel()` in `restartWorkers()` is
     /// cooperative and `performOCRStage` has no cancellation checkpoint, so a wedged
     /// old worker can still be mid-`processFrame()` when `requeueCrashedFrames()` runs.
@@ -590,7 +602,8 @@ public actor FrameProcessingQueue {
     /// freshly spawned worker process the same frame concurrently and duplicate its
     /// OCR node rows. Entries are added right after a successful dequeue and removed
     /// once that worker iteration finishes handling the frame, regardless of outcome.
-    private var inFlightFrameIDs: Set<Int64> = []
+    var claims: [Int64: Claim] = [:]
+    var lastToken: UInt64 = 0
     /// Rotating cursor for `topUpFailedFrameBacklogIfEligible`: the highest failed-frame
     /// ID already given an automatic top-up attempt. Each call fetches frames with
     /// `id > cursor` instead of always the lowest IDs, so a small, fixed set of
@@ -619,22 +632,22 @@ public actor FrameProcessingQueue {
     // MARK: - Power-Aware Processing Control
 
     /// Whether OCR processing is enabled globally
-    private var ocrEnabled = true
+    private(set) var ocrEnabled = true
 
     /// Whether to pause OCR when on battery power
     private var pauseOnBattery = false
 
     /// Whether to pause OCR when Low Power Mode is enabled
-    private var pauseOnLowPowerMode = false
+    private(set) var pauseOnLowPowerMode = false
 
     /// Current power source (updated by AppCoordinator)
     private var currentPowerSource: PowerStateMonitor.PowerSource = .unknown
 
     /// Whether Low Power Mode is currently enabled
-    private var isLowPowerModeEnabled = false
+    private(set) var isLowPowerModeEnabled = false
 
     /// Whether OCR is currently paused due to battery or low power mode policy
-    private var isPausedForPowerState: Bool {
+    var isPausedForPowerState: Bool {
         (pauseOnBattery && currentPowerSource == .battery) ||
         (pauseOnLowPowerMode && isLowPowerModeEnabled)
     }
@@ -652,11 +665,6 @@ public actor FrameProcessingQueue {
     /// Bundle IDs to include for OCR (when ocrAppFilterMode == .onlyTheseApps)
     /// Empty set means all apps (default behavior)
     private var ocrIncludedBundleIDs: Set<String> = []
-
-    /// Labels each screen once its text is read. Nil in tests.
-    private var classifier: FrameClassifier?
-
-    public func setClassifier(_ classifier: FrameClassifier) { self.classifier = classifier }
 
     // MARK: - Initialization
 
@@ -1146,7 +1154,9 @@ public actor FrameProcessingQueue {
 
     /// Dequeue the next frame for processing
     private func dequeue() async throws -> QueuedFrame? {
-        guard let result = try await databaseManager.dequeueFrameForProcessing() else {
+        guard let result = try await databaseManager.dequeueFrameForProcessing(
+            newSince: newSince, includeOld: oldWorkHold == nil)
+        else {
             return nil // Queue empty
         }
         currentQueueDepth -= 1
@@ -1194,6 +1204,17 @@ public actor FrameProcessingQueue {
         }
 
         startMemoryReporting()
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let (began, awake) = (ContinuousClock.now, SuspendingClock.now)
+                try? await Task.sleep(for: .seconds(30), clock: .continuous)
+                guard !Task.isCancelled else { return }
+                // Time asleep is not time without progress.
+                let asleep = (ContinuousClock.now - began) - (SuspendingClock.now - awake)
+                if asleep > .seconds(1) { await self?.noteSleep(Double(asleep.components.seconds)) }
+                await self?.watchTick()
+            }
+        }
 
         // Fan-out subscription: system pressure relief + pressured polling.
         // Weak capture so a deallocated queue never receives stale callbacks.
@@ -1221,6 +1242,9 @@ public actor FrameProcessingQueue {
         workers.removeAll()
         memoryReportTask?.cancel()
         memoryReportTask = nil
+        watchTask?.cancel()
+        watchTask = nil
+        reader?.stop()
         // Teardown: drop the pressure fan-out subscription so the shared
         // monitor stops fanning out to this queue.
         if let token = pressureHandlerToken {
@@ -1274,6 +1298,12 @@ public actor FrameProcessingQueue {
                 continue
             }
 
+            // The helper failed a moment ago: frames keep their tries until it may start again.
+            if reader?.pausedUntil != nil {
+                try? await Task.sleep(for: .seconds(1), clock: .continuous)
+                continue
+            }
+
             if await applyMemoryBackpressureIfNeeded() {
                 // Shortened poll while system pressure is critical.
                 try? await Task.sleep(
@@ -1297,7 +1327,8 @@ public actor FrameProcessingQueue {
                 guard let queuedFrame = try await dequeue() else {
                     // Queue empty - opportunistically drain a few previously-failed
                     // frames (see topUpFailedFrameBacklogIfEligible) before waiting.
-                    await topUpFailedFrameBacklogIfEligible()
+                    // Not while old work waits: they would only join it.
+                    if oldWorkHold == nil { await topUpFailedFrameBacklogIfEligible() }
                     try await Task.sleep(for: emptyWait, clock: .continuous)
                     emptyWait = min(emptyWait * 2, .seconds(2))
                     continue
@@ -1310,13 +1341,15 @@ public actor FrameProcessingQueue {
                 // concurrent `requeueCrashedFrames()` (e.g. from `restartOCRPipeline()`)
                 // never resets/re-enqueues it out from under this worker. Removed on
                 // every exit path via `defer`, regardless of outcome.
-                inFlightFrameIDs.insert(queuedFrame.frameID)
-                defer { inFlightFrameIDs.remove(queuedFrame.frameID) }
+                let token = claim(queuedFrame.frameID)
+                defer { release(queuedFrame.frameID, token) }
 
                 // Process the frame
                 let startTime = Date()
                 do {
-                    let result = try await processFrame(queuedFrame)
+                    let result = try await processFrame(queuedFrame, token: token)
+                    // Taken away while it hung: another worker has the frame now.
+                    guard advance(queuedFrame.frameID, token, to: .saving) else { continue }
 
                     // Permanently-failed inside performOCRStage (e.g. missing video file).
                     // The frame's DB status is already `.failed`; just count it correctly.
@@ -1363,6 +1396,7 @@ public actor FrameProcessingQueue {
 
                     clearDeferredAttempts(frameID: queuedFrame.frameID)
                     totalProcessed += 1
+                    await noteFinished(queuedFrame.frameID)
 
                     let elapsed = Date().timeIntervalSince(startTime)
                     traceProcessing("[Queue-DIAG] Worker \(id) COMPLETED frame \(queuedFrame.frameID) in \(String(format: "%.2f", elapsed))s")
@@ -1375,6 +1409,8 @@ public actor FrameProcessingQueue {
                     }
 
                 } catch {
+                    guard advance(queuedFrame.frameID, token, to: .saving) else { continue }
+                    if let failure = error as? ReadFailure, try await putBack(queuedFrame, after: failure) { continue }
                     totalFailed += 1
                     clearDeferredAttempts(frameID: queuedFrame.frameID)
 
@@ -1411,7 +1447,7 @@ public actor FrameProcessingQueue {
 
     /// Process a single frame (OCR + FTS + Nodes)
     /// Returns ProcessFrameResult indicating success, skip, or deferral
-    private func processFrame(_ queuedFrame: QueuedFrame) async throws -> ProcessFrameResult {
+    private func processFrame(_ queuedFrame: QueuedFrame, token: UInt64) async throws -> ProcessFrameResult {
         let frameID = queuedFrame.frameID
 
         // Get frame with video info (includes isVideoFinalized and bundleID in metadata)
@@ -1443,8 +1479,11 @@ public actor FrameProcessingQueue {
             frameRef: frameRef,
             frameWithInfo: frameWithInfo,
             videoSegment: videoSegment,
-            actualSegmentID: actualSegmentID
+            actualSegmentID: actualSegmentID,
+            token: token
         )
+        // From here on the frame is written, so the claim must still be ours and stays ours.
+        guard advance(frameID, token, to: .saving) else { throw ClaimRevoked() }
         let ocrStage: OCRStageOutput
         switch ocrStageResult {
         case .deferred:
@@ -1546,16 +1585,6 @@ public actor FrameProcessingQueue {
             )
         }
 
-        if let classifier, frameRef.metadata.redactionReason == nil {
-            // Redacted lines are left out, as they were in training.
-            let lines = indexedText.regions.enumerated()
-                .filter { !phraseRedactionResult.redactedCombinedNodeOrders.contains($0.offset) }
-                .map { ScreenText.Line(text: $0.element.text, height: Double($0.element.bounds.height)) }
-            await classifier.add(FrameClassifier.Screen(
-                frameID: frameID, time: frameRef.timestamp, bundleID: bundleID, title: frameRef.metadata.windowName,
-                url: frameRef.metadata.browserURL, lines: lines))
-        }
-
         // Video rewrites run only on finalized segments. Defer the actual rewrite
         // until OCR has quiesced for the whole video so we only re-encode once.
         if frameWithInfo.videoInfo?.isVideoFinalized ?? true {
@@ -1570,7 +1599,8 @@ public actor FrameProcessingQueue {
         frameRef: FrameReference,
         frameWithInfo: FrameWithVideoInfo,
         videoSegment: VideoSegment,
-        actualSegmentID: VideoSegmentID
+        actualSegmentID: VideoSegmentID,
+        token: UInt64
     ) async throws -> OCRStageResult {
         let residualEpoch = await MemoryLedger.beginResidualEpoch(
             ownerFunction: "processing.ocr.stage",
@@ -1594,7 +1624,7 @@ public actor FrameProcessingQueue {
                 Log.error("[Queue] Video file not found for frame \(frameID): \(videoFullPath)", category: .processing)
                 Log.error("[Queue] This suggests database/storage path mismatch. Check AppPaths.storageRoot setting.", category: .processing)
 
-                try await updateFrameProcessingStatus(frameID, status: .failed)
+                if owns(frameID, token) { try await updateFrameProcessingStatus(frameID, status: .failed) }
                 await MemoryLedger.endResidualEpoch(residualEpoch)
                 return .failedPermanently
             }
@@ -1640,6 +1670,11 @@ public actor FrameProcessingQueue {
             reason: "processing.ocr.stage_frame_load"
         )
 
+        // A worker that was stuck loading must not start reading: the frame is someone else's now.
+        guard advance(frameID, token, to: .reading) else {
+            await MemoryLedger.endResidualEpoch(residualEpoch)
+            throw ClaimRevoked()
+        }
         let ocrStartTime = CFAbsoluteTimeGetCurrent()
         let activeFrameBytes = Int64(capturedFrame.imageData.count)
         OCRStageMemoryLedger.beginActiveFrame(
@@ -3484,6 +3519,21 @@ public actor FrameProcessingQueue {
         deferredAttemptCounts.removeValue(forKey: frameID)
     }
 
+    /// A helper that waits, was restarted, or fails on frame after frame is no fault of this one: it goes back
+    /// without spending a try. False means count it as usual, so that one bad frame cannot block the rest.
+    private func putBack(_ queuedFrame: QueuedFrame, after failure: ReadFailure) async throws -> Bool {
+        if case .failed = failure {
+            framesFailedSinceRead.insert(queuedFrame.frameID)
+            if framesFailedSinceRead.count < 3 { return false }
+        }
+        try await updateFrameProcessingStatus(queuedFrame.frameID, status: .pending)
+        var behind = 0
+        if case .failed = failure { behind = -2 }
+        try await databaseManager.retryFrameProcessing(
+            frameID: queuedFrame.frameID, retryCount: queuedFrame.retryCount, errorMessage: failure.description, priority: behind)
+        return true
+    }
+
     /// Retry a failed frame
     private func retryFrame(_ queuedFrame: QueuedFrame, error: Error) async throws {
         // Reset status to pending so it can be dequeued again
@@ -3491,7 +3541,9 @@ public actor FrameProcessingQueue {
         try await databaseManager.retryFrameProcessing(
             frameID: queuedFrame.frameID,
             retryCount: queuedFrame.retryCount + 1,
-            errorMessage: error.localizedDescription
+            errorMessage: error.localizedDescription,
+            // One that the reading itself failed on goes behind the others.
+            priority: error is ReadFailure ? -2 : 0
         )
         Log.warning("[Queue] Retrying frame \(queuedFrame.frameID), attempt \(queuedFrame.retryCount + 1)", category: .processing)
     }
@@ -3597,7 +3649,7 @@ public actor FrameProcessingQueue {
         // is actively processing right now — see `inFlightFrameIDs`. Only frames stuck
         // at `.processing` with no live worker actually holding them (a genuine crash,
         // or an old worker that has already exited) are safe to reset and re-enqueue.
-        let frameIDs = candidateFrameIDs.filter { !inFlightFrameIDs.contains($0) }
+        let frameIDs = candidateFrameIDs.filter { claims[$0] == nil }
 
         guard !frameIDs.isEmpty else {
             return
@@ -3683,6 +3735,7 @@ public actor FrameProcessingQueue {
         Log.warning("[Queue] Restarting OCR pipeline", category: .processing)
 
         VisionOCR.resetCircuitBreaker()
+        reader?.stop()
 
         if isPausedForMemoryPressure {
             isPausedForMemoryPressure = false
@@ -3768,6 +3821,13 @@ public actor FrameProcessingQueue {
             rewriteProcessing = counts.rewriteProcessing
         }
 
+        var held = 0
+        if oldWorkHold != nil, let newSince,
+            let all = try? await databaseManager.countUnreadFrames(),
+            let new = try? await databaseManager.countUnreadFrames(since: newSince) {
+            held = max(0, all - new)
+        }
+
         return QueueStatistics(
             ocrQueueDepth: ocrPending + ocrProcessing,
             ocrPendingCount: ocrPending,
@@ -3779,8 +3839,10 @@ public actor FrameProcessingQueue {
             totalRewritten: totalRewritten,
             totalFailed: totalFailed,
             workerCount: workers.count,
-            isOCRDegraded: VisionOCR.isPermanentlyDegraded,
-            ocrConsecutiveTimeouts: VisionOCR.consecutiveTimeoutCount
+            isOCRDegraded: isReadingDegraded,
+            ocrConsecutiveTimeouts: VisionOCR.consecutiveTimeoutCount,
+            heldCount: held,
+            readingNote: readingNote(unread: ocrPending + ocrProcessing, held: held)
         )
     }
 
@@ -3880,7 +3942,7 @@ public actor FrameProcessingQueue {
     /// abandoned watchdog threads per cooldown window, not the original unbounded
     /// leak.
     private func attemptOCRAutoRecoveryIfEligible() async {
-        guard VisionOCR.isPermanentlyDegraded else {
+        guard isReadingDegraded else {
             ocrDegradedNominalSinceUptimeNanos = nil
             return
         }
@@ -3956,7 +4018,7 @@ public actor FrameProcessingQueue {
     /// batches at low priority keep this well clear of that cap and never compete with
     /// live captures for a worker slot.
     private func topUpFailedFrameBacklogIfEligible() async {
-        guard !VisionOCR.isPermanentlyDegraded,
+        guard !isReadingDegraded,
               ResourcePressureMonitor.shared.currentLevel != .critical,
               !isPausedForMemoryPressure else {
             return
@@ -4044,7 +4106,7 @@ public actor FrameProcessingQueue {
         // are stuck at `.failed` with no path back to `.pending`. Pausing here instead
         // leaves those frames untouched at `.pending` so they're processed normally once
         // the breaker clears (auto-recovery above, or the user's "Restart OCR" action).
-        guard !VisionOCR.isPermanentlyDegraded else {
+        guard !isReadingDegraded else {
             if !isPausedForOCRDegraded {
                 isPausedForOCRDegraded = true
                 failedBacklogRetryPolicy.reset()
@@ -4404,6 +4466,10 @@ public struct QueueStatistics: Sendable {
     /// if the underlying Vision wedge was transient — see `VisionOCR.isPermanentlyDegraded`.
     public let isOCRDegraded: Bool
     public let ocrConsecutiveTimeouts: Int
+    /// Unread old screens that wait for power or an idle Mac. They are not a stall.
+    public let heldCount: Int
+    /// Why frames are waiting, in plain words.
+    public let readingNote: String?
 
     // Explicit memberwise init (rather than relying on the synthesized one) so the two
     // OCR-health fields default to "healthy" — existing callers (tests/mocks) that
@@ -4420,8 +4486,11 @@ public struct QueueStatistics: Sendable {
         totalFailed: Int,
         workerCount: Int,
         isOCRDegraded: Bool = false,
-        ocrConsecutiveTimeouts: Int = 0
+        ocrConsecutiveTimeouts: Int = 0,
+        heldCount: Int = 0,
+        readingNote: String? = nil
     ) {
+        (self.heldCount, self.readingNote) = (heldCount, readingNote)
         self.ocrQueueDepth = ocrQueueDepth
         self.ocrPendingCount = ocrPendingCount
         self.ocrProcessingCount = ocrProcessingCount
