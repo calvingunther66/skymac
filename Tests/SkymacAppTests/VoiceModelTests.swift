@@ -83,6 +83,17 @@ import Testing
         #expect(step(["click": ["x": 3.0, "y": 0.0]], picture: .zero) == nil)
     }
 
+    @Test func readsWhatAStepShouldBring() throws {
+        func expected(_ item: [String: Any]) throws -> Expected? { try MacTools.expectation(item).get() }
+        #expect(try expected(["press": "e1"]) == nil)
+        #expect(try expected(["press": "e1", "expect": "Saved"]) == Expected(text: "Saved", gone: nil))
+        #expect(try expected(["press": "e1", "gone": "Saving", "expect": "Saved"]) == Expected(text: "Saved", gone: "Saving"))
+        for wrong in [["expect": ""], ["gone": "  "], ["expect": 3], ["expect": String(repeating: "a", count: 300)]] as [[String: Any]] {
+            #expect(throws: MacTools.Problem.self, "\(wrong)") { try expected(wrong) }
+        }
+        #expect(step(["press": "e1", "expect": "Saved"]) == .press(id: "e1"))
+    }
+
     @Test func refusesTwoThingsInOneStep() {
         #expect(step(["press": "e1", "keys": ["a"]]) == nil)
         #expect(step([:]) == nil)

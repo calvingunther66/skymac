@@ -92,18 +92,18 @@ extension LiveTests {
         }
 
         @Test func ordinaryWorkNeedsNoQuestionAndNoPointer() async throws {
-            let pointer = CGEvent(source: nil)?.location
-            let front = NSWorkspace.shared.frontmostApplication
-            #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
-            #expect(try await status().contains("count-button"))
-            #expect(!failed(await hands.run(.click(try await center("Count")), in: app, for: request)))
-            #expect(!failed(await hands.run(.type("hello", id: try await id("\"Note\""), replacing: false), in: app, for: request)))
-            #expect(try await lines().contains { $0.contains("= \"hello\"") })
-            #expect(!failed(await hands.run(.type("bye", id: try await id("\"Note\""), replacing: true), in: app, for: request)))
-            #expect(try await lines().contains { $0.contains("= \"bye\"") })
-            #expect(questions.isEmpty)
-            #expect(NSWorkspace.shared.frontmostApplication == front)
-            _ = pointer
+            // OutOfTheWayTests looks at each kind of step alone.
+            try await undisturbed("ordinary work") { () async throws in
+                #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
+                #expect(try await status().contains("count-button"))
+                #expect(!failed(await hands.run(.click(try await center("Count")), in: app, for: request)))
+                #expect(!failed(await hands.run(.type("hello", id: try await id("\"Note\""), replacing: false), in: app, for: request)))
+                // In a second round it comes after the first one's "bye".
+                #expect(try await lines().contains { $0.contains("= \"hello\"") || $0.contains("= \"byehello\"") })
+                #expect(!failed(await hands.run(.type("bye", id: try await id("\"Note\""), replacing: true), in: app, for: request)))
+                #expect(try await lines().contains { $0.contains("= \"bye\"") })
+                #expect(questions.isEmpty)
+            }
         }
 
         @Test func passwordsAreNeitherReadNorTyped() async throws {
