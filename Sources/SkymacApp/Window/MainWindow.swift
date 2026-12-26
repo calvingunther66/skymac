@@ -8,6 +8,8 @@ import SwiftUI
 @Observable
 final class WindowModel {
     private(set) var page = WindowPage.now
+    /// For Screen History: show what is recorded, not the dashboard.
+    static let explains = "explains"
     /// A row of the recorder's settings to scroll to.
     private(set) var target: String?
     /// The rows of Activity that are open.
@@ -55,8 +57,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window forward on a page.
-    func open(_ page: WindowPage) {
-        model.go(page)
+    func open(_ page: WindowPage, target: String? = nil) {
+        model.go(page, target: target)
         RecorderHost.shared.showWindow()
     }
 
@@ -110,10 +112,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window.contentView = host
     }
 
-    /// The views go, and with them their tasks. The details are locked.
+    /// The views go, and with them their tasks. The details are locked. An open sheet keeps the views: it may be
+    /// halfway through setting up the master key.
     private func empty() {
         services.journal.details.lock()
-        guard let window, isFilled else { return }
+        guard let window, isFilled, window.attachedSheet == nil else { return }
         isFilled = false
         let frame = window.frame
         window.contentView = NSView()

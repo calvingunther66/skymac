@@ -50,7 +50,7 @@ struct NowPage: View {
             PageSection(title: "Last requests") {
                 if recent.isEmpty { Text("Nothing yet.").foregroundStyle(.secondary) }
                 ForEach(recent.prefix(5)) { entry in
-                    Button { openEntry(entry) } label: { ActivityRow(entry: entry) }.buttonStyle(.plain)
+                    Button { openEntry(entry) } label: { ActivityRow(entry: entry, saysDay: true) }.buttonStyle(.plain)
                 }
                 if !recent.isEmpty { Button("All Activity") { go(.activity) }.buttonStyle(.link) }
             }

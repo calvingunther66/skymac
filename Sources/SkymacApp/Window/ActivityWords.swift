@@ -72,6 +72,25 @@ enum ActivityWords {
         }.joined(separator: ", ")
     }
 
+    /// One step of the details.
+    static func step(_ kind: String) -> String {
+        switch kind {
+        case "press": "Pressed"
+        case "click": "Clicked"
+        case "type": "Typed"
+        case "keys": "Pressed keys"
+        case "scroll": "Scrolled"
+        case "open": "Opened"
+        default: kind
+        }
+    }
+
+    /// What a shorter length would remove. It names only what there is.
+    static func removal(requests: Int, conversations: Int) -> String {
+        let parts = [(requests, "request"), (conversations, "stored conversation")].filter { $0.0 > 0 }
+        return "This removes \(list(parts.map { count($0.0, $0.1) })) for good."
+    }
+
     static func answer(_ approval: Entry.Approval) -> String {
         let answer =
             switch approval.answer {

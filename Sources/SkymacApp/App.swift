@@ -99,8 +99,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         journal.sessions = SessionFiles.standard(seal: journal.details)
         do { agent = try Agent(journal: journal) } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
-        NotificationCenter.default.addObserver(forName: .skymacSettingsWereReset, object: nil, queue: .main) { [journal = journal] _ in
-            MainActor.assumeIsolated { _ = Task { await journal.settingsWereReset() } }
+        NotificationCenter.default.addObserver(forName: .skymacSettingsWereReset, object: nil, queue: .main) { [weak self, journal = journal] _ in
+            MainActor.assumeIsolated {
+                self?.settings?.wasReset()
+                self?.showIsland()
+                _ = Task { await journal.settingsWereReset() }
+            }
+        }
+        // Delete All Data quits right after. What runs ends first, so that it leaves nothing behind.
+        AppData.delete = { [weak self, journal = journal] in
+            self?.agent?.close()
+            await journal.deleteEverything()
         }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
         statusMenu = StatusMenu(opened: { [weak self] in self?.agent?.teacher.personTurnedHere() }) { [weak self] in self?.choose($0) }
@@ -116,7 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 watch: { [weak self] in self?.choose(.watch) },
                 islandChanged: { [weak self] in self?.showIsland() },
                 isBusy: { [weak self] in self?.agent?.current != nil },
-                resume: { [weak self] in self?.agent?.resume($0) ?? false }))
+                resume: { [weak self] in self?.agent?.resume($0) ?? false },
+                forgot: { [weak self] in await self?.agent?.forgetRemoved() }))
         if let wanted { window?.open(wanted) }
         // At launch, and then once a day.
         Task { [journal = journal] in
@@ -183,8 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A page of skymac's window.
-    func open(_ page: WindowPage) {
-        if let window { window.open(page) } else { wanted = page }
+    func open(_ page: WindowPage, target: String? = nil) {
+        if let window { window.open(page, target: target) } else { wanted = page }
     }
 
     private func showIsland() {
@@ -197,13 +207,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .talk: talk()
         case .stop: agent?.stop()
         // Nothing can be shown while nothing is recorded.
-        case .watch: if !RecorderHost.shared.isRecording || !MemoryTools.usesHistory { open(.history) } else { agent?.watch() }
+        case .watch:
+            if !RecorderHost.shared.isRecording || !MemoryTools.usesHistory { open(.history, target: WindowModel.explains) } else { agent?.watch() }
         case .skills: open(.skills)
         case .timeline: RecorderHost.shared.showTimeline()
         case .search: RecorderHost.shared.showSearch()
         case .dashboard: open(.now)
         case .record: RecorderHost.shared.startRecording()
-        case .history: open(.history)
+        case .history: open(.history, target: WindowModel.explains)
         case .settings: open(.voice)
         case .key: RecorderHost.shared.showKeySettings()
         case .dryRun: dryRun.show()

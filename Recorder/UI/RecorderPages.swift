@@ -50,13 +50,19 @@ private struct HistoryDashboard: View {
     }
 }
 
+/// What the app's side keeps of the person, which Delete All Data removes too. The app sets it.
+@MainActor
+public enum AppData {
+    public static var delete: (() async -> Void)?
+}
+
 public extension Notification.Name {
     /// Reset All removed the stored settings, those of the app's side too.
     static let skymacSettingsWereReset = Notification.Name("skymacSettingsWereReset")
 }
 
 /// The old notifications, as places in skymac's window.
-public enum RecorderRoute: Equatable {
+public enum RecorderRoute: Equatable, Sendable {
     case dashboard, firstSettings, toggleSettings
     case settings(SettingsTab, target: String?)
     case monitor, toggleMonitor

@@ -203,7 +203,7 @@ extension SettingsView {
                 deleteAllData()
             }
         } message: {
-            Text("This will permanently delete all your recordings and data. This action cannot be undone.")
+            Text("This will permanently delete all your recordings, your activity and the conversations skymac stored, earlier ones too. Skills you taught and skymac’s action log stay. This action cannot be undone.")
         }
     }
 

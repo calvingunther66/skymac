@@ -6,6 +6,8 @@ import SwiftUI
 struct DetailAccess {
     var state = DetailLock.State.locked
     var showsFreely = false
+    /// The switch is being turned, and what is kept sealed again.
+    var isTurning = false
     /// Nil unless the lock is open.
     var details: (Journal.Entry) -> Details? = { _ in nil }
     var show: () -> Void = {}
@@ -57,7 +59,7 @@ struct ActivityPage: View {
             Button("Remove and Keep \(ActivityWords.length(days: days))", role: .destructive) { keep(days) }
         } message: { days in
             let lost = losing(days)
-            Text("This removes \(ActivityWords.count(lost.requests, "request")) and \(ActivityWords.count(lost.conversations, "stored conversation")) for good.")
+            Text(ActivityWords.removal(requests: lost.requests, conversations: lost.conversations))
         }
         .confirmationDialog("Remove this conversation?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { id in
             Button("Remove", role: .destructive) { remove(id) }
@@ -88,9 +90,14 @@ struct ActivityPage: View {
                 ForEach(Journal.lengths, id: \.self) { Text(ActivityWords.length(days: $0)).tag($0) }
             }
             .fixedSize()
-            Text("Stored conversations take \(stored.reduce(0) { $0 + $1.bytes }.formatted(.byteCount(style: .file))) on this Mac. They open only on this Mac, and are lost if it is erased. What was sent to Claude is also kept by Anthropic under your account settings, which this does not change.")
+            Text("Stored conversations open only on this Mac, and are lost if it is erased. \(storedSize) What was sent to Claude is also kept by Anthropic under your account settings, which this does not change.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var storedSize: String {
+        let bytes = stored.reduce(0) { $0 + $1.bytes }
+        return bytes == 0 ? "None are stored yet." : "They take \(bytes.formatted(.byteCount(style: .file)))."
     }
 
     @ViewBuilder private var earlier: some View {
@@ -103,7 +110,7 @@ struct ActivityPage: View {
                             Text(conversation.used.formatted(date: .abbreviated, time: .shortened))
                             Text(conversation.bytes.formatted(.byteCount(style: .file))).foregroundStyle(.secondary)
                             Spacer(minLength: 12)
-                            RealClickButton(title: "Continue…", action: { access.resume(conversation.id) }).frame(width: 110, height: 30)
+                            ContinueButton(access: access, id: conversation.id)
                             Button("Remove…") { removing = conversation.id }
                         }
                     }
@@ -182,15 +189,41 @@ struct DetailsSwitch: View {
                 Text("Show Details Without Unlocking")
                     .accessibilityHidden(true)
                 Spacer(minLength: 12)
-                RealClickSwitch(label: "Show Details Without Unlocking", isOn: access.showsFreely, turn: access.turn)
-                    .fixedSize()
+                // An ordinary switch, for the keyboard and VoiceOver too: turning it on asks for Touch ID or the password.
+                Toggle("Show Details Without Unlocking", isOn: Binding(get: { access.showsFreely }, set: { access.turn($0) }))
+                    .toggleStyle(.switch).labelsHidden()
+                    // Turning it off needs no question, so it stays possible when details cannot be read.
+                    .disabled(access.isTurning || access.state == .asking || (access.state == .unavailable && !access.showsFreely))
             }
-            Text(access.showsFreely
-                ? "On: the words of your requests and their steps can be read here without asking. Other programs that run as you could read them too."
-                : "Off: the words of your requests and their steps need Touch ID or your password, each time.")
+            if access.isTurning, access.state != .asking {
+                Text("Sealing the kept details again…").font(.callout).foregroundStyle(.secondary)
+            }
+            Text(explanation)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Claude Code makes its own record of the requests it gets. skymac puts it away only after a conversation is over, and does not control it before that.")
+            Text("Claude Code keeps its own record of your requests. It is not locked until the conversation is over. Then skymac moves it away and seals it.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var explanation: String {
+        if access.state == .unavailable { return "Details can’t be read on this Mac." }
+        return access.showsFreely
+            ? "On: the words of your requests and their steps can be read here without asking. Other programs that run as you could read them too."
+            : "Off: the words of your requests and their steps need Touch ID or your password, each time."
+    }
+}
+
+/// With the switch off, Touch ID or the password follows, so it is an ordinary button, for the keyboard and
+/// VoiceOver too. With it on nothing follows, and only a real click sends an old conversation to Claude again.
+struct ContinueButton: View {
+    let access: DetailAccess
+    let id: UUID
+
+    var body: some View {
+        if access.showsFreely {
+            RealClickButton(title: "Continue…", action: { access.resume(id) }).frame(width: 110, height: 30)
+        } else {
+            Button("Continue…") { access.resume(id) }.disabled(access.isTurning)
         }
     }
 }
@@ -199,11 +232,17 @@ struct DetailsSwitch: View {
 struct ActivityRow: View {
     let entry: Journal.Entry
     var isOpen: Bool?
+    /// Where no heading says which day it is, an earlier one shows its date in place of the time.
+    var saysDay = false
+
+    private var when: Date.FormatStyle {
+        saysDay && !Calendar.current.isDateInToday(entry.started) ? .dateTime.month(.abbreviated).day() : .dateTime.hour().minute()
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let isOpen { Image(systemName: isOpen ? "chevron.down" : "chevron.right").imageScale(.small).frame(width: 10).accessibilityHidden(true) }
-            Text(entry.started, format: .dateTime.hour().minute()).monospacedDigit().foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
+            Text(entry.started, format: when).monospacedDigit().foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     Text(ActivityWords.title(entry)).lineLimit(1).fixedSize()
@@ -241,9 +280,7 @@ private struct ActivityFacts: View {
             if !entry.refusals.isEmpty { fact("Refused", entry.refusals.map(ActivityWords.refusal)) }
             if let model = entry.model, entry.by == .claude { fact("Model", [entry.tokens.map { "\(model), \($0.formatted()) tokens" } ?? model]) }
             details
-            if let id = entry.session, access.continuable.contains(id) {
-                RealClickButton(title: "Continue…", action: { access.resume(id) }).frame(width: 150, height: 30)
-            }
+            if let id = entry.session, access.continuable.contains(id) { ContinueButton(access: access, id: id) }
         }
     }
 
@@ -262,15 +299,20 @@ private struct ActivityFacts: View {
             fact("You asked", [details.words])
             if !details.steps.isEmpty {
                 fact("Each step", details.steps.map { step in
-                    [ActivityWords.steps([step.kind: 1]), step.name.map { "“\($0)”" }, step.app].compactMap(\.self).joined(separator: " · ")
+                    [ActivityWords.step(step.kind), step.name.map { "“\($0)”" }, step.app].compactMap(\.self).joined(separator: " · ")
                 })
             }
+        } else if access.isTurning, access.state != .asking {
+            note("Sealing the kept details again…")
         } else {
             switch access.state {
             case .locked:
-                RealClickButton(title: "Show Details…", action: access.show).frame(width: 150, height: 30)
+                Button("Show Details…", action: access.show)
             case .asking:
                 note("Waiting for Touch ID or your password.")
+            case .open where access.showsFreely && entry.sealed?.key == .locked:
+                // Turning the switch was cut off before it got to this one.
+                note("Still locked. Turn the switch above off to read it with Touch ID or your password.")
             case .open, .unavailable:
                 note("Details can’t be read on this Mac.")
             }

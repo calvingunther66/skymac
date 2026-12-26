@@ -514,10 +514,10 @@ public struct SettingsView: View {
     public var body: some View {
         let _ = UIDiagnostics.render("SettingsView.body")
         settingsBodyBase
-            .onChange(of: requestedTab) { tab in
+            .onChange(of: requestedTab) { _, tab in
                 if isEmbedded, let tab { shellViewModel.selectedTab = tab }
             }
-            .onChange(of: requestedTargetID) { target in
+            .onChange(of: requestedTargetID) { _, target in
                 if isEmbedded, let target { requestNavigation(to: target) }
             }
             .onChange(of: shellViewModel.selectedTab) { newTab in

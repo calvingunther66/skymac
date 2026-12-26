@@ -45,6 +45,10 @@ private func approval(_ answer: Journal.Entry.Approval.Answer) -> Journal.Entry.
         #expect(WindowPage.settings(matching: "Touch ID") == [.activity])
         #expect(WindowPage.settings(matching: "let claude look") == [.claude])
         #expect(WindowPage.settings(matching: "show what skymac is doing") == [.voice])
+        // Words that the recorder's own search knew.
+        for words in ["dark mode", "export", "import", "notification", "frame rate", "quick comment", "startup", "sensitive phrase"] {
+            #expect(!WindowPage.settings(matching: words).isEmpty, "\(words)")
+        }
         #expect(WindowPage.settings(matching: "zebra").isEmpty)
     }
 
@@ -87,6 +91,12 @@ private func approval(_ answer: Journal.Entry.Approval.Answer) -> Journal.Entry.
         #expect(
             ActivityWords.refusal(.init(app: nil, kind: "open", reason: "badAddress"))
                 == "opening · refused because it was not something that can be opened")
+    }
+
+    @Test func singleStepsAndRemovalsInWords() {
+        #expect(ActivityWords.step("press") == "Pressed" && ActivityWords.step("open") == "Opened")
+        #expect(ActivityWords.removal(requests: 8, conversations: 0) == "This removes 8 requests for good.")
+        #expect(ActivityWords.removal(requests: 1, conversations: 2) == "This removes 1 request and 2 stored conversations for good.")
     }
 
     @Test func filters() {
@@ -158,9 +168,10 @@ struct WindowPictureTests {
     @Test func drawsThePages() throws {
         let folder = URL(filePath: try #require(environment["SKYMAC_WINDOW_PICTURES"]))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let first = entry(
+        var first = entry(
             0.1, apps: ["Mail", "Safari"], steps: ["press": 3, "type": 1, "open": 1], refusals: [.init(app: "Mail", kind: "press", reason: "delete")],
             approvals: [approval(.allowed), approval(.timedOut)], skills: ["file-an-expense"])
+        first.session = UUID()
         var entries = [first, entry(2, by: .rule, origin: .typed, apps: ["Notes"], steps: ["open": 1]), entry(26, ending: .noAnswer)]
         for day in 2..<28 { entries.append(entry(Double(day) * 24, by: day % 3 == 0 ? .rule : .claude, origin: .shortcut)) }
         let made = Details(
@@ -170,6 +181,10 @@ struct WindowPictureTests {
         let skill = Skill(
             id: "file-an-expense", summary: "When a receipt has to be filed.", steps: "1. Open the expense page.\n2. Press “New”.",
             file: URL(filePath: "/tmp/SKILL.md"), learned: noon)
+
+        let earlier = [SessionFiles.Kept(id: UUID(), used: noon.addingTimeInterval(-40 * 86_400), bytes: 212_000, isEarlier: true)]
+        let goingOn = DetailAccess(continuable: [first.session!])
+        let sealing = DetailAccess(isTurning: true)
 
         let pages: [(String, AnyView)] = [
             (
@@ -184,6 +199,13 @@ struct WindowPictureTests {
             ("activity-full", AnyView(ActivityPage(entries: entries, now: noon, open: .constant([])))),
             ("activity-locked", AnyView(ActivityPage(entries: entries, now: noon, open: .constant([first.id])))),
             ("activity-shown", AnyView(ActivityPage(entries: entries, access: shown, now: noon, open: .constant([first.id])))),
+            ("activity-continue", AnyView(ActivityPage(entries: [first], access: goingOn, now: noon, open: .constant([first.id]), stored: earlier))),
+            (
+                "activity-continue-on",
+                AnyView(ActivityPage(
+                    entries: [], access: DetailAccess(state: .open, showsFreely: true), now: noon, open: .constant([]), stored: earlier))
+            ),
+            ("activity-sealing", AnyView(ActivityPage(entries: entries, access: sealing, now: noon, open: .constant([first.id])))),
             ("skills", AnyView(SkillsPage(skills: [skill], uses: SkillUse.uses(entries)))),
         ]
         for (name, page) in pages {
@@ -196,9 +218,36 @@ struct WindowPictureTests {
         }
     }
 
+    /// The whole window with its sidebar, at its usual size and its smallest. It is never put on the screen.
+    @Test func drawsTheWindow() async throws {
+        let folder = URL(filePath: try #require(environment["SKYMAC_WINDOW_PICTURES"]))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let journal = Journal(file: nil, details: DetailLock(folder: nil))
+        for hours in [0.1, 2, 26, 50] {
+            journal.add(entry(hours, apps: ["Mail", "Safari"], steps: ["press": 3]), details: Details(words: "made up", steps: []))
+        }
+        // Nothing of the person's is read: no skills, no history, no program.
+        let empty = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString.prefix(8))")
+        let services = WindowServices(journal: journal, skills: SkillStore(empty))
+        for page in [WindowPage.now, .activity] {
+            for size in [NSSize(width: 1040, height: 720), NSSize(width: 760, height: 560)] {
+                for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    let model = WindowModel()
+                    model.go(page)
+                    let view = AnyView(MainView(model: model, services: services))
+                    let picture = try #require(Self.picture(of: view, size: size, NSAppearance(named: appearance)!))
+                    try picture.write(to: folder.appending(path: "window-\(page.id)-\(Int(size.width))-\(look).png"))
+                }
+            }
+        }
+    }
+
+    // Tall, so that an open row is in it.
     private static func picture(of page: AnyView, width: Double, _ appearance: NSAppearance) -> Data? {
-        // Tall, so that an open row is in it.
-        let size = NSSize(width: width, height: 1100)
+        picture(of: page, size: NSSize(width: width, height: 1100), appearance)
+    }
+
+    private static func picture(of page: AnyView, size: NSSize, _ appearance: NSAppearance) -> Data? {
         let host = NSHostingView(rootView: page.frame(width: size.width, height: size.height).background(Color(nsColor: .windowBackgroundColor)))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

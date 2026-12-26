@@ -18,6 +18,8 @@ struct WindowServices {
     var isBusy: () -> Bool = { false }
     /// The next request goes on with that conversation. False while one runs.
     var resume: (UUID) -> Bool = { _ in false }
+    /// Stored conversations were cleared or removed.
+    var forgot: () async -> Void = {}
 }
 
 /// The page that is shown, and only that one, so that nothing runs for the others.
@@ -30,7 +32,7 @@ struct PageHost: View {
         case .now: NowHost(model: model, services: services)
         case .activity: ActivityHost(model: model, services: services)
         case .skills: SkillsHost(services: services)
-        case .history: HistoryHost(history: services.history)
+        case .history: HistoryHost(model: model, history: services.history)
         case .health: RecorderScreen(content: .health)
         case .voice:
             if let settings = services.settings { VoicePage(settings: settings, islandChanged: services.islandChanged) }
@@ -125,14 +127,15 @@ private struct ActivityHost: View {
         ActivityPage(
             entries: journal.entries,
             access: DetailAccess(
-                state: lock.state, showsFreely: lock.showsFreely, details: { lock.details(of: $0) },
-                // Only these and Continue ever ask, and each only for the person's own click.
+                state: lock.state, showsFreely: lock.showsFreely, isTurning: journal.isTurning, details: { lock.details(of: $0) },
+                // Only these and Continue ever ask, and only when the person uses them.
                 show: { Task { _ = await lock.unlock() } }, turn: { on in Task { _ = await journal.setShowsFreely(on) } },
                 continuable: continuable, resume: { resume($0) }),
             clear: {
                 model.openRows = []
                 Task {
                     await journal.clear()
+                    await services.forgot()
                     await look()
                 }
             },
@@ -146,6 +149,7 @@ private struct ActivityHost: View {
             remove: { id in
                 Task {
                     if await journal.sessions?.remove(id) == false { message = "That conversation is in use. Try again in a moment." }
+                    await services.forgot()
                     await look()
                 }
             }
@@ -176,13 +180,15 @@ private struct ActivityHost: View {
 
     /// Unlocks as Show Details does, puts the files back and makes the next request go on there.
     private func resume(_ id: UUID) {
+        // The row says that it is sealing.
+        guard !services.journal.isTurning else { return }
         let busy = "Continue when the running request is done."
         guard !services.isBusy() else {
             message = busy
             return
         }
         Task {
-            guard let sessions = services.journal.sessions, await services.journal.details.unlock() else { return }
+            guard let sessions = services.journal.sessions, await services.journal.details.unlockAnew() else { return }
             switch await sessions.giveBack(id) {
             case .given:
                 message = services.resume(id)
@@ -228,14 +234,17 @@ private struct SkillsHost: View {
 
 /// The recorder's dashboard, or in its place what is recorded and who may read it. Each gets the whole page.
 private struct HistoryHost: View {
+    let model: WindowModel
     let history: History
-    @State private var isExplaining = !RecorderHost.shared.isRecording || !MemoryTools.usesHistory
+    /// What they chose here. Until then the dashboard, unless they asked for History… or Claude may not look.
+    @State private var chosen: Bool?
+    private var isExplaining: Bool { chosen ?? (model.target == WindowModel.explains || !MemoryTools.usesHistory) }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button(isExplaining ? "Show Screen History" : "What Is Recorded…") { isExplaining.toggle() }
+                Button(isExplaining ? "Show Screen History" : "What Is Recorded…") { chosen = !isExplaining }
             }
             .padding(.horizontal, 28).padding(.vertical, 10)
             Divider()
@@ -245,5 +254,6 @@ private struct HistoryHost: View {
                 RecorderScreen(content: .history)
             }
         }
+        .onChange(of: model.target) { chosen = nil }
     }
 }

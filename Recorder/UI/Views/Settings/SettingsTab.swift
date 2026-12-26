@@ -1,7 +1,7 @@
 import SwiftUI
 import RecorderShared
 
-public enum SettingsTab: String, CaseIterable, Identifiable {
+public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case general = "General"
     case capture = "Capture"
     case storage = "Data"

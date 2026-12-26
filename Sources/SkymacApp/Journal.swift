@@ -73,9 +73,11 @@ final class Journal {
     /// Goes up with every clear.
     @ObservationIgnored private var cleared = 0
     @ObservationIgnored private var hasTurnedSessions = false
+    @ObservationIgnored private var hasSwept = false
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private var isLoaded = false
-    @ObservationIgnored private var isTurning = false
+    /// While the switch is being turned, which takes a while with many entries.
+    private(set) var isTurning = false
     @ObservationIgnored private let writing = DispatchQueue(label: "skymac.journal", qos: .utility)
 
     /// `file` nil keeps everything in memory, for tests and pictures.
@@ -90,6 +92,7 @@ final class Journal {
     }
 
     func load() async {
+        if !hasSwept { sweep() }
         if !isLoaded {
             let file = file
             let found = await Task.detached { Self.read(file) }.value
@@ -151,11 +154,18 @@ final class Journal {
         isLoaded = true
         entries = []
         if let file { writing.sync { try? FileManager.default.removeItem(at: file) } }
+        sweep()
         _ = details.keepShowing(false)
         await sessions?.clear()
         await resealSessions(to: .locked, with: nil)
         await forgetUnused(.open)
         await forgetUnused(.locked)
+    }
+
+    /// For Delete All Data: the entries, every stored conversation, the earlier ones too, and the keys.
+    func deleteEverything() async {
+        await sessions?.removeAll()
+        await clear()
     }
 
     /// Turns "Show Details Without Unlocking", and seals what is kept to the other key. Turning it on asks once,
@@ -173,8 +183,11 @@ final class Journal {
             if await reseal(to: .open, with: context) { save() }
             if before == cleared { await resealSessions(to: .open, with: context) }
             // Cleared meanwhile, which turns it off.
-            guard before == cleared else { return false }
-            return details.keepShowing(true)
+            guard before == cleared, details.keepShowing(true) else { return false }
+            // What came in or was put away while that went on was still locked.
+            if await reseal(to: .open, with: context) { save() }
+            if before == cleared { await resealSessions(to: .open, with: context) }
+            return true
         }
         // First the switch, so that what comes in meanwhile is locked.
         _ = details.keepShowing(false)
@@ -184,30 +197,48 @@ final class Journal {
         return true
     }
 
+    /// A crash in the middle of `write` leaves a whole copy beside the file, which nothing else would remove.
+    private func sweep() {
+        hasSwept = true
+        guard let file else { return }
+        let folder = file.deletingLastPathComponent()
+        let left = [".\(file.lastPathComponent).", ".details-"]
+        // Behind any save, so that none is taken from under it.
+        writing.sync {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where left.contains(where: name.hasPrefix) {
+                try? FileManager.default.removeItem(at: folder.appending(path: name))
+            }
+        }
+    }
+
     /// Waits until it is on the disk. For quitting.
     func flush() { writing.sync {} }
 
-    /// Every entry names the key it is sealed to, so a stop halfway leaves all of them readable.
+    /// Every entry names the key it is sealed to, so a stop halfway leaves all of them readable. The Secure Enclave
+    /// takes a few milliseconds for each, so the work is done away from the main actor, some at a time.
     private func reseal(to key: Entry.Sealed.Key, with context: LAContext?) async -> Bool {
         let before = cleared
-        var count = 0
+        var changed = false
         var isChanging = true
         // Entries can come and go while it waits, so it goes over them until a pass changes nothing.
         while isChanging, before == cleared {
             isChanging = false
-            var index = 0
-            while index < entries.count, before == cleared {
-                if let sealed = entries[index].sealed, sealed.key != key, let new = details.reseal(sealed, to: key, with: context) {
-                    entries[index].sealed = new
-                    isChanging = true
-                    count += 1
-                    // It takes the Secure Enclave a moment for each, and the window should not stand still.
-                    if count % 20 == 0 { await Task.yield() }
+            let waiting = entries.compactMap { entry in entry.sealed.flatMap { $0.key == key ? nil : (id: entry.id, sealed: $0) } }
+            guard !waiting.isEmpty, let work = details.resealer(to: key, with: context) else { break }
+            for start in stride(from: 0, to: waiting.count, by: 50) where before == cleared {
+                let some = Array(waiting[start..<min(start + 50, waiting.count)])
+                let old = some.map(\.sealed)
+                let new = await Task.detached(priority: .userInitiated) { work(old) }.value
+                guard before == cleared else { break }
+                let made = Dictionary(zip(some, new).compactMap { one, new in new.map { (one.id, (old: one.sealed, new: $0)) } }) { first, _ in first }
+                for index in entries.indices {
+                    guard let pair = made[entries[index].id], entries[index].sealed == pair.old else { continue }
+                    entries[index].sealed = pair.new
+                    (changed, isChanging) = (true, true)
                 }
-                index += 1
             }
         }
-        return count > 0
+        return changed
     }
 
     private func resealSessions(to key: Entry.Sealed.Key, with context: LAContext?) async {

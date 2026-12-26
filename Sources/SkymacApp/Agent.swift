@@ -149,6 +149,12 @@ final class Agent {
         return true
     }
 
+    /// Forgets a conversation that was cleared or removed, and with it what Claude asked there.
+    func forgetRemoved() async {
+        guard let id = session?.id, await sessions?.isRemoved(id) == true, session?.id == id else { return }
+        (session, asked) = (nil, nil)
+    }
+
     /// Seconds in which a request counts as the answer to Claude's question.
     static let answerTime = 120.0
 
@@ -248,6 +254,7 @@ final class Agent {
     }
 
     private func answer(_ request: String, _ id: String, _ onTool: @escaping @MainActor (String) -> Void) async throws -> Answer {
+        await forgetRemoved()
         // It may have been replaced before it began.
         try hands.check(id)
         // A request soon after the last one goes on with the same conversation.

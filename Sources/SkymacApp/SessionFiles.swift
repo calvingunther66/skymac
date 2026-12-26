@@ -283,6 +283,21 @@ actor SessionFiles {
 
     // MARK: What is kept
 
+    /// Whether it was cleared or removed, so that there is nothing to go on with.
+    func isRemoved(_ session: String) -> Bool {
+        guard let id = Self.plain(session) else { return false }
+        load()
+        return list?.sessions.first { $0.id == id }.map { $0.removed == true } ?? true
+    }
+
+    /// For Delete All Data, after which skymac quits: the earlier ones too, and one whose run was just stopped.
+    func removeAll() {
+        load()
+        alive = [:]
+        for session in list?.sessions ?? [] { if let id = UUID(uuidString: session.id) { remove(id) } }
+        for url in archives() { unlink(url.path) }
+    }
+
     func kept() -> [Kept] {
         load()
         var aside: [String: Int] = [:]
@@ -374,7 +389,8 @@ actor SessionFiles {
     private func load() {
         guard list == nil else { return }
         // What a crash left half written. One of them is a conversation in clear.
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [] where name.hasPrefix(".back-") || name.hasPrefix(".new-") {
+        let left = [".back-", ".new-", ".list.json."]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [] where left.contains(where: name.hasPrefix) {
             unlink(store.appending(path: name).path)
         }
         let decoder = JSONDecoder()

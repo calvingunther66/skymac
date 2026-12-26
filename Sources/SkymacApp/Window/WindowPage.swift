@@ -64,14 +64,14 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .safety: "ask approve card password gate"
         case .permissions: "microphone accessibility screen recording input monitoring allow"
         case .recording:
-            "capture rate interval video quality compression capture on window change capture on mouse click log input events capture mouse position keep frames on mouse movement deduplication recording stopped pause reminder web addresses collect in-page urls"
+            "capture rate interval video quality compression capture on window change capture on mouse click log input events capture mouse position keep frames on mouse movement deduplication recording stopped pause reminder web addresses collect in-page urls frame rate screenshot frequency notification remind me later duplicate frames pointer overlay javascript from apple events"
         case .privacy:
-            "exclude apps automatic private incognito mode redaction redact on browser url or window name redact on keyword scrub secrets and card numbers quick delete permissions master key"
-        case .storage: "retention keep database folder rewind"
+            "exclude apps automatic private incognito mode redaction redact on browser url or window name redact on keyword scrub secrets and card numbers quick delete permissions master key sensitive phrase banned keyword title black frames recent last hour erase"
+        case .storage: "retention keep database folder rewind export import data auto delete storage location path"
         case .power: "battery plugged low power pause ocr text reading priority"
         case .tags: "label"
         case .ai: "openrouter key descriptions indexing"
-        case .general: "theme appearance font show dock icon keyboard shortcuts timeline scroll colored button borders launch at login open at login"
+        case .general: "theme appearance dark light mode font show dock icon keyboard shortcuts global hotkey quick add comment toggle recording open timeline dashboard scroll sensitivity orientation scrubbing animation colored button borders startup start automatically launch at login open at login"
         case .advanced:
             "clear cache show video controls developer show frame card enable frame id search show database schema reset master key reset all settings delete all data"
         }

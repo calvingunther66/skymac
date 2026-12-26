@@ -587,6 +587,7 @@ extension SettingsView {
             // Delete the entire storage directory (respects custom location)
             let storagePath = AppPaths.expandedStorageRoot
             try? FileManager.default.removeItem(atPath: storagePath)
+            await AppData.delete?()
 
             // Quit the app - user will need to restart
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

@@ -92,6 +92,9 @@ final class VoiceSettings {
         }
     }
 
+    /// Reset All removed what was stored.
+    func wasReset() { hotKey = HotKey.standard }
+
     /// General's "Launch at Login" changes it too.
     func readOpensAtLogin() { opensAtLogin = SMAppService.mainApp.status == .enabled }
 

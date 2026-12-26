@@ -188,6 +188,12 @@ final class DetailLock {
         return true
     }
 
+    /// Before a conversation is given back: with the switch off it asks again, also in a visit that is open.
+    func unlockAnew() async -> Bool {
+        if state == .open, !showsFreely { lock() }
+        return await unlock()
+    }
+
     /// Before the switch is turned on. Nil if they said no. What it returns opens locked details, this once.
     func askToShowFreely() async -> LAContext? {
         guard state == .locked || state == .open else { return nil }
@@ -268,6 +274,33 @@ final class DetailLock {
         read(sealed, context).flatMap { try? box($0, key) }
     }
 
+    /// The same as `reseal`, for away from the main actor: many details take the Secure Enclave seconds. Makes the
+    /// target key if it is missing, so only ask with something to reseal. Nil if there can be no such key.
+    func resealer(to key: Journal.Entry.Sealed.Key, with context: LAContext?) -> (@Sendable ([Journal.Entry.Sealed]) -> [Journal.Entry.Sealed?])? {
+        guard let target = try? publicKey(key) else { return nil }
+        let data = [Journal.Entry.Sealed.Key.locked: every(.locked), .open: every(.open)]
+        let keys = keys
+        // LAContext may be used from any thread, and only one batch runs at a time.
+        nonisolated(unsafe) let answer = context
+        return { many in
+            many.map { sealed in
+                let asker: LAContext
+                if sealed.key == .locked {
+                    guard let answer else { return nil }
+                    asker = answer
+                } else {
+                    asker = LAContext()
+                    asker.interactionNotAllowed = true
+                }
+                guard let plain = (data[sealed.key] ?? []).lazy.compactMap({ try? keys.open(sealed.box, secret: sealed.secret, with: $0, context: asker) }).first,
+                      var sender = try? HPKE.Sender(recipientKey: target, ciphersuite: suite, info: info),
+                      let box = try? sender.seal(plain)
+                else { return nil }
+                return Journal.Entry.Sealed(key: key, secret: sender.encapsulatedKey, box: box)
+            }
+        }
+    }
+
     private func box(_ plain: Data, _ key: Journal.Entry.Sealed.Key) throws -> Journal.Entry.Sealed {
         do {
             var sender = try HPKE.Sender(recipientKey: publicKey(key), ciphersuite: suite, info: info)
@@ -291,24 +324,44 @@ final class DetailLock {
             context = LAContext()
             context.interactionNotAllowed = true
         }
-        guard let data = stored(sealed.key) else { return nil }
-        return try? keys.open(sealed.box, secret: sealed.secret, with: data, context: context)
+        return every(sealed.key).lazy.compactMap { try? self.keys.open(sealed.box, secret: sealed.secret, with: $0, context: context) }.first
     }
 
     // MARK: Keys
 
     private static func file(_ key: Journal.Entry.Sealed.Key) -> String { "details-\(key.rawValue).key" }
 
-    private func stored(_ key: Journal.Entry.Sealed.Key) -> Data? {
-        guard let folder else { return memory[key] }
-        return try? Data(contentsOf: folder.appending(path: Self.file(key)))
+    /// The files of one kind of key: the one in use, then those set aside.
+    private func files(_ key: Journal.Entry.Sealed.Key) -> [URL] {
+        guard let folder else { return [] }
+        let name = Self.file(key)
+        let found = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return found.filter { $0 == name || $0.hasPrefix(name + ".old-") }.sorted().map { folder.appending(path: $0) }
     }
 
-    /// The key that is there, or a new one if it is missing or broken.
+    private func every(_ key: Journal.Entry.Sealed.Key) -> [Data] {
+        if folder == nil { return memory[key].map { [$0] } ?? [] }
+        return files(key).compactMap { try? Data(contentsOf: $0) }
+    }
+
+    /// The key that is there, or a new one if it is missing or broken. One that cannot be used is set aside and not
+    /// written over: it may only have failed this once, and then what is sealed to it opens again. One that cannot
+    /// be read is left as it is, and nothing is sealed.
     private func publicKey(_ key: Journal.Entry.Sealed.Key) throws -> P256.KeyAgreement.PublicKey {
-        if let data = stored(key), let found = try? keys.publicKey(data) { return found }
+        guard let folder else {
+            if let data = memory[key], let found = try? keys.publicKey(data) { return found }
+            let new = try keys.make(locked: key == .locked)
+            memory[key] = new.data
+            return new.publicKey
+        }
+        let file = folder.appending(path: Self.file(key))
+        let isThere = FileManager.default.fileExists(atPath: file.path)
+        if isThere, let found = try? keys.publicKey(Data(contentsOf: file)) { return found }
+        // Throws if it is there and cannot be read.
+        if isThere { _ = try Data(contentsOf: file) }
         let new = try keys.make(locked: key == .locked)
-        if let folder { try Journal.write(new.data, to: folder.appending(path: Self.file(key))) } else { memory[key] = new.data }
+        if isThere { try FileManager.default.moveItem(at: file, to: folder.appending(path: "\(Self.file(key)).old-\(UUID().uuidString)")) }
+        try Journal.write(new.data, to: file)
         return new.publicKey
     }
 
@@ -323,12 +376,12 @@ final class DetailLock {
         return true
     }
 
-    func holds(_ key: Journal.Entry.Sealed.Key) -> Bool { stored(key) != nil }
+    func holds(_ key: Journal.Entry.Sealed.Key) -> Bool { !every(key).isEmpty }
 
-    /// Removes a key. Only once nothing is sealed to it: no entry and no kept conversation.
+    /// Removes a key, and those set aside. Only once nothing is sealed to it: no entry and no kept conversation.
     func forget(_ key: Journal.Entry.Sealed.Key) {
         memory[key] = nil
-        if let folder { try? FileManager.default.removeItem(at: folder.appending(path: Self.file(key))) }
+        for file in files(key) { try? FileManager.default.removeItem(at: file) }
     }
 }
 

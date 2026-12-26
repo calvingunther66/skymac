@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import SkymacApp
+@testable import SkymacControl
 
 /// Everything is made up and in a temporary folder. The real ~/.claude is not looked at, and Claude Code is not run.
 @MainActor
@@ -125,6 +126,52 @@ struct SessionFilesTests {
         await files.putAway()
         #expect(!mac.exists(mac.transcript(id)))
         #expect(await files.kept().map(\.id) == [id])
+    }
+
+    /// Ask, clear, ask: the next request begins a new conversation, and does not go on with the cleared one.
+    @Test func aClearedConversationIsNotGoneOnWith() async throws {
+        mac.folders()
+        let program = mac.root.appending(path: "pretend")
+        let resumed = mac.root.appending(path: "resumed")
+        mac.put(
+            """
+            #!/bin/sh
+            cat > /dev/null
+            id=
+            while [ $# -gt 0 ]; do [ "$1" = --resume ] && id=$2; shift; done
+            echo "resume:$id" >> '\(resumed.path)'
+            if [ -z "$id" ]; then id=$(uuidgen | tr A-F a-f); elif [ ! -f '\(mac.project.path)'/$id.jsonl ]; then echo 'No conversation found' >&2; exit 1; fi
+            echo telltale >> '\(mac.project.path)'/$id.jsonl
+            echo '{"type":"result","result":"Done","session_id":"'$id'","is_error":false}'
+            """, at: program)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+        let files = mac.files()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let work = mac.work
+        let agent = try Agent(
+            name: "test", folder: folder, ask: { _ in false }, dismiss: {},
+            brain: { _, _ in ClaudeCode(folder: work, helper: URL(filePath: "/usr/bin/false"), socket: "none", program: program.path) },
+            voice: PretendVoice(), ears: PretendEars().ears)
+        defer { agent.close() }
+        agent.hands.startTap = { true }
+        agent.sessions = files
+        func ask(_ words: String) async throws {
+            agent.ask(words, speaking: false, typed: true)
+            for _ in 0..<500 where agent.current != nil { try await Task.sleep(for: .milliseconds(20)) }
+            try #require(agent.current == nil)
+        }
+        try await ask("remember the tent")
+        try await ask("and its price")
+        await files.clear()
+        await agent.forgetRemoved()
+        try await ask("what was it")
+        // Also when only the next request learns of it.
+        await files.clear()
+        try await ask("once more")
+        let lines = try #require(mac.text(resumed)).split(separator: "\n").map(String.init)
+        #expect(lines.count == 4)
+        #expect(lines.map { $0 == "resume:" } == [true, false, true, true])
     }
 
     @Test func aRestartPicksUpWhatWasLeft() async throws {

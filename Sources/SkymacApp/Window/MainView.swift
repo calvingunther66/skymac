@@ -9,7 +9,7 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 170, ideal: 180, max: 240)
+            sidebar.navigationSplitViewColumnWidth(min: 210, ideal: 215, max: 260)
         } detail: {
             PageHost(model: model, services: services).frame(maxWidth: .infinity, maxHeight: .infinity)
         }

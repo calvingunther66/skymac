@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import LocalAuthentication
+import Synchronization
 import SkymacMemory
 import Testing
 
@@ -297,6 +298,102 @@ import Testing
         #expect(keyFiles.isEmpty)
     }
 
+    @Test func deleteAllDataLeavesNoEntryNoConversationAndNoKey() async throws {
+        let journal = self.journal()
+        let (files, _) = try await conversation(journal, earlier: true)
+        _ = try await conversation(journal, earlier: false)
+        journal.add(entry(), details: secret)
+        await journal.deleteEverything()
+        #expect(journal.entries.isEmpty && !FileManager.default.fileExists(atPath: file.path))
+        #expect(await files.kept().isEmpty)
+        #expect(keyFiles.isEmpty)
+    }
+
+    @Test func aKeyThatFailsOnceIsSetAsideAndStillOpens() async throws {
+        let keys = FlakyKeys()
+        let journal = self.journal(keys: keys)
+        journal.add(entry(), details: secret)
+        keys.failsOnce = true
+        journal.add(entry(), details: secret)
+        let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("details-locked.key") }
+        #expect(kept.count == 2 && kept.contains { $0.hasPrefix("details-locked.key.old-") })
+        #expect(await journal.details.unlock())
+        for entry in journal.entries { #expect(journal.details.details(of: entry) == secret) }
+        journal.details.lock()
+        // Turning the switch takes both along, and Clear Activity removes the old key with the new.
+        #expect(await journal.setShowsFreely(true))
+        #expect(journal.entries.allSatisfy { $0.sealed?.key == .open })
+        await journal.clear()
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.hasPrefix("details-locked.key") })
+    }
+
+    @Test func aKeyThatCannotBeReadIsNotWrittenOver() async throws {
+        let journal = self.journal()
+        journal.add(entry(), details: secret)
+        let key = folder.appending(path: "details-locked.key")
+        let before = try Data(contentsOf: key)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: key.path)
+        journal.add(entry(), details: secret)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: key.path)
+        #expect(journal.entries.count == 2 && journal.entries.count { $0.sealed == nil } == 1)
+        #expect(try Data(contentsOf: key) == before)
+    }
+
+    @Test func halfWrittenCopiesAreRemoved() async throws {
+        let journal = self.journal()
+        journal.add(entry(), details: secret)
+        journal.flush()
+        let left = [".requests.jsonl.\(UUID().uuidString)", ".details-locked.key.\(UUID().uuidString)"].map { folder.appending(path: $0) }
+        for url in left { try Data("left over".utf8).write(to: url) }
+        await self.journal().load()
+        #expect(left.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        for url in left { try Data("left over".utf8).write(to: url) }
+        await journal.clear()
+        #expect(left.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    @Test func whatComesInWhileTheSwitchTurnsOnIsNotLeftLocked() async throws {
+        let journal = self.journal()
+        journal.add(entry(), details: secret)
+        // A conversation, whose resealing is where the request ends.
+        let id = UUID().uuidString.lowercased()
+        let project = folder.appending(path: "claude-home/projects/\(SessionFiles.project(folder.appending(path: "work")))")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try Data("made up".utf8).write(to: project.appending(path: "\(id).jsonl"))
+        let (late, words) = (entry(), secret)
+        let isTurning = Mutex(false)
+        let files = SessionFiles(
+            claude: folder.appending(path: "claude-home"), work: folder.appending(path: "work"), store: folder.appending(path: "sessions"),
+            seal: journal.details,
+            put: { data, url in
+                // The second writing of an archive is the resealing. The main actor waits for it, so it is free.
+                if url.lastPathComponent.hasPrefix(".new-"), isTurning.withLock({ $0 }) {
+                    isTurning.withLock { $0 = false }
+                    DispatchQueue.main.sync { MainActor.assumeIsolated { journal.add(late, details: words) } }
+                }
+                try SessionFiles.write(data, url)
+            })
+        journal.sessions = files
+        await files.putAway()
+        isTurning.withLock { $0 = true }
+        #expect(await journal.setShowsFreely(true))
+        #expect(journal.entries.count == 2 && journal.entries.allSatisfy { $0.sealed?.key == .open })
+    }
+
+    @Test func givingBackAsksAgainWhileTheSwitchIsOff() async throws {
+        let journal = self.journal()
+        #expect(await journal.details.unlock())
+        #expect(await journal.details.unlockAnew())
+        #expect(touch.asked == 2)
+        touch.answer = false
+        #expect(await journal.details.unlockAnew() == false)
+        #expect(journal.details.state == .locked)
+        touch.answer = true
+        #expect(await journal.setShowsFreely(true))
+        #expect(await journal.details.unlockAnew())
+        #expect(touch.asked == 4)
+    }
+
     @Test func leavingWhileTheQuestionIsUpOpensNothing() async throws {
         let journal = self.journal()
         touch.waits = true
@@ -544,6 +641,24 @@ private final class PretendTouch: Authenticator {
         waits = false
         waiting?.resume(returning: yes)
         waiting = nil
+    }
+}
+
+/// Keys that fail to load once, as the Secure Enclave might.
+private final class FlakyKeys: DetailKeys, @unchecked Sendable {
+    private let real = SoftKeys()
+    var failsOnce = false
+    var isAvailable: Bool { true }
+    func make(locked: Bool) throws -> (data: Data, publicKey: P256.KeyAgreement.PublicKey) { try real.make(locked: locked) }
+    func publicKey(_ data: Data) throws -> P256.KeyAgreement.PublicKey {
+        if failsOnce {
+            failsOnce = false
+            throw CocoaError(.fileReadUnknown)
+        }
+        return try real.publicKey(data)
+    }
+    func open(_ box: Data, secret: Data, with data: Data, context: LAContext) throws -> Data {
+        try real.open(box, secret: secret, with: data, context: context)
     }
 }
 
