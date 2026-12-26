@@ -98,6 +98,48 @@ import Testing
         #expect(agent.current == "two")
     }
 
+    /// Finder is only read. Without the permission, that nothing was seen is just as true.
+    @Test func aResultThatIsNotSeenStopsTheBatch() async throws {
+        var events: [Island.Event] = []
+        agent.onIsland = { events.append($0) }
+        let id = try await ask("one")
+        let steps: [[String: Any]] = [["wait": 0.0, "expect": "Xyzzy moved"], ["wait": 0.0]]
+        let reply = await agent.tools.call("act", ["app": "Finder", "steps": steps], for: id)
+        #expect(reply.isError)
+        #expect(reply.text.contains("1. Done: waited. The step was made, but its result was not seen: "))
+        #expect(!reply.text.contains("2. Done") && reply.text.contains("The other steps were not tried."))
+        #expect(reply.text.contains("Now: "))
+        // Something wrong in it is found before the step.
+        let wrong = await agent.tools.call("act", ["app": "Finder", "steps": [["wait": 0.0, "gone": ""]]], for: id)
+        #expect(wrong.isError && !wrong.text.contains("Done"))
+        // A replaced request does not wait for it, and shows nothing.
+        let batch = call("act", ["app": "Finder", "steps": steps], id)
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try await ask("two")
+        let report = await batch.value
+        #expect(report.contains(over) && !report.contains("Now:"))
+        // What it looks for is nobody else's business.
+        #expect(!"\(events)".contains("Xyzzy"))
+        let log = try? String(contentsOf: folder.appending(path: "actions.log"), encoding: .utf8)
+        #expect(log?.contains("Xyzzy") != true)
+    }
+
+    /// The app in front has nothing to do with an app that could not be opened, so it is neither read nor asked for anything.
+    @Test func aFailedOpenLeavesTheAppInFrontAlone() async throws {
+        let id = try await ask("one")
+        for step in [["open": "Xyzzy No Such App"], ["open": 3]] as [[String: Any]] {
+            let reply = await agent.tools.call("act", ["steps": [step]], for: id)
+            #expect(reply.isError && !reply.text.contains("Now:"), "\(reply.text)")
+        }
+    }
+
+    /// Without the permission it says that instead.
+    @Test func saysWhatWasSoBeforeTheStep() async throws {
+        let id = try await ask("one")
+        let reply = await agent.tools.call("act", ["app": "Finder", "steps": [["wait": 0.0, "gone": "Xyzzy moved"]]], for: id)
+        #expect(reply.text.contains("was so before the step too") || reply.isError, "\(reply.text)")
+    }
+
     @Test func aCallFromOutsideBringsItsRequest() async throws {
         let first = try await ask("one")
         #expect(try await callFromOutside([first]).contains("1. Done: waited"))

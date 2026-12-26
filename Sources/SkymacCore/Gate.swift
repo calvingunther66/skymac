@@ -11,17 +11,20 @@ public struct ActionTarget: Equatable, Sendable {
     public var identifier: String?
     /// The words of the dialog or sheet around it.
     public var dialog: String?
+    /// The labels of the groups around it, if one of them could take the click instead. They can add a question, but are not its names.
+    public var around: [String]
     public var isSecure: Bool
     public var isInWebPage: Bool
 
     public init(
-        role: String, names: [String], identifier: String? = nil, dialog: String? = nil,
+        role: String, names: [String], identifier: String? = nil, dialog: String? = nil, around: [String] = [],
         isSecure: Bool = false, isInWebPage: Bool = false
     ) {
         self.role = role
         self.names = names
         self.identifier = identifier
         self.dialog = dialog
+        self.around = around
         self.isSecure = isSecure
         self.isInWebPage = isInWebPage
     }
@@ -126,7 +129,7 @@ public enum Gate {
         if target.isText { return .allow }
         let names = target.names.map(Words.init).filter { !$0.isEmpty }
         let isRow = ["AXRow", "AXCell", "AXStaticText"].contains(target.role)
-        for words in names + [Words(target.identifier ?? "")] {
+        for words in names + [Words(target.identifier ?? "")] + target.around.map(Words.init) {
             // The title of a message is not what a click on it does.
             if isRow, words.count > 4 { continue }
             if let risk = words.risk { return .ask("it may \(risk)") }

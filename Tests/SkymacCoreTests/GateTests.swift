@@ -52,6 +52,15 @@ import Testing
         #expect(asks(Gate.judge(.press, on: target, in: notes)))
     }
 
+    @Test func whatIsAroundOnlyAddsAQuestion() {
+        func text(_ names: [String], around: [String]) -> Verdict { Gate.judge(.press, on: ActionTarget(role: "AXStaticText", names: names, around: around), in: notes) }
+        #expect(text(["Invoice"], around: ["Options"]) == .allow)
+        #expect(asks(text(["Invoice"], around: ["Options", "Delete all"])))
+        // It is no name of its own, and cannot back out of a dialog.
+        #expect(asks(text([], around: ["Options"])))
+        #expect(asks(Gate.judge(.press, on: ActionTarget(role: "AXStaticText", names: ["OK"], dialog: "This cannot be undone.", around: ["Close"]), in: notes)))
+    }
+
     @Test func agreeingToARiskyDialogAsksAndBackingOutDoesNot() {
         let words = "Delete 3 items? This cannot be undone."
         #expect(asks(Gate.judge(.press, on: button("OK", dialog: words), in: notes)))

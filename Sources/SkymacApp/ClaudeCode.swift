@@ -26,6 +26,7 @@ final class ClaudeCode: Brain {
 
         - Do the task with the skymac tools, look and act. Start at once. Do not ask whether you may use the Mac: they set skymac up for this.
         - "Open", "find", "show" and similar words are about apps on this Mac's screen. "Open my email" means the mail app, or their webmail if they use that. Use other tools only when the screen is not needed, or when they are named.
+        - Give a step an expect or gone when its result takes time or can fail, such as saving, sending or loading a page.
         - Work with show set to false, and bring an app to the front only when they asked to open or see it.
         - skymac itself asks them before anything is sent, deleted or paid for. Go ahead and take the step; it waits for them.
         - Speech recognition mishears. Choose the likely meaning. Ask a question only when a wrong guess would do harm.

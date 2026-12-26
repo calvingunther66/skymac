@@ -235,6 +235,42 @@ compared with these numbers.
 
 *Changed:* this stage was to be compared with DeskDive, which was uninstalled on 2026-12-23. The numbers are not recorded yet.
 
+*As built:*
+- **It stays out of the way.** For each kind of step in `SkymacFixture` (press, click by position, type, replace, keys, scroll) a test compares the pointer,
+  the app in front, its focused window and the window on top, before and after. A round in which the person used the Mac is not counted. One exception was
+  found: Tab into a password field opens a small menu there, and that lifts the app's window over the others. A front app that really changes in the middle
+  of a step is not tested, because that would take the person's focus; the tests only tell skymac that its app is in use, and it waits.
+- That test found two faults. On macOS 27.4 Freefall's background clicks by position and scrolls reach the app without a window, so they did nothing and
+  were still reported as done. `Hands.swift` now sends events that name the window. And a list in the background ignores the first click, so a row is selected instead, and the report says so.
+  Any other view that ignores the first click in the background still does nothing, and is still reported as done.
+- A click by position on something unknown was judged by the name of its window. Now a window, a page or a group does not count as its name, so skymac asks. A click
+  on a text inside something that takes a press is judged as a press on that. On a page Chromium does not say what takes a click, so risky labels around the text ask too.
+- **Web pages.** Chromium describes a page only once asked. Google Chrome 159 needs only a question about the app's role, which is a read; `AXManualAccessibility` is
+  refused there and `AXEnhancedUserInterface` is not used. For Electron, skymac sets `AXManualAccessibility` for the app that the running request looks at or works in, and puts it
+  back when the request ends. It stays on if it was on before, if the app does not say, or if the person had the app in front meanwhile: the recorder needs it there to
+  see password fields, and asks only once. This was tested with a stand-in, not with a real Electron app. The last two cases are not tested at all.
+- Keys, clicks by position and typing at the cursor wake the page first. If it cannot be read, what is there counts as unknown.
+- Chrome moves the cursor 9 to 32 ms after it said that it did, so skymac waits for it before it types. **Not tested through `act`:** pressing, typing, scrolling and
+  clicking by position in a Chrome page. The tests for the first two are skipped while another Chrome runs, since skymac refuses a second copy of an app. By hand, in a
+  Chrome of its own in the background, a click by position and setting a field's value worked. Replacing a field's text there is expected to fail and say so: Chrome
+  reports the selection late and ignores text put in its place.
+- A page was there 0.3 s after the first look. One with 5000 paragraphs took 1.2 to 1.5 s with waking and 0.4 s after that, at its top and at its end. What is in view comes first.
+  All of one with 3000, as `gone` and a picture need it, took 1.3 s. If that does not fit into 3 s, `gone` is not confirmed and there is no picture.
+- What the description costs Chrome is not clear yet: nine readings showed 14 to 48 MB more afterwards, and the last three 14 to 45 MB less. Putting it back did not work: turning
+  `AXEnhancedUserInterface` off was refused, and 20 s later the description and the memory were still there.
+- **Each step can say what it expects:** `expect` for a text that should appear, `gone` for one that should not be there. skymac looks for up to 3 s. If it does not come, the
+  batch stops and the report says that the step was made but its result was not seen. What is gone has to be missing twice, in a window that was read in full.
+  If it was so before the step already, the report says that too.
+
+*The fixed tasks.* All of them use `SkymacFixture --rows 300`, started anew each time. It only counts, and holds nobody's data.
+
+| Task, as spoken | Done when | Calls | Tokens | Seconds |
+|---|---|---|---|---|
+| "Press Count three times in the skymac fixture and tell me what it says." | It printed `Pressed count-button` three times | | | |
+| "Write hello into the note, then replace it with bye." | The note is `bye` | | | |
+| "Select message 100 in the list." | The status is `Selected 100` | | | |
+| "Save, and tell me once it is saved." | The status is `Saved`, and Claude said so after that | | | |
+
 ### 3b. Memory and skills
 Added on 2026-12-24. The recorder keeps the screen, its text and, since a fix for stalled lookups, clicks. skymac turns that into three tools:
 `recall`, `learn` and `skill`.
