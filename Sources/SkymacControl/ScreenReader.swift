@@ -16,6 +16,21 @@ public struct Reading: Sendable {
     public var isPageMissing = false
     var hasWindow = false
     var hasPage = false
+    var controls: [Control] = []
+
+    /// What a picture of the window may say more about.
+    struct Control: Sendable {
+        let id: String
+        /// Where it is in `lines`.
+        let line: Int?
+        let role: String
+        let isActionable: Bool
+        let names: [String]
+        let value: String?
+        let frame: CGRect
+        /// It is in the list, takes a press, and its line does not say what it is. A value such as "Red" does, and the 1 of a checkbox does not.
+        var isUnnamed: Bool { names.isEmpty && line != nil && AXNode.pressRoles.contains(role) && value?.contains(where: \.isLetter) != true }
+    }
 }
 
 /// What should be on the screen after a step. It is read there, and kept nowhere else.
@@ -57,6 +72,23 @@ final class ScreenReader {
     private var ids: [Key: String] = [:]
     private var known: [String: Known] = [:]
     private var next = 1
+    /// Which controls the last look found, and in which app.
+    private(set) var latest: (pid: pid_t, controls: [Reading.Control]) = (0, [])
+    /// Words that a picture showed on a control, and that speak of a risk. Only for the running request.
+    private var drawn: [Key: String] = [:]
+
+    /// Nil if its names say so too.
+    func drawn(on node: AXNode, _ target: ActionTarget?) -> String? {
+        guard let text = drawn[Key(node: node)], let target, Gate.risk(drawn: text, on: target.role, named: target.names) != nil else { return nil }
+        return text
+    }
+
+    /// A later reading can miss a word or fail. So one without a risk takes nothing away, or it would remove a question.
+    func keep(_ text: String, on node: AXNode, role: String) {
+        if Gate.risk(drawn: text, on: role, named: []) != nil { drawn[Key(node: node)] = text }
+    }
+
+    func forgetDrawn() { drawn = [:] }
 
     func element(_ id: String) -> Known? { known[id] }
 
@@ -65,6 +97,7 @@ final class ScreenReader {
         let result = await WindowReader.read(app.processIdentifier, limit: limit)
         if known.count > 3000 { (ids, known) = ([:], [:]) }
         var lines: [String] = []
+        var controls: [Reading.Control] = []
         for item in result.items {
             let entry = item.entry
             let key = Key(node: entry.ref)
@@ -74,10 +107,17 @@ final class ScreenReader {
                 next += 1
             }
             known[id] = Known(id: id, node: entry.ref, snapshot: entry.snapshot)
-            if let line = Self.line(id, item) { lines.append(line) }
+            let line = Self.line(id, item)
+            if let line { lines.append(line) }
+            let (frame, words) = (entry.snapshot.frame, Self.words(item))
+            controls.append(Reading.Control(
+                id: id, line: line == nil ? nil : lines.count - 1, role: entry.info.role, isActionable: entry.actionable, names: words?.names ?? [], value: words?.value,
+                frame: CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])))
         }
+        latest = (app.processIdentifier, controls)
         return Reading(
-            lines: lines, isCut: result.isCut, hasHidden: result.hasHidden, isLate: result.isLate, hasWindow: result.hasWindow, hasPage: result.hasPage)
+            lines: lines, isCut: result.isCut, hasHidden: result.hasHidden, isLate: result.isLate, hasWindow: result.hasWindow, hasPage: result.hasPage,
+            controls: controls)
     }
 
     /// The names and values that `read` would show, and the titles of the windows, without ids and kinds of control.
@@ -92,22 +132,23 @@ final class ScreenReader {
     static func glance(_ pid: pid_t, seconds: Double, all: Bool) async -> Sight {
         let result = await WindowReader.read(pid, limit: 1300, seconds: min(seconds, WindowReader.seconds), all: all, longest: .max)
         let titles = await away { AXNode.application(pid: pid).windows.map(\.title) }
-        let texts = result.items.compactMap(words).flatMap { [$0.name, $0.value].compactMap(\.self) }
+        let texts = result.items.compactMap(words).flatMap { [$0.names.first, $0.value].compactMap(\.self) }
         return Sight(texts: titles + texts, isWhole: result.isWhole, hasPage: result.hasPage)
     }
 
     /// What is shown of a control. Of a password field that is never its value.
-    private static func words(_ item: WindowReader.Item) -> (name: String?, value: String?)? {
+    private static func words(_ item: WindowReader.Item) -> (names: [String], value: String?)? {
         guard !item.isRepeated else { return nil }
         let info = item.entry.info
         var names = [info.title, info.label, info.placeholder, info.help].compactMap(\.self).filter { !$0.isEmpty }
         if names.isEmpty, !item.inside.isEmpty { names = [item.inside.joined(separator: " ")] }
         let value = info.role == "AXSecureTextField" ? nil : info.value.flatMap { $0.isEmpty || names.contains($0) ? nil : $0 }
-        return (names.first, value)
+        return (names, value)
     }
 
     private static func line(_ id: String, _ item: WindowReader.Item) -> String? {
-        guard let (name, value) = words(item) else { return nil }
+        guard let (names, value) = words(item) else { return nil }
+        let name = names.first
         let info = item.entry.info
         guard item.entry.actionable || value != nil || name != nil else { return nil }
         let role = info.role.replacingOccurrences(of: "AX", with: "").lowercased()
@@ -128,8 +169,7 @@ final class ScreenReader {
 
     /// Read again at the moment of use, with the text inside it and around it.
     static func target(_ node: AXNode) -> ActionTarget {
-        var names = own(node)
-        if names.isEmpty, !node.isText { names = inner(node) }
+        let names = names(of: node)
         var dialog: String?
         var around: [String] = []
         let ownRole = node.role
@@ -159,7 +199,13 @@ final class ScreenReader {
             isSecure: node.isSecure, isInWebPage: web)
     }
 
-    private static func own(_ node: AXNode) -> [String] {
+    /// What a person can call it.
+    nonisolated static func names(of node: AXNode) -> [String] {
+        let names = own(node)
+        return names.isEmpty && !node.isText ? inner(node) : names
+    }
+
+    nonisolated private static func own(_ node: AXNode) -> [String] {
         var names = [node.title, node.label, node.string("AXPlaceholderValue") ?? "", node.string("AXHelp") ?? ""]
         if node.role == "AXStaticText" { names.append(node.value ?? "") }
         // Many fields are named by a separate label.
@@ -170,12 +216,12 @@ final class ScreenReader {
         return names.filter { !$0.isEmpty }
     }
 
-    private static func inner(_ node: AXNode) -> [String] {
+    nonisolated private static func inner(_ node: AXNode) -> [String] {
         let words = texts(in: node, nodes: 40).prefix(6).joined(separator: " ")
         return words.isEmpty ? [] : [words]
     }
 
-    private static func texts(in node: AXNode, nodes: Int) -> [String] {
+    nonisolated private static func texts(in node: AXNode, nodes: Int) -> [String] {
         var queue = node.children
         var found: [String] = []
         var left = nodes

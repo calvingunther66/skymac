@@ -72,9 +72,14 @@ public enum Verdict: Equatable, Sendable {
 public enum Gate {
     /// `knowsHistory`: the brain has read the screen history in this conversation. A web page
     /// could have told it to pass that on, so text that goes to the web asks first.
-    public static func judge(_ action: Action, on target: ActionTarget?, in app: AppContext, knowsHistory: Bool = false) -> Verdict {
+    /// `drawn`: what was read on the control in a picture, if there was one. It can turn a yes into a question, and does nothing else.
+    public static func judge(_ action: Action, on target: ActionTarget?, in app: AppContext, knowsHistory: Bool = false, drawn: String? = nil) -> Verdict {
         let verdict = judge(action, target, app)
-        guard knowsHistory, verdict == .allow else { return verdict }
+        guard verdict == .allow else { return verdict }
+        if let drawn, let target, presses(action), let risk = risk(drawn: drawn, on: target.role, named: target.names) {
+            return .ask("what is drawn on it says that it may \(risk), and its name does not")
+        }
+        guard knowsHistory else { return verdict }
         switch action {
         case .open(let what) where carriesText(what): return .ask("the address could carry something from your screen history")
         case .type where target?.isInWebPage == true: return .ask("it types into a web page after reading your screen history")
@@ -116,6 +121,27 @@ public enum Gate {
         return systemPrompts.contains(id) || secrets.contains { id.hasPrefix($0) }
     }
 
+    // MARK: What is drawn
+
+    /// Whether the app itself says what it is. What was read in a picture never counts.
+    public static func hasName(_ target: ActionTarget?) -> Bool { target?.names.contains { !Words($0).isEmpty } ?? false }
+
+    /// What a control may do by the words drawn on it, if its own names do not say so.
+    public static func risk(drawn: String, on role: String, named names: [String]) -> String? {
+        let drawn = Words(drawn)
+        if isText(role) || isRow(role) && drawn.count > 4 { return nil }
+        return drawn.risk(beyond: names.map(Words.init))
+    }
+
+    /// Return and Space press what has the focus.
+    private static func presses(_ action: Action) -> Bool {
+        switch action {
+        case .press: true
+        case .keys(let keys): keys.contains { ["return", "enter", "space"].contains($0.lowercased()) }
+        default: false
+        }
+    }
+
     // MARK: Pressing
 
     /// The keys of Apple's Calculator, not its history.
@@ -124,11 +150,14 @@ public enum Gate {
             && target.names.allSatisfy { ["all clear", "clear", "clear entry", "delete", "ac", "c"].contains($0.lowercased()) }
     }
 
+    private static func isRow(_ role: String) -> Bool { ["AXRow", "AXCell", "AXStaticText"].contains(role) }
+    private static func isText(_ role: String) -> Bool { ActionTarget(role: role, names: []).isText }
+
     private static func press(_ target: ActionTarget?) -> Verdict {
         guard let target else { return .ask("skymac cannot tell what is there") }
         if target.isText { return .allow }
         let names = target.names.map(Words.init).filter { !$0.isEmpty }
-        let isRow = ["AXRow", "AXCell", "AXStaticText"].contains(target.role)
+        let isRow = isRow(target.role)
         for words in names + [Words(target.identifier ?? "")] + target.around.map(Words.init) {
             // The title of a message is not what a click on it does.
             if isRow, words.count > 4 { continue }
@@ -300,6 +329,13 @@ struct Words {
     var risk: String? {
         for (what, words, phrases) in Self.risks where containsAny(words) || has(phrases) { return what }
         return nil
+    }
+    /// The same, but only a kind of risk that none of these names speaks of.
+    func risk(beyond names: [Words]) -> String? {
+        Self.risks.first { _, words, phrases in
+            func speaks(_ text: Words) -> Bool { text.containsAny(words) || text.has(phrases) }
+            return speaks(self) && !names.contains(where: speaks)
+        }?.0
     }
     var warns: Bool { has(["cannot be undone", "cant be undone", "permanently", "are you sure", "unsaved", "will be lost"]) }
     var backsOut: Bool { has(["cancel", "dont allow", "not now", "keep", "go back", "no", "close", "dismiss", "later", "abbrechen", "cancelar", "annuler"]) }

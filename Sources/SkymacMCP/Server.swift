@@ -80,7 +80,7 @@ public final class MCPServer {
     private static let tools: [[String: Any]] = {
         let json = #"""
             [{"name":"look","title":"Look at an app","annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true},
-            "description":"List the controls and text of an app's windows on this Mac, or of the app in front. Also says which apps are running. Password fields are never read.",
+            "description":"List the controls and text of an app's windows on this Mac, or of the app in front. Also says which apps are running. Password fields are never read. Where a control has no name, it can say which words the picture shows on it. skymac reads those itself, so a letter can be wrong, and it still asks the person before such a control is pressed.",
             "inputSchema":{"type":"object","additionalProperties":false,"properties":{
             "app":{"type":"string","description":"The app's name, such as Mail. Leave out for the app in front."},
             "picture":{"type":"boolean","description":"Also return a picture of the window. Costs much more than the list."},

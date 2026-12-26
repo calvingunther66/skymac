@@ -48,11 +48,12 @@ final class MacTools: ToolHost {
         guard let app = hands.app(named: name) else {
             return ToolReply("\(name ?? "That app") is not running. Open it with act. \(running)", isError: true)
         }
-        var reply = await show(app, limit: arguments["limit"] as? Int ?? 150, for: request)
+        let wantsPicture = arguments["picture"] as? Bool == true
+        var reply = await show(app, limit: arguments["limit"] as? Int ?? 150, for: request, reads: !wantsPicture)
         if name == nil { reply.text += "\n" + running }
-        if !reply.isError, arguments["picture"] as? Bool == true {
+        if !reply.isError, wantsPicture {
             do {
-                let picture = try await hands.picture(of: app)
+                let picture = try await hands.picture(of: app, for: request)
                 pictures[app.processIdentifier] = picture.frame
                 reply.jpeg = picture.jpeg
             } catch { reply.text += "\n\(error.localizedDescription)" }
@@ -60,10 +61,12 @@ final class MacTools: ToolHost {
         return reply
     }
 
-    private func show(_ app: NSRunningApplication, limit: Int = 150, for request: String?) async -> ToolReply {
+    /// `reads`: controls without a name get the words that a picture shows on them. Only for a look: after each step it would take too long.
+    private func show(_ app: NSRunningApplication, limit: Int = 150, for request: String?, reads: Bool = false) async -> ToolReply {
         let name = app.localizedName ?? "App"
         do {
-            let reading = try await hands.look(at: app, limit: limit, for: request)
+            var reading = try await hands.look(at: app, limit: limit, for: request)
+            if reads { reading = await hands.readUnnamed(in: reading, of: app, for: request) }
             let titles = await hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
             var text = "\(name)\(app.isActive ? " (in front)" : ""). Windows: \(titles.isEmpty ? "none on this desktop" : titles).\n"
             text += reading.lines.isEmpty ? "No controls to list." : reading.lines.joined(separator: "\n")

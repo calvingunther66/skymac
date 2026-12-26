@@ -93,6 +93,16 @@ struct CardView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if let drawn = question.drawn {
+                // From the screen, so it stands apart from skymac's own words.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Read from the picture \(drawn.isAround ? "around that place" : "of it"). A letter can be wrong.")
+                        .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
+                    Text(verbatim: "“\(drawn.text)”").font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+            }
             if let detail = question.detail {
                 ScrollView {
                     Text(verbatim: detail).font(.system(size: 13)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12)

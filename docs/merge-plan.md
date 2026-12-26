@@ -223,9 +223,13 @@ names the button, its id or its position, and no code path reaches the hands wit
 
 *As built:* `Hands.swift` holds the only executor that can act, and its one entry point asks the gate every time. A
 click by position is turned into the control under it, which is then judged and pressed. If that has no name,
-skymac asks; it does not read the screen with OCR yet. System Settings, password managers, macOS prompts, Claude
+skymac asks. The card then shows which words the picture has there, read with Apple's Vision on this Mac (see stage 3). System Settings, password managers, macOS prompts, Claude
 and skymac itself are off limits. A password field is never typed into, even with a yes. Work in an app waits
 while the person uses that same app. A second running copy of an app under the same name is refused.
+
+*Decided:* what is read in a picture may add a question and never removes one. This is stricter than rule 3 above: a control without a name asks
+whatever was read on it. Such words are no name, back out of no dialog, and turn no refusal into a question. The rule is in `Gate.judge`, and a test
+compares every verdict with and without them.
 
 ### 3. Claude works the Mac
 The MCP server and `connect`. `look` and single-step `act` first, then steps in one call.
@@ -261,6 +265,27 @@ compared with these numbers.
 - **Each step can say what it expects:** `expect` for a text that should appear, `gone` for one that should not be there. skymac looks for up to 3 s. If it does not come, the
   batch stops and the report says that the step was made but its result was not seen. What is gone has to be missing twice, in a window that was read in full.
   If it was so before the step already, the report says that too.
+- **Controls without a name are read from the picture**, with Apple's Vision, on this Mac. The card shows the words drawn on the control, or around the place, as a
+  quotation in a box of its own. `look` adds them to at most 20 unnamed controls, marked as read from the picture, and takes no picture if there are none.
+  A control that only a label beside it or a picture inside names is listed with that name, as the gate counts it too. An ordinary press takes no picture either.
+- If a look had a picture, a control whose name does not say that it is drawn as "Delete" asks, until the request ends. A later reading that finds nothing, finds another word or
+  fails does not take that question away, and neither does a yes. So one that has really changed meanwhile can ask once too often.
+- The picture is of that app's window only, goes through the same password masking as the ones for Claude, and stays in memory. If the masking refuses, nothing is
+  read. The words go to the card and, from a look, to Claude. They are not in the log, on the island or in the answer to a step.
+- After a yes the place is read again. A letter more or less in a word of four letters or more is no change. Another word is one, and so is another number, also if only its point,
+  comma or minus differs. Then nothing is pressed. If it cannot be read the second time, the step goes on as it did before there were pictures. A control with a name was only asked
+  about for the risk drawn on it, so for that one only another risk is a change.
+- Around a place the card shows all words, but the yes is for those at the place itself and next to them on their line. A clock beside it may go on. A new risk beside it is a change.
+- **What it costs**, measured in test programs and not in skymac itself, where the recorder uses the same model: the question came 0.41 to 0.54 s after the step was asked for.
+  0.35 s of that is the wait for the password check. A look took 0.45 to 0.52 s longer. The recognition alone took 0.01 to 0.02 s for a button and 0.13 to 0.16 s for a window
+  of 2560 x 1600. The first use in a program took 30 to 37 MB. With that large window it rose to 135 MB at most, of which 50 to 60 MB were still there 12 to 42 s later.
+- The first use after a new build took 33 to 39 s, because macOS prepares the model for each program anew. Later starts took 0.06 to 0.3 s. skymac waits 1 s at most, asks without the
+  words, and lets macOS finish. It does this with an image of its own, so no picture of the screen is held meanwhile.
+- If a look gets no words in time, or the picture is refused, it has cost up to 1 s. Later looks at that app do not try again until the next request. A long page, or a window
+  with more than 1300 controls, is expected to end that way. This was tested with a stand-in for a slow picture, not with such a page.
+- If Vision hangs for good, there are no more words until skymac is started again, and the picture it was reading stays in memory. Nothing says so. The questions are asked all the same.
+- Without Screen Recording permission all is as before, and Vision is not loaded. That was tested with a stand-in for the refusal. **Not tested:** other apps than `SkymacFixture`, web pages, sheets and open menus, and
+  other scripts than Latin. If two windows of an app have the same place and size, nothing is read, since it is not clear which one is meant. That is not tested either.
 
 *The fixed tasks.* All of them use `SkymacFixture --rows 300`, started anew each time. It only counts, and holds nobody's data.
 
