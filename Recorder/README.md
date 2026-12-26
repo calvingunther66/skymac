@@ -8,6 +8,7 @@ Skymac app: `RecorderHost` (`UI/RecorderHost.swift`) starts and stops it, and `S
 |---|---|---|
 | `Capture` | `RecorderCapture` | Pictures of the screen, window and page names, [clicks and keys](Capture/Input/AGENTS.md) |
 | `Processing` | `RecorderProcessing` | Text recognition, redaction, the queue, optional AI descriptions |
+| `Read`, `ReadHelper` | `RecorderRead`, `skymac-read` | The text recognition call, and the helper process that makes it for the queue |
 | `Storage` | `RecorderStorage` | Video files, recovery after a crash |
 | `Database` | `RecorderDatabase` | SQLite tables and their migrations |
 | `Search` | `RecorderSearch` | Words, meaning, questions |
@@ -19,6 +20,11 @@ Skymac app: `RecorderHost` (`UI/RecorderHost.swift`) starts and stops it, and `S
 | `CommandLine` | `skymac-history` | Search, indexing and export from a terminal |
 | `ScreenImage` | `ScreenImage` | Screenshot calls that the macOS 27 SDK no longer declares |
 | `Vendors` | `CLlama`, `CWhisper` | llama.cpp and whisper.cpp, built in advance |
+
+## When it works
+
+New screens are read at once. Screens that are more than 10 minutes behind, and the activity labels, wait until the Mac is on power or has been
+left alone for 5 minutes, and never run in Low Power Mode, when hot, short of memory or low on battery. The dashboard's system monitor says so.
 
 ## Rules
 

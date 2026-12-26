@@ -19,7 +19,7 @@ final class UIDiagnostics: @unchecked Sendable {
     static let shared = UIDiagnostics()
     static let defaultsKey = "RecorderUIDiagnostics"
     static let environmentKey = "SKYMAC_UI_DIAGNOSTICS"
-    static let traceURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Skymac/ui-trace.jsonl")
+    static let traceURL = URL(fileURLWithPath: Log.logDirectory + "/ui-trace.jsonl")
 
     static let isEnabled: Bool = {
         if ProcessInfo.processInfo.environment[environmentKey] == "1" { return true }

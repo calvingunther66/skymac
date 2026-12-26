@@ -416,7 +416,8 @@ public class DashboardViewModel: ObservableObject {
             lastOCRProgressTotalProcessed = stats.totalProcessed
             lastOCRProgressChangedAt = now
         }
-        let isStalled = stats.ocrQueueDepth > 0
+        // Old screens that wait for power are not a stall.
+        let isStalled = stats.ocrQueueDepth > stats.heldCount
             && !ocrIsPaused
             && now.timeIntervalSince(lastOCRProgressChangedAt) >= Self.ocrStallThreshold
 

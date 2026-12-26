@@ -68,7 +68,14 @@ public enum Log {
     // MARK: - Log File (for fast feedback diagnostics)
 
     /// Path to the log file - persists across crashes
-    public static let logFilePath = NSHomeDirectory() + "/Library/Logs/Skymac/skymac.log"
+    public static let logFilePath = logDirectory + "/skymac.log"
+    /// Under tests a folder of its own: they once filled the real log and rotated the evidence away.
+    public static let logDirectory: String = {
+        let process = ProcessInfo.processInfo.processName
+        let testing = process == "xctest" || process == "swiftpm-testing-helper" || NSClassFromString("XCTestCase") != nil
+        return testing
+            ? NSTemporaryDirectory() + "skymac-test-logs-\(getpid())" : NSHomeDirectory() + "/Library/Logs/Skymac"
+    }()
     /// Get recent logs from the log file (fast file read, no OSLogStore)
     public static func getRecentLogs(maxCount: Int = 200) -> [String] {
         LogFile.shared.readLastLines(count: maxCount)
@@ -457,9 +464,7 @@ private final class LatencyRecorder: @unchecked Sendable {
 /// messages that must survive the process dying right after.
 final class LogFile: @unchecked Sendable {
     static let shared: LogFile = {
-        let file = LogFile(
-            fileURL: URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Skymac/skymac.log")
-        )
+        let file = LogFile(fileURL: URL(fileURLWithPath: Log.logFilePath))
         atexit { LogFile.shared.flush() }
         return file
     }()
@@ -499,6 +504,11 @@ final class LogFile: @unchecked Sendable {
     }
 
     private func writeOnQueue(_ entry: String) {
+        // Moved or deleted by someone else: write to the path again, not to a file nobody can find.
+        if let handle = fileHandle, !isStillAtPath(handle) {
+            try? handle.close()
+            fileHandle = nil
+        }
         if let handle = fileHandle, (try? handle.offset()) ?? 0 > maxFileSize {
             rotateLog()
         }
@@ -508,12 +518,20 @@ final class LogFile: @unchecked Sendable {
         try? fileHandle?.write(contentsOf: Data((entry + "\n").utf8))
     }
 
+    private func isStillAtPath(_ handle: FileHandle) -> Bool {
+        var named = stat(), open = stat()
+        return stat(fileURL.path, &named) == 0 && fstat(handle.fileDescriptor, &open) == 0
+            && named.st_ino == open.st_ino && named.st_dev == open.st_dev
+    }
+
     private func openHandle() {
         if !FileManager.default.fileExists(atPath: fileURL.path) {
+            try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: fileURL.path, contents: nil, attributes: nil)
         }
         fileHandle = try? FileHandle(forWritingTo: fileURL)
         _ = try? fileHandle?.seekToEnd()
+        if fileURL.path == Log.logFilePath, let fileHandle { CrashSignalHandler.follow(fileHandle.fileDescriptor) }
     }
 
     private func rotateLog() {
@@ -2193,6 +2211,11 @@ public enum CrashSignalHandler {
 
         let sigNames = handledSignals.map { Self.sigName($0) }.joined(separator: ", ")
         Log.info("[CrashSignalHandler] Installed handlers for: \(sigNames). Breadcrumbs → \(path)", category: .app)
+    }
+
+    /// The log was opened anew: breadcrumbs go to the same file.
+    static func follow(_ descriptor: Int32) {
+        if logFD >= 0 { dup2(descriptor, logFD) }
     }
 
     /// Uninstall all handlers (restore `SIG_DFL`). Rarely needed; mainly for testing.
