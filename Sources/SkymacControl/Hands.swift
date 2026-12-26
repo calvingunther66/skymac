@@ -30,6 +30,16 @@ public struct Question: Equatable, Sendable {
     }
 }
 
+/// A step, in words for the person. What is typed and which keys are pressed stay out of it.
+public struct StepNote: Equatable, Sendable {
+    public enum Kind: Sendable { case press, click, type, keys, scroll, open }
+    public let kind: Kind
+    /// The control's own label. Nil if its words can be content.
+    public let name: String?
+    /// For `open`: what is opened.
+    public let app: String
+}
+
 public enum StepResult: Equatable, Sendable {
     case done(String)
     /// Refused, declined, stopped or failed, with what to do next.
@@ -61,6 +71,8 @@ public final class Hands {
     public var onStop: () -> Void = {}
     /// Just before a press or typing: where, on what and in which app. For the pointer that shows it.
     public var onAim: @MainActor (CGRect, String, pid_t) async -> Void = { _, _, _ in }
+    /// A step that may go ahead begins, and later ends: request, step, whether it is over. It only reports.
+    public var onStep: @MainActor (String, StepNote, Bool) -> Void = { _, _, _ in }
     /// The brain has read the screen history in this conversation. See `Gate.judge`.
     public var knowsHistory = false
 
@@ -161,6 +173,8 @@ public final class Hands {
         /// For the card and the log. Typed text is not in the log.
         let says: String
         var frame: CGRect?
+        /// For the island.
+        var label: String?
         let perform: @MainActor () -> ExecOutcome
     }
 
@@ -189,6 +203,9 @@ public final class Hands {
         let context = Self.context(app)
         if let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, for: request) { return refusal }
         if let busy = try await waitForPerson(in: app, for: request) { return busy }
+        let note = Self.note(step, resolved.label, context)
+        onStep(request ?? "", note, false)
+        defer { onStep(request ?? "", note, true) }
         if let frame = resolved.frame { await onAim(frame, Self.name(resolved.target), app.processIdentifier) }
 
         // The person took time to answer, or typed: it must still be the same thing.
@@ -262,7 +279,7 @@ public final class Hands {
             guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
             let target = ScreenReader.target(node)
             let shown = text.count > 200 ? text.prefix(200) + "…" : text
-            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot)) { [executor] in
+            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name)) { [executor] in
                 let mapping = Self.mapping(snapshot)
                 if replacing {
                     let focus = executor.executeElement(.focusElement(n: 1), node: node, expected: snapshot, mapping: mapping)
@@ -295,7 +312,7 @@ public final class Hands {
 
     private func press(_ node: AXNode, _ snapshot: ElementSnapshot) -> Resolved {
         let target = ScreenReader.target(node)
-        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot)) { [executor] in
+        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name)) { [executor] in
             executor.executeElement(.pressElement(n: 1), node: node, expected: snapshot, mapping: Self.mapping(snapshot))
         }
     }
@@ -326,6 +343,29 @@ public final class Hands {
         return ScreenReader.pixels(of: Displays.containing(middle) ?? Displays.main)
     }
 
+    /// Not the words of a row, a link or anything that is named by the text inside it: those can be a
+    /// message, or what was just typed into a search.
+    static func label(_ target: ActionTarget, _ snapshotName: String) -> String? {
+        guard let name = target.names.first else { return nil }
+        if target.isText { return name }
+        // Its title and its label come first there.
+        let own = snapshotName.split(separator: "\u{1F}", omittingEmptySubsequences: false).prefix(2)
+        return target.role != "AXLink" && AXNode.pressRoles.contains(target.role) && own.contains { $0 == name } ? name : nil
+    }
+
+    private static func note(_ step: Step, _ label: String?, _ app: AppContext) -> StepNote {
+        let kind: StepNote.Kind =
+            switch step {
+            case .press: .press
+            case .click: .click
+            case .type: .type
+            case .keys: .keys
+            case .scroll, .wait: .scroll
+            case .open: .open
+            }
+        return StepNote(kind: kind, name: label, app: app.name)
+    }
+
     private static func name(_ target: ActionTarget?) -> String {
         guard let name = target?.names.first else { return "something without a name" }
         return "“\(name.count > 80 ? name.prefix(80) + "…" : name)”"
@@ -341,8 +381,26 @@ public final class Hands {
         if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) { return .failed("not allowed: \(why).") }
         executor.mode = show ? .drive : .background
         defer { executor.mode = .background }
+        let note = StepNote(kind: .open, name: nil, app: place(what))
+        onStep(request ?? "", note, false)
+        defer { onStep(request ?? "", note, true) }
+        // Nothing may come between this and the step.
         try check(request)
         return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
+    }
+
+    /// The site of an address, or an app or folder that is there. Anything else can hold words that
+    /// were typed or searched for.
+    func place(_ what: String) -> String {
+        let text = what.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parts = URLComponents(string: text), parts.scheme != nil, let host = parts.host, !host.isEmpty { return host }
+        if text.contains(":") { return "a link" }
+        // As the executor will look it up.
+        return switch executor.resolveOpen(text) {
+        case .app(let path): URL(filePath: path).deletingPathExtension().lastPathComponent
+        case .folder(let path): URL(filePath: path).lastPathComponent
+        case .link, nil: "something"
+        }
     }
 
     // MARK: The person comes first

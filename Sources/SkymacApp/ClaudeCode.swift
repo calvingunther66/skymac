@@ -60,6 +60,8 @@ final class ClaudeCode: Brain {
     /// add 250,000 tokens to every request. Its tools are only described when searched for.
     static let hub = "https://agentpages.work/mcp"
 
+    let place = "Claude"
+
     /// The latest run's. An older one may still be ending.
     private var child: Child?
     private let program: String?

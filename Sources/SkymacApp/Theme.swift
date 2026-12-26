@@ -81,7 +81,25 @@ struct SkyCells {
         }
     }
 
+    var colors: [Color] { paths.map(\.color) }
+
     func draw(in context: GraphicsContext) {
         for (color, path) in paths { context.fill(path, with: .color(color)) }
+    }
+
+    /// `side` and the size of a cell in pixels.
+    func image(side: Int) -> CGImage {
+        let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setShouldAntialias(false)
+        // Rows count from the top here, and from the bottom there.
+        context.concatenate(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGFloat(side)))
+        for (color, path) in paths {
+            context.setFillColor(NSColor(color).cgColor)
+            context.addPath(path.cgPath)
+            context.fillPath()
+        }
+        return context.makeImage()!
     }
 }

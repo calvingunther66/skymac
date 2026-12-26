@@ -11,6 +11,8 @@ final class MacTools: ToolHost {
     private var pictures: [pid_t: CGRect] = [:]
     /// Calls run one after another, even from two chats.
     private var last: Task<Void, Never>?
+    /// A tool of the request that runs begins, and nil when it has ended. It only reports.
+    var onCall: (String, Island.Tool?) -> Void = { _, _ in }
 
     init(_ hands: Hands, _ memory: MemoryTools) { (self.hands, self.memory) = (hands, memory) }
 
@@ -24,6 +26,8 @@ final class MacTools: ToolHost {
         do {
             // It may have been replaced while it waited for its turn.
             try hands.check(request)
+            onCall(request ?? "", Island.Tool(tool, arguments))
+            defer { onCall(request ?? "", nil) }
             switch tool {
             case "look":
                 let reply = await look(arguments)
