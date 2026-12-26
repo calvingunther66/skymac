@@ -64,6 +64,7 @@ Contrast is on paper / on card (WCAG 2, computed). Paper is `#F3F2FD` and `#100D
 | Listening | Orange | Three bars | With the voice |
 | Thinking | Violet, blue and lilac | | A wave, every 0.12 s |
 | Remembering | Blue | Double arrow, back in time | No |
+| Speaking | Violet and blue | Sound mark | No |
 | Acting | Orange | | Glides to the control, then a ring on the press |
 | Waiting for your yes | Orange | Question mark | No. It holds still, on the control it wants |
 | Watching, while you teach | White, violet rim | Orange dot, as on a camera | The dot blinks; follows your pointer |
@@ -92,6 +93,7 @@ The Swift is in `../Sources/SkymacApp`: `Theme.swift`, `SkyCursor.swift`, `SkySh
 |---|---|---|
 | `SkyCursor(state:cell:level:)` | Voice panel at 3, where its bars follow the voice; approval card at 3; the pointer over a control at 2 | `LevelBars` in the voice panel |
 | `SkyShimmer(isActive:)` | Under the status line while the speech model downloads | |
+| `IslandView` | The pill below the menu bar while something happens, with the cursor at 2. It has the quiet edge, opens under the pointer, and never asks | |
 | `.skyCard(.asking)` | Approval card. Keep `RealButton` as it is | `.voiceSurface()` there only |
 | `.skyCard(.learned)` | One skill in the skills window | |
 | `SkyDissolve()` | Top of the skills window | |

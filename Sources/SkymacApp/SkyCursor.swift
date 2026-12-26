@@ -5,7 +5,7 @@ import SwiftUI
 
 /// What skymac is doing. The shape says it as well as the colour.
 enum SkyState: String, CaseIterable, Sendable {
-    case idle, listening, thinking, remembering, acting, waiting, watching, stopped
+    case idle, listening, thinking, remembering, speaking, acting, waiting, watching, stopped
 
     var label: String {
         switch self {
@@ -13,6 +13,7 @@ enum SkyState: String, CaseIterable, Sendable {
         case .listening: "Listening"
         case .thinking: "Thinking"
         case .remembering: "Remembering"
+        case .speaking: "Speaking"
         case .acting: "Working"
         case .waiting: "Waiting for your answer"
         case .watching: "Watching what you do"
@@ -40,6 +41,7 @@ struct SkyCursor: View {
     var level: Double = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         Group {
@@ -59,9 +61,9 @@ struct SkyCursor: View {
 
     private func arrow(tick: Int) -> some View {
         let loud = reduceMotion ? min(level, 0.4) : level
-        return Canvas { [state, cell] context, _ in
-            SkyArrow.cells(state, tick: tick, level: loud, size: cell).draw(in: context)
-        }
+        // Not a Canvas: one that keeps changing goes to the GPU, and that takes 28 MB.
+        let size = cell * scale
+        return Image(decorative: SkyArrow.cells(state, tick: tick, level: loud, size: size).image(side: Int(15 * size)), scale: scale)
     }
 }
 
@@ -90,6 +92,7 @@ enum SkyArrow {
         case .waiting: [".###.", "...##", "..##.", ".....", "..##."]
         case .stopped: [".....", ".####", ".####", ".####", ".####"]
         case .remembering: [".....", "..#.#", ".#.#.", "..#.#", "....."]
+        case .speaking: [".....", "..#..", "#.#.#", "..#..", "....."]
         case .watching: tick % 3 == 2 ? [] : [".....", "..###", "..###", "..###", "....."]
         case .listening:
             (0..<5).map { y in
@@ -108,21 +111,32 @@ enum SkyArrow {
         case .idle, .watching: return .white
         case .stopped: return SkyColor.rest
         case .remembering: return Double(x + y) / 22 + (noise - 0.5) * 0.5 > 0.45 ? SkyColor.cellBlue : SkyColor.cellSky
+        case .speaking: return coolCell(x, y, noise)
         case .thinking:
             let wave = 0.5 + 0.5 * sin(Double(x + y) * 0.42 - Double(tick % 10_000) * 0.55)
             if wave + (noise - 0.5) * 0.7 > 0.72 { return SkyColor.cellLilac }
-            return Double(x - y) / 18 + noise > 0.5 ? SkyColor.cellBlue : SkyColor.cellViolet
+            return coolCell(x, y, noise)
         case .listening, .acting, .waiting:
             let depth = Double(x + y) / 16 + (noise - 0.5) * 0.55
             return depth < 0.35 ? SkyColor.actLight : depth < 0.78 ? SkyColor.act : SkyColor.actDeep
         }
     }
 
+    private static func coolCell(_ x: Int, _ y: Int, _ noise: Double) -> Color {
+        Double(x - y) / 18 + noise > 0.5 ? SkyColor.cellBlue : SkyColor.cellViolet
+    }
+
     static func cells(_ state: SkyState, tick: Int, level: Double, size: CGFloat) -> SkyCells {
         var drawing = SkyCells()
         var taken = Set(body)
         for cell in body { drawing.add(cell.x + 1, cell.y + 1, fill(state, cell.x, cell.y, tick: tick), size: size) }
-        let mark = state == .stopped ? SkyColor.rest : state == .remembering ? SkyColor.cellBlue : SkyColor.act
+        let mark =
+            switch state {
+            case .stopped: SkyColor.rest
+            case .remembering: SkyColor.cellBlue
+            case .speaking: SkyColor.cellViolet
+            default: SkyColor.act
+            }
         for (y, row) in badge(state, tick: tick, level: level).enumerated() {
             for (x, character) in row.enumerated() where character == "#" {
                 let cell = Cell(x: x + 8, y: y + 8)

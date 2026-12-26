@@ -5,7 +5,7 @@ import Recorder
 /// Claude works or watches.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
-    enum Choice: Int { case talk, stop, watch, skills, timeline, search, dashboard, record, history, settings, dryRun, permissions }
+    enum Choice: Int { case talk, stop, watch, skills, timeline, search, dashboard, record, history, settings, dryRun, permissions, island }
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let choose: (Choice) -> Void
@@ -30,7 +30,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             [(.talk, "Talk to Claude"), (.stop, "Stop")], [(.watch, "Watch Me"), (.skills, "Skills…")],
             [(.timeline, "Timeline"), (.search, "Search History…"), (.dashboard, "Dashboard"), (.history, "History…")],
             [(.record, "Start Recording")],
-            [(.settings, "Settings…"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
+            [(.settings, "Settings…"), (.island, "Show What skymac Is Doing"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
         ]
         for group in groups {
             if group.first?.0 == .record {
@@ -59,7 +59,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: "Quit skymac", action: #selector(NSApplication.terminate), keyEquivalent: "q")
         item.menu = menu
         show(request: nil, lesson: nil)
+        showIsland()
     }
+
+    /// The check mark: whether the island may appear.
+    func showIsland() { entries[.island]?.state = IslandPanel.isWanted ? .on : .off }
 
     /// What is being worked on, and what the person is showing.
     func show(request: String?, lesson: Teacher.Lesson?) {

@@ -1,3 +1,4 @@
+import SkymacCore
 import Testing
 
 @testable import SkymacControl
@@ -13,6 +14,28 @@ import Testing
     init() { hands.startTap = { true } }
 
     private func wait(_ seconds: Double = 0, for request: String?) async -> StepResult { await hands.run(.wait(seconds: seconds), in: nil, for: request) }
+
+    /// The words of a search are often in the address.
+    @Test func onlyTheSiteOfAnAddressIsNamed() {
+        #expect(hands.place("notes") == "Notes" && hands.place("/Applications/") == "Applications")
+        #expect(hands.place(" https://ana:pw@example.com/find?q=secret#secret") == "example.com")
+        #expect(hands.place("mailto:ana@example.com?body=secret") == "a link")
+        // What is not there cannot be opened, so nothing says that these are names.
+        for text in ["example.com?q=secret", "example.com/find?q=secret", "example.com/secret", "//secret/x", "/find?q=secret", "~/secret.pdf", "secret"] {
+            #expect(hands.place(text) == "something", "\(text)")
+        }
+    }
+
+    /// The words of a row, a link or a suggestion can be a message, or what was just typed.
+    @Test func onlyAControlsOwnLabelIsNamed() {
+        func label(_ role: String, _ name: String, title: String = "", label: String = "") -> String? {
+            Hands.label(ActionTarget(role: role, names: [name]), [title, label, "", "id"].joined(separator: "\u{1F}"))
+        }
+        #expect(label("AXButton", "Send", title: "Send") == "Send" && label("AXMenuItem", "Copy", label: "Copy") == "Copy")
+        #expect(label("AXSearchField", "Search") == "Search")
+        #expect(label("AXButton", "secret") == nil)
+        for role in ["AXRow", "AXCell", "AXStaticText", "AXLink", "AXGroup"] { #expect(label(role, "secret", title: "secret") == nil, "\(role)") }
+    }
 
     @Test func onlyTheRunningRequestGetsAnythingDone() async {
         #expect(await wait(for: nil) == over)
