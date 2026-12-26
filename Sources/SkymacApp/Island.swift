@@ -3,15 +3,16 @@ import SkymacControl
 
 /// What skymac is doing, for the pill below the menu bar. Facts go in, and what is shown follows from them.
 ///
-/// It has no clock: `now` is passed in. The answer, what is typed, keys, words that are searched for and
-/// Claude's error output have no way in.
+/// It has no clock: `now` is passed in. Claude's answer, what it says or asks on the way, what is typed, keys, words
+/// that are searched for and Claude's error output have no way in. What a rule did on this Mac has: those are skymac's own words.
 struct Island: Equatable {
     /// `needsYou` is never drawn: the approval card is the question.
     enum Mood: CaseIterable { case listening, thinking, remembering, acting, needsYou, watching, speaking, done, stopped, failed }
     enum Shape { case none, pill, peek, open }
-    enum Failure: Equatable { case missing, start, noAnswer, other }
-    enum Ending: Equatable { case done(isSilent: Bool), stopped, failed(Failure) }
-    enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, other }
+    enum Failure: Equatable { case missing, start, noAnswer, other, said(String) }
+    /// `says`: only for what was done on this Mac, without Claude.
+    enum Ending: Equatable { case done(isSilent: Bool, says: String? = nil), stopped, failed(Failure) }
+    enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String) }
     enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish }
@@ -112,7 +113,7 @@ struct Island: Equatable {
             guard isRunning, id == request?.id else { break }
             (isRunning, tool, step, stepEnds, opened, self.ending) = (false, nil, nil, nil, nil, ending)
             if let speech { self.speech = Speech(id: speech, deadline: now + Self.speechWait) } else { startPeek(now) }
-            if ending == .done(isSilent: true), isOn { effects.append(.announce("Done")) }
+            if case .done(isSilent: true, let says) = ending, isOn { effects.append(.announce(says ?? "Done")) }
         case .speechBegan(let id, let seconds):
             guard speech?.id == id else { break }
             speech = Speech(id: id, hasBegun: true, deadline: now + seconds + Self.speechSlack)
@@ -201,6 +202,7 @@ struct Island: Equatable {
         if isListening { return .listening }
         if isRunning {
             if step != nil { return .acting }
+            if [.say, .listen].contains(tool) { return .speaking }
             return [.recall, .study, .skill, .hub].contains(tool) ? .remembering : .thinking
         }
         if speech == nil, ending != nil, endingMood != .done { return endingMood }
@@ -242,13 +244,17 @@ struct Island: Equatable {
         case .acting: "Working"
         case .needsYou: "Needs your OK"
         case .watching: isWatchingInVain ? "Not recording" : "Watching"
-        case .speaking: "Speaking"
-        case .done: ending == .done(isSilent: true) ? "Done" : "Finished"
+        case .speaking: tool == .listen ? "Asking" : "Speaking"
+        case .done: isSilent ? "Done" : "Finished"
         case .stopped: "Stopped"
         case .failed: "Didn’t work"
         case nil: ""
         }
     }
+
+    private var isSilent: Bool { if case .done(isSilent: true, _) = ending { true } else { false } }
+    /// What was done without Claude.
+    var says: String? { if case .done(_, let says) = ending { says } else { nil } }
 
     /// Where the request went. Nil while nothing was sent.
     var place: String? { isAboutRequest ? request?.place : nil }
@@ -271,13 +277,13 @@ struct Island: Equatable {
 
     var line: String? {
         switch mood {
-        case .listening: "The microphone is open."
+        case .listening: tool == .listen ? "For Claude’s question. The microphone is open." : "The microphone is open."
         case .thinking where !isRunning: "Getting ready to speak."
         case .thinking, .remembering: toolLine
         case .acting: step.map(Self.line)
         case .watching: isWatchingInVain ? "Nothing is recorded right now. Start it in skymac’s menu." : "Show me, then choose Finish."
-        case .speaking: "Reading the answer aloud."
-        case .done: wasSpoken ? "The answer was read aloud." : nil
+        case .speaking: isRunning ? toolLine : "Reading the answer aloud."
+        case .done: says ?? (wasSpoken ? "The answer was read aloud." : nil)
         case .stopped: "You stopped it."
         case .failed: failure
         case .needsYou, nil: nil
@@ -293,6 +299,8 @@ struct Island: Equatable {
         case .skill: "Reading a skill you taught."
         case .web: "Searching the web."
         case .hub: "Looking in the Agent Hub."
+        case .say: "Telling you how it goes."
+        case .listen: "Asking you something. Your answer goes to Claude."
         case .other, nil: "Working out what to do."
         }
     }
@@ -315,6 +323,7 @@ struct Island: Equatable {
         case .start: "Claude Code didn’t start."
         case .noAnswer: "Claude Code gave no answer."
         case .other: "The request ended early."
+        case .said(let what): what
         }
     }
 
@@ -331,6 +340,8 @@ extension Island.Tool {
             case "recall": .recall
             case "learn" where arguments["finish"] as? Bool == true || arguments["from"] != nil: .study
             case "skill" where arguments["save"] == nil && arguments["forget"] == nil: .skill
+            case "say": .say
+            case "listen": .listen
             case "WebSearch": .web
             case "mcp__claude_ai_AgentPages__hub_read": .hub
             default: .other

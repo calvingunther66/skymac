@@ -2,12 +2,14 @@ import AppKit
 
 // A window for skymac's tests. Everything in it only counts. It prints each action and
 // opens behind other windows without taking the focus. `--rows N` adds a list of N messages
-// and answers every accessibility call slowly, as Mail does with a full mailbox. `--page` adds
+// and answers every accessibility call slowly, as Mail does with a full mailbox. With `--tall` it covers the middle of the window. `--page` adds
 // a stand-in for a web page that shows its content only once asked, as Electron's do, `--page-on`
 // has that on from the start, and `--page-never` never shows it. `--secret X` puts X into the password field. `--card` adds things that are
 // not what they seem: a click on them does something that their names do not say. `--drawn X` draws X on the button without a name, as a
 // picture that accessibility knows nothing of, and adds two that are drawn as "Delete": one called OK, and one
 // that only a label beside it names. On SIGUSR1 the X becomes `--then Y`. `--named` gives the button without a name one, so that all have one.
+// `--behind` adds a Reply that is switched off, and a second window behind this one with a Reply that is not. `--menu` adds a History menu
+// like a browser's, where Forward is off until Back was chosen. `--slow N` makes the list's app wait N microseconds each time.
 setvbuf(stdout, nil, _IONBF, 0)
 
 // Whoever started it may end without closing it, as a test that crashes does.
@@ -17,8 +19,10 @@ parent.resume()
 if getppid() == 1 { exit(0) }
 
 @MainActor
-final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation {
     private var window: NSWindow!
+    private var behind: NSWindow?
+    private var wentBack = false
     private let rows = CommandLine.arguments.firstIndex(of: "--rows").flatMap { Int(CommandLine.arguments[$0 + 1]) } ?? 0
     private let status = NSTextField(labelWithString: "Nothing yet")
     private let change = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
@@ -50,6 +54,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         if CommandLine.arguments.contains("--page") { stack.addArrangedSubview(PageApp.page) }
         if CommandLine.arguments.contains("--card") { ([card(), Wipe(), Pad("Drawn", role: .button), options(), notice()] as [NSView]).forEach(stack.addArrangedSubview) }
         if rows > 0 { stack.addArrangedSubview(list()) }
+        if CommandLine.arguments.contains("--behind") {
+            let off = button("Reply", "reply-off")
+            off.isEnabled = false
+            stack.addArrangedSubview(off)
+        }
+        if CommandLine.arguments.contains("--menu") { NSApp.mainMenu = menu() }
         stack.orientation = .vertical
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 24, bottom: 16, right: 24)
         window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 280, height: 330), styleMask: [.titled], backing: .buffered, defer: false)
@@ -59,9 +69,34 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         window.layoutIfNeeded()
         window.setFrameOrigin(NSPoint(x: 80, y: 80))
         window.orderBack(nil)
+        if CommandLine.arguments.contains("--behind") {
+            let other = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 200, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+            other.title = "Another message"
+            other.contentView = NSStackView(views: [button("Reply", "reply-behind"), button("Archive", "archive-behind")])
+            other.orderBack(nil)
+            behind = other
+        }
         if CommandLine.arguments.contains("--page") { PageApp.show(CommandLine.arguments.contains("--page-on")) }
         print("ready")
     }
+
+    private func menu() -> NSMenu {
+        let (bar, app, history) = (NSMenu(), NSMenuItem(), NSMenuItem())
+        app.submenu = NSMenu(title: "Fixture")
+        let menu = NSMenu(title: "History")
+        menu.addItem(withTitle: "Zurück", action: #selector(goBack), keyEquivalent: "[").target = self
+        menu.addItem(withTitle: "Vorwärts", action: #selector(goForward), keyEquivalent: "]").target = self
+        history.submenu = menu
+        bar.items = [app, history]
+        return bar
+    }
+
+    @objc private func goBack() {
+        wentBack = true
+        print("Went back")
+    }
+    @objc private func goForward() { print("Went forward") }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action != #selector(goForward) || wentBack }
 
     private func argument(_ name: String) -> String? { CommandLine.arguments.firstIndex(of: name).map { CommandLine.arguments[$0 + 1] } }
 
@@ -117,9 +152,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
-        scroll.heightAnchor.constraint(equalToConstant: 160).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: CommandLine.arguments.contains("--tall") ? 420 : 160).isActive = true
         scroll.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let slow = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0) { _, _ in usleep(1500) }
+        let pause = argument("--slow").flatMap(UInt32.init) ?? 1500
+        let slow = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue, true, 0) { _, _ in usleep(pause) }
         CFRunLoopAddObserver(CFRunLoopGetMain(), slow, .commonModes)
         return scroll
     }

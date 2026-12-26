@@ -26,6 +26,8 @@ public struct Question: Equatable, Sendable {
     public let detail: String?
     /// What a picture shows there. It comes from the screen, so it is shown as a quotation and is not part of skymac's own sentences.
     public let drawn: Drawing?
+    /// Who wants to do it: skymac itself, for a request that needed no model.
+    public var who = "Claude"
 
     public struct Drawing: Equatable, Sendable {
         /// On one line and short.
@@ -196,27 +198,41 @@ public final class Hands {
 
     /// Only the running `request` may ask an app for its web page. Without one, what is there is read.
     public func look(at app: NSRunningApplication, limit: Int = 150, for request: String? = nil) async throws(HandsError) -> Reading {
+        try await read(app, limit: min(max(limit, 20), 400), for: request)
+    }
+
+    /// Seconds that a rule may look for a control. After that the request is for Claude, which should not wait longer.
+    nonisolated static let quickly = 1.0
+
+    /// `quickly`: for a rule. It reads only the window in front, but all of that, and gives up soon.
+    func read(_ app: NSRunningApplication, limit: Int, for request: String?, quickly: Bool = false) async throws(HandsError) -> Reading {
         guard AXPermission.trusted else { throw .needsAccessibility }
         if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
-        let limit = min(max(limit, 20), 400)
         await waking?.value
-        var reading = await reader.read(app, limit: limit)
+        let last = ContinuousClock.now + .seconds(Self.quickly)
+        func read() async -> Reading {
+            guard quickly else { return await reader.read(app, limit: limit) }
+            return await reader.read(app, limit: limit, seconds: max(ContinuousClock.now.duration(to: last) / .seconds(1), 0), inFront: true)
+        }
+        var reading = await read()
+        // Something changed in the middle of it.
+        if quickly, reading.hasUnread, !reading.isLate { reading = await read() }
         if let since = putBack.removeValue(forKey: app.processIdentifier) {
             // It can still show its page, and is about to lose it.
             while reading.hasPage, ContinuousClock.now < since + .seconds(1), !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
-                reading = await reader.read(app, limit: limit)
+                reading = await read()
             }
         }
         guard reading.hasWindow, !reading.hasPage, await engine(of: app) != nil else { return reading }
         if await askForPage(app, for: request) {
-            let end = ContinuousClock.now + .seconds(2)
+            let end = quickly ? last : .now + .seconds(2)
             var before = -1
             // Until it is there and no longer grows.
             while ContinuousClock.now < end, !(reading.hasPage && reading.lines.count == before), !Task.isCancelled, (try? check(request)) != nil {
                 before = reading.lines.count
                 try? await Task.sleep(for: .milliseconds(100))
-                reading = await reader.read(app, limit: limit)
+                reading = await read()
             }
         }
         reading.isPageMissing = !reading.hasPage
@@ -586,7 +602,9 @@ public final class Hands {
         // A click on a text in a control presses the control, so that is what is judged and pressed.
         if let around = Self.pressable(node), !CFEqual(around.element, node.element), let its = ElementReader.snapshot(around) { return press(around, its) }
         let target = ScreenReader.target(node)
-        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name), spot: .control(node, Self.frame(snapshot))) { [executor] in
+        // An item of a menu that is not open has no place to point at.
+        let isShut = snapshot.role == "AXMenuItem" && Self.frame(snapshot).isEmpty
+        return Resolved(action: .press, target: target, says: "press \(Self.name(target))", frame: isShut ? nil : Self.frame(snapshot), label: Self.label(target, snapshot.name), spot: .control(node, Self.frame(snapshot))) { [executor] in
             // A row or a text has no press of its own. A row can be selected, which is what a click does. Anything else gets a click.
             if !node.isText, !node.actions.contains(kAXPressAction) {
                 guard snapshot.enabled else { return ExecOutcome(ok: false, error: "element_disabled", via: "none") }

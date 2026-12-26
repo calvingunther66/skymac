@@ -50,6 +50,36 @@ import Testing
         #expect(model.text == "Open Nots.")
     }
 
+    /// Claude may not listen after a typed request, also if it only went through the second time.
+    @Test func whatWasTypedStaysTyped() {
+        let model = model()
+        model.receive(.utterance("Open Notes."))
+        #expect(!model.isTyped)
+        model.type()
+        model.phase = .failed(.claudeMissing)
+        #expect(model.isTyped)
+    }
+
+    /// The app that is in front then is the one that they mean.
+    @Test func tellsWhenTheyBegin() {
+        let model = model(sendsOnPause: false)
+        var begins = 0
+        model.onText = { if $0.isEmpty { begins += 1 } }
+        model.receive(.ready)
+        #expect(begins == 0)
+        model.receive(.partial("Scroll"))
+        model.receive(.utterance("Scroll down."))
+        #expect(begins == 1)
+        model.type()
+        model.text = "Scroll up"
+        #expect(begins == 1)
+        // They begin again, perhaps for another app.
+        model.text = ""
+        model.text = "R"
+        #expect(begins == 2)
+        model.stopTimers()
+    }
+
     @Test func aDeniedMicrophoneIsNamed() {
         let model = model()
         model.receive(.failed(.microphoneDenied))

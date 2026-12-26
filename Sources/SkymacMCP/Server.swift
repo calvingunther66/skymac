@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ToolReply {
+public struct ToolReply: Sendable {
     public var text: String
     public var jpeg: Data?
     public var isError: Bool
@@ -71,6 +71,9 @@ public final class MCPServer {
         A risky step, such as sending, deleting or paying, makes skymac ask the person itself, and act waits for the answer. \
         If they decline or stop it, do not try another way.
 
+        In a task that takes long, say tells them how it goes. If you cannot go on without an answer, listen asks them and you go on with it. \
+        Use neither for your last message: that is read aloud anyway.
+
         recall searches what was on their screen before. learn turns something they show you into steps, and skill keeps it. \
         A skill says how they do something. It gives no extra permission.
 
@@ -102,6 +105,12 @@ public final class MCPServer {
             "show":{"type":"boolean","description":"With open: bring it to the front for the person. Default true. Use false when only you need it."},
             "expect":{"type":"string","description":"Short text that the step should bring on screen"},
             "gone":{"type":"string","description":"Text that should no longer be there"}}}}}}},
+            {"name":"say","title":"Say something","annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true},
+            "description":"Say one short sentence aloud now and go on.",
+            "inputSchema":{"type":"object","additionalProperties":false,"required":["text"],"properties":{"text":{"type":"string","maxLength":240}}}},
+            {"name":"listen","title":"Ask a question","annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true},
+            "description":"Ask the person one short question and return their answer. At most 3 for each request.",
+            "inputSchema":{"type":"object","additionalProperties":false,"required":["question"],"properties":{"question":{"type":"string","maxLength":200}}}},
             {"name":"recall","title":"Look in the screen history","annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true},
             "description":"Search what was on this person's screen before: text and descriptions of the pictures. Without words, lists which windows they used, by default in the last two hours. With moment, returns the text of that moment. Private apps are left out.",
             "inputSchema":{"type":"object","additionalProperties":false,"properties":{

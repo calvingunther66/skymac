@@ -48,10 +48,11 @@ struct WindowReader {
     static let seconds = 3.0
 
     /// `all`: for whoever has to know what is not there. It looks at everything without a size too, as long as there is time.
+    /// `inFront`: only the window in front and what is open on top of it.
     /// `longest`: the most letters of a value.
-    static func read(_ pid: pid_t, limit: Int, seconds: Double = seconds, all: Bool = false, longest: Int = 120) async -> Result {
+    static func read(_ pid: pid_t, limit: Int, seconds: Double = seconds, all: Bool = false, inFront: Bool = false, longest: Int = 120) async -> Result {
         let displays = Displays.all()
-        return await away { read(pid, on: displays, limit: limit, seconds: seconds, all: all, longest: longest) }
+        return await away { read(pid, on: displays, limit: limit, seconds: seconds, all: all, inFront: inFront, longest: longest) }
     }
 
     // MARK: The walk
@@ -74,15 +75,15 @@ struct WindowReader {
     private static let actionable = AXNode.textRoles.union(AXNode.pressRoles).union(["AXCell", "AXRow", "AXSecureTextField"])
     private static let listed = actionable.union(["AXStaticText", "AXImage"])
 
-    private static func read(_ pid: pid_t, on displays: [DisplayGeometry], limit: Int, seconds: Double, all: Bool, longest: Int) -> Result {
+    private static func read(_ pid: pid_t, on displays: [DisplayGeometry], limit: Int, seconds: Double, all: Bool, inFront: Bool, longest: Int) -> Result {
         let end = ContinuousClock.now + .seconds(seconds)
         var result = Result()
         var found: [Item] = []
         let root = AXNode.application(pid: pid)
-        let windows = root.allWindows
+        let windows = inFront ? front(root).map { [$0] } ?? [] : root.allWindows
         result.hasWindow = !windows.isEmpty
         result.hasAnswered = result.hasWindow || root.attr(kAXWindowsAttribute) != nil
-        let onTop = Self.onTop(root, windows)
+        let onTop = Self.onTop(root, windows, inFront: inFront, until: end)
         var stack = (windows + onTop.reversed().map(\.node)).map { Visit(node: $0, clip: .infinite) }
         for (index, top) in onTop.reversed().enumerated() {
             stack[windows.count + index].layer = top.layer
@@ -240,16 +241,25 @@ struct WindowReader {
         return (all, false, error)
     }
 
-    /// Open menus, popovers, sheets and dialogs, found without a walk.
-    private static func onTop(_ root: AXNode, _ windows: [AXNode]) -> [(node: AXNode, layer: String)] {
+    /// The window that has the keyboard, or would have it if the app were in front. An app lists its windows from the front.
+    private static func front(_ root: AXNode) -> AXNode? {
+        for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            if let window = root.attr(name), CFGetTypeID(window) == AXUIElementGetTypeID() { return AXNode(window as! AXUIElement) }
+        }
+        return root.windows.first
+    }
+
+    /// Open menus, popovers, sheets and dialogs, found without a walk. Once time is up the walk does not begin, and says that it is late.
+    private static func onTop(_ root: AXNode, _ windows: [AXNode], inFront: Bool, until end: ContinuousClock.Instant) -> [(node: AXNode, layer: String)] {
         var found: [(node: AXNode, layer: String)] = []
         func add(_ node: AXNode) {
-            guard let layer = ElementContext.layer(role: node.role, subrole: node.subrole), let frame = node.frame, frame.width > 1, frame.height > 1,
+            guard ContinuousClock.now < end, let layer = ElementContext.layer(role: node.role, subrole: node.subrole), let frame = node.frame, frame.width > 1, frame.height > 1,
                 !found.contains(where: { CFEqual($0.node.element, node.element) })
             else { return }
             found.append((node, layer))
         }
-        root.children.forEach(add)
+        // A dialog window of its own may be behind the one in front.
+        root.children.filter { !inFront || $0.role != "AXWindow" }.forEach(add)
         for window in windows {
             add(window)
             window.children.forEach(add)
@@ -259,7 +269,7 @@ struct WindowReader {
         }
         var next = root.focused
         for _ in 0..<16 {
-            guard let node = next, !["AXApplication", "AXWindow"].contains(node.role) else { break }
+            guard ContinuousClock.now < end, let node = next, !["AXApplication", "AXWindow"].contains(node.role) else { break }
             if ElementContext.layer(role: node.role, subrole: node.subrole) != nil {
                 add(node)
                 break

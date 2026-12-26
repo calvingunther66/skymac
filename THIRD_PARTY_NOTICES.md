@@ -77,6 +77,7 @@ SOFTWARE.
 
 https://github.com/PycKamil/skyfall, from the fork https://github.com/calvingunther66/skyfall at commit
 `57418fe`. The rules in `Sources/SkymacCore/Gate.swift` follow its `Safety.swift` and `SystemPrompts.swift`, rewritten.
+`Sources/SkymacCore/QuickRules.swift` follows its `Grammar.swift`, `Phrasing.swift`, `URLs.swift` and `AppIndex.swift`, rewritten.
 
 ```
 MIT License
