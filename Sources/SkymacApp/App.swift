@@ -32,6 +32,8 @@ final class VoicePanel: NSPanel {
         isOpaque = false
         hasShadow = false
         hidesOnDeactivate = false
+        // Closing the dashboard hides the app, but not this.
+        canHide = false
         isMovableByWindowBackground = true
         animationBehavior = .utilityWindow
         title = "skymac voice"
@@ -181,15 +183,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// For actions that bring their own text.
     func hand(_ text: String) throws {
         finish()
-        guard deliver(text) else { throw ClaudeMissing() }
+        switch deliver(text) {
+        case nil: return
+        case .toolsMissing: throw ToolsMissing()
+        case .some: throw ClaudeMissing()
+        }
     }
 
-    /// False if there is no Claude to take it.
-    private func deliver(_ text: String) -> Bool {
+    /// Nil if it was taken, otherwise why not.
+    private func deliver(_ text: String) -> VoiceModel.Problem? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let agent, ClaudeCode.program != nil else { return false }
-        if !text.isEmpty { agent.ask(text) }
-        return true
+        if let problem = Self.problem(hasTools: agent != nil, hasClaude: ClaudeCode.program != nil) { return problem }
+        if !text.isEmpty { agent?.ask(text) }
+        return nil
+    }
+
+    static func problem(hasTools: Bool, hasClaude: Bool) -> VoiceModel.Problem? {
+        if !hasTools { return .toolsMissing }
+        return hasClaude ? nil : .claudeMissing
     }
 
     func talk() {
@@ -207,11 +218,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Return can reach the text field and the button. Only the first one counts.
             guard let self, let model, self.model === model else { return }
             model.cancelCountdown()
-            if deliver(model.text) {
-                finish()
-            } else {
+            if let problem = deliver(model.text) {
                 stopListening()
-                model.phase = .failed(.claudeMissing)
+                model.phase = .failed(problem)
+            } else {
+                finish()
             }
         }
         self.model = model

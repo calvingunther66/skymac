@@ -18,6 +18,8 @@ final class VoiceModel {
 
     enum Problem: Equatable {
         case microphone, claudeMissing
+        /// skymac could not start its own tools.
+        case toolsMissing
         case other(String)
     }
 

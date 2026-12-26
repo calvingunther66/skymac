@@ -1,0 +1,241 @@
+import Foundation
+import SkymacMemory
+import Testing
+
+@testable import SkymacApp
+@testable import SkymacControl
+
+/// Requests with a brain that a test plays. Its only step is to wait, so nothing here acts.
+@MainActor
+@Suite final class AgentTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString.prefix(8))")
+    private let brain = FakeBrain()
+    /// The approval card: it stays open until the test answers.
+    private var cards: [CheckedContinuation<Bool, Never>] = []
+    /// How often the open card was told to close.
+    private var dismissals = 0
+    private var agent: Agent!
+
+    init() throws {
+        agent = try Agent(
+            name: "test", folder: folder,
+            ask: { [weak self] _ in await withCheckedContinuation { self?.cards.append($0) } },
+            dismiss: { [weak self] in self?.dismissals += 1 }, brain: { [brain] _, _ in brain })
+        // No test listens to real keys.
+        agent.hands.startTap = { true }
+    }
+
+    isolated deinit {
+        agent?.close()
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Asks, and returns the id that the brain got.
+    private func ask(_ request: String) async throws -> String {
+        let count = brain.ids.count
+        agent.ask(request, speaking: false)
+        try await until { self.brain.ids.count > count }
+        return try #require(brain.ids.last)
+    }
+
+    private func until(_ isTrue: @MainActor () -> Bool) async throws {
+        for _ in 0..<500 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(isTrue())
+    }
+
+    /// As from the socket: in a task of its own, which nobody cancels.
+    private func call(_ tool: String, _ arguments: [String: Any], _ id: String?) -> Task<String, Never> {
+        Task { await agent.tools.call(tool, arguments, for: id).text }
+    }
+
+    /// As Claude calls: through the helper, the socket and the server.
+    private func callFromOutside(_ arguments: [String]) async throws -> String {
+        let bundle = try #require(CommandLine.arguments.first { $0.contains(".xctest/") })
+        let (process, input, output) = (Process(), Pipe(), Pipe())
+        process.executableURL = URL(filePath: String(bundle.prefix(upTo: bundle.range(of: ".xctest/")!.lowerBound)))
+            .deletingLastPathComponent().appending(path: "skymac-mcp")
+        process.arguments = [folder.appending(path: "test.sock").path] + arguments
+        (process.standardInput, process.standardOutput) = (input, output)
+        try process.run()
+        let line = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"act","arguments":{"app":"no such app","steps":[{"wait":0}]}}}"#
+        try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+        try input.fileHandleForWriting.close()
+        return await Task.detached { String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }.value
+    }
+
+    private func waits(_ seconds: Double..., in app: String = "no such app") -> [String: Any] { ["app": app, "steps": seconds.map { ["wait": $0] }] }
+    private let save: [String: Any] = ["save": ["name": "Sort mail", "description": "Sorts mail.", "steps": "1. Open Mail."]]
+    private let over = "this request is over"
+
+    private func escapeTwice() {
+        agent.hands.hearEscape(at: 100)
+        agent.hands.hearEscape(at: 100.4)
+    }
+
+    @Test func aReplacedRequestTakesNoFurtherStep() async throws {
+        let first = try await ask("one")
+        // The first step is over as soon as the batch starts, and the second lasts longer than this test.
+        // Finder is only read, if it may be.
+        let (batch, queued) = (call("act", waits(0, 10, in: "Finder"), first), call("act", waits(0), first))
+        try await Task.sleep(for: .milliseconds(500))
+        let second = try await ask("two")
+        #expect(brain.stops > 0)
+        let report = await batch.value
+        #expect(report.contains("1. Done: waited"))
+        #expect(report.contains(over))
+        #expect(!report.contains("2. Done"))
+        #expect(!report.contains("Now:"))
+        // One that still stood in line, and ones that come late.
+        #expect(await queued.value.contains(over))
+        for (tool, arguments) in [("act", waits(0)), ("look", [:]), ("recall", ["words": "tent"]), ("learn", ["cancel": true]), ("skill", [:]), ("skill", save)] {
+            #expect(await call(tool, arguments, first).value.contains(over), "\(tool)")
+            #expect(await call(tool, arguments, nil).value.contains(over), "\(tool)")
+        }
+        #expect(cards.isEmpty)
+        let current = await call("act", waits(0, in: "Finder"), second).value
+        #expect(current.contains("1. Done: waited"))
+        #expect(current.contains("Now:"))
+        #expect(agent.current == "two")
+    }
+
+    @Test func aCallFromOutsideBringsItsRequest() async throws {
+        let first = try await ask("one")
+        #expect(try await callFromOutside([first]).contains("1. Done: waited"))
+        #expect(try await callFromOutside([]).contains(over))
+        let second = try await ask("two")
+        #expect(try await callFromOutside([first]).contains(over))
+        #expect(try await callFromOutside([second]).contains("1. Done: waited"))
+    }
+
+    /// The brain can end or fail while its question is still open.
+    @Test func aCardClosesWithItsRequest() async throws {
+        let saving = call("skill", save, try await ask("one"))
+        try await until { !self.cards.isEmpty }
+        var before = dismissals
+        brain.finish("Done")
+        try await until { self.agent.current == nil }
+        #expect(dismissals == before + 1)
+        cards.removeFirst().resume(returning: false)
+        #expect(await saving.value.contains(over))
+
+        // The way that a check from a script takes.
+        let count = brain.ids.count
+        let answer = Task { try await agent.answer("two") }
+        try await until { self.brain.ids.count > count }
+        before = dismissals
+        brain.stop()
+        await #expect(throws: (any Error).self) { try await answer.value }
+        #expect(dismissals == before + 1)
+    }
+
+    @Test func aYesDoesNotOutliveItsRequest() async throws {
+        let first = try await ask("one")
+        let saving = call("skill", save, first)
+        try await until { !self.cards.isEmpty }
+        _ = try await ask("two")
+        cards.removeFirst().resume(returning: true)
+        #expect(await saving.value.contains(over))
+        #expect(agent.memory.skills.all().isEmpty)
+    }
+
+    @Test func aYesInTimeCounts() async throws {
+        let saving = call("skill", save, try await ask("one"))
+        try await until { !self.cards.isEmpty }
+        cards.removeFirst().resume(returning: true)
+        #expect(await saving.value.contains("Kept"))
+        #expect(agent.memory.skills.all().map(\.id) == ["sort-mail"])
+    }
+
+    @Test func aRequestReplacedAtOnceNeverStarts() async throws {
+        agent.ask("one", speaking: false)
+        _ = try await ask("two")
+        #expect(brain.ids.count == 1)
+        #expect(brain.requests.last?.hasSuffix("two") == true)
+    }
+
+    @Test func stopReachesTheRunningRequest() async throws {
+        let first = try await ask("one")
+        let batch = call("act", waits(0, 10), first)
+        try await Task.sleep(for: .milliseconds(300))
+        let stops = brain.stops
+        agent.stop()
+        #expect(brain.stops > stops)
+        #expect(agent.current == nil)
+        #expect(await batch.value.contains("stopped: the person pressed Stop"))
+        #expect(await call("act", waits(0), first).value.contains("stopped"))
+        // Only a new request lifts it.
+        #expect(await call("act", waits(0), try await ask("two")).value.contains("1. Done: waited"))
+    }
+
+    @Test func escapeWorksDuringARequestAndNotAfterIt() async throws {
+        escapeTwice()
+        #expect(brain.stops == 0 && !agent.hands.isStopped)
+        // Before the first step, and before the brain has even begun.
+        agent.ask("one", speaking: false)
+        escapeTwice()
+        #expect(agent.hands.isStopped)
+        #expect(agent.current == nil)
+
+        _ = try await ask("two")
+        #expect(!agent.hands.isStopped)
+        brain.finish("Done")
+        try await until { self.agent.current == nil }
+        let stops = brain.stops
+        escapeTwice()
+        #expect(brain.stops == stops && !agent.hands.isStopped)
+    }
+
+    @Test func escapeWorksWhileACardIsOpen() async throws {
+        let saving = call("skill", save, try await ask("one"))
+        try await until { !self.cards.isEmpty }
+        escapeTwice()
+        #expect(agent.hands.isStopped)
+        cards.removeFirst().resume(returning: true)
+        #expect(await saving.value.contains("stopped"))
+        #expect(agent.memory.skills.all().isEmpty)
+    }
+
+    @Test func aFinishedRequestLeavesNothingToUse() async throws {
+        let first = try await ask("one")
+        brain.finish("Done")
+        try await until { self.agent.current == nil }
+        #expect(await call("act", waits(0), first).value.contains(over))
+    }
+
+    /// The way that a check from a script takes.
+    @Test func anAnswerCanBeWaitedFor() async throws {
+        let answer = Task { try await agent.answer("one") }
+        try await until { !self.brain.ids.isEmpty }
+        #expect(await call("act", waits(0), brain.ids.last).value.contains("1. Done: waited"))
+        brain.finish("Four.")
+        #expect(try await answer.value == "Four.")
+        #expect(agent.hands.request == nil)
+    }
+}
+
+@MainActor
+private final class FakeBrain: Brain {
+    private(set) var ids: [String] = []
+    private(set) var requests: [String] = []
+    private(set) var stops = 0
+    private var running: CheckedContinuation<Answer, any Error>?
+
+    func run(
+        _ request: String, id: String, continuing _: String?, skills _: [Skill], onTool _: @escaping @MainActor (String) -> Void
+    ) async throws -> Answer {
+        ids.append(id)
+        requests.append(request)
+        return try await withCheckedThrowingContinuation { running = $0 }
+    }
+
+    func finish(_ text: String) {
+        running?.resume(returning: Answer(text: text, session: nil, isError: false))
+        running = nil
+    }
+
+    func stop() {
+        stops += 1
+        running?.resume(throwing: CancellationError())
+        running = nil
+    }
+}

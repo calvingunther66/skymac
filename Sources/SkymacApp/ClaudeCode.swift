@@ -8,15 +8,7 @@ import SkymacSpawn
 /// It gets no shell and no file tools, and none of skymac's permissions. What it can do to
 /// this Mac goes through skymac's tools, and so through the gate.
 @MainActor
-final class ClaudeCode {
-    struct Answer: Sendable {
-        var text: String
-        var session: String?
-        var isError: Bool
-        /// All that was read and written for it, cached or not.
-        var tokens = 0
-    }
-
+final class ClaudeCode: Brain {
     enum Problem: LocalizedError {
         case missing, start(Int32), noAnswer(String)
 
@@ -68,14 +60,16 @@ final class ClaudeCode {
     /// add 250,000 tokens to every request. Its tools are only described when searched for.
     static let hub = "https://agentpages.work/mcp"
 
-    private var pid: pid_t = 0
+    /// The latest run's. An older one may still be ending.
+    private var child: Child?
+    private let program: String?
     private let folder: URL
     private let helper: URL
     private let socket: String
 
     /// `folder`: Claude Code runs there, so no project's instructions are read.
-    init(folder: URL, helper: URL, socket: String) {
-        (self.folder, self.helper, self.socket) = (folder, helper, socket)
+    init(folder: URL, helper: URL, socket: String, program: String? = ClaudeCode.program) {
+        (self.folder, self.helper, self.socket, self.program) = (folder, helper, socket, program)
     }
 
     static var program: String? {
@@ -83,14 +77,18 @@ final class ClaudeCode {
         return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"].first(where: FileManager.default.isExecutableFile)
     }
 
-    func stop() { if pid > 0 { kill(-pid, SIGTERM) } }
+    func stop() { child?.stop() }
 
-    func run(_ request: String, continuing session: String?, skills: [Skill] = [], onTool: @escaping @MainActor (String) -> Void = { _ in }) async throws -> Answer {
-        guard let program = Self.program else { throw Problem.missing }
+    func run(
+        _ request: String, id: String, continuing session: String?, skills: [Skill] = [], onTool: @escaping @MainActor (String) -> Void = { _ in }
+    ) async throws -> Answer {
+        guard let program else { throw Problem.missing }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func json(_ object: [String: Any]) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self) }
-        let config = try json(["mcpServers": ["skymac": ["command": helper.path, "args": [socket], "alwaysLoad": true] as [String: Any]]])
-        let settings = try json(["allowedMcpServers": [["serverCommand": [helper.path, socket]], ["serverUrl": Self.hub]] as [[String: Any]]])
+        // The helper tells skymac which request it is for. Both places need the same words.
+        let words = [socket, id]
+        let config = try json(["mcpServers": ["skymac": ["command": helper.path, "args": words, "alwaysLoad": true] as [String: Any]]])
+        let settings = try json(["allowedMcpServers": [["serverCommand": [helper.path] + words], ["serverUrl": Self.hub]] as [[String: Any]]])
         var arguments = [
             program, "-p", "--output-format", "stream-json", "--verbose", "--system-prompt", Self.system(skills), "--mcp-config", config, "--settings", settings,
             "--allowedTools", Self.allowed.joined(separator: ","), "--tools", "WebSearch,ToolSearch", "--setting-sources", "", "--model", Self.model,
@@ -107,22 +105,42 @@ final class ClaudeCode {
         let started = Self.spawn(
             program, arguments, environment.map { "\($0.key)=\($0.value)" }, folder.path, input.fileHandleForReading.fileDescriptor,
             output.fileHandleForWriting.fileDescriptor, errors.fileHandleForWriting.fileDescriptor)
-        guard case .success(let child) = started else {
+        guard case .success(let pid) = started else {
             if case .failure(let error) = started { throw Problem.start(error.code) }
             throw Problem.start(0)
         }
-        pid = child
-        defer { pid = 0 }
+        let child = Child(pid)
+        self.child = child
+        defer { if self.child === child { self.child = nil } }
         try? output.fileHandleForWriting.close()
         try? errors.fileHandleForWriting.close()
         try? input.fileHandleForReading.close()
+        // If it has ended already, writing must fail and not end skymac.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try? input.fileHandleForWriting.write(contentsOf: Data(request.utf8))
         try? input.fileHandleForWriting.close()
-        let complaint = Task.detached { String(decoding: errors.fileHandleForReading.readDataToEndOfFile().suffix(2000), as: UTF8.self) }
+        let complaint = Child.lines(of: errors.fileHandleForReading)
 
         var answer: Answer?
+        do { answer = try await Self.read(Child.lines(of: output.fileHandleForReading), session, onTool) } catch {
+            child.stop()
+            await child.reap()
+            throw error
+        }
+        await child.reap()
+        guard let answer else {
+            var why = ""
+            for await line in complaint { why += line + "\n" }
+            throw Problem.noAnswer(why.suffix(2000).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return answer
+    }
+
+    /// Nil if it ended without an answer.
+    private static func read(_ lines: AsyncStream<String>, _ session: String?, _ onTool: @MainActor (String) -> Void) async throws -> Answer? {
+        var answer: Answer?
         var latest = session
-        for try await line in output.fileHandleForReading.bytes.lines {
+        for await line in lines {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             latest = event["session_id"] as? String ?? latest
             switch event["type"] as? String {
@@ -132,12 +150,12 @@ final class ClaudeCode {
             case "result":
                 answer = Answer(
                     text: event["result"] as? String ?? "", session: latest,
-                    isError: event["is_error"] as? Bool ?? false, tokens: Self.tokens(event["usage"] as? [String: Any] ?? [:]))
+                    isError: event["is_error"] as? Bool ?? false, tokens: tokens(event["usage"] as? [String: Any] ?? [:]))
             default: break
             }
         }
-        _ = await Task.detached { waitpid(child, nil, 0) }.value
-        guard let answer else { throw Problem.noAnswer(await complaint.value.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        // A cancelled task ends the lines early, as if that was all.
+        try Task.checkCancellation()
         return answer
     }
 

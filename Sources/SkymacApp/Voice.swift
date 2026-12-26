@@ -11,11 +11,13 @@ final class Voice {
     private var speaker: AVSpeechSynthesizer?
     private var player: AVAudioPlayer?
     private var sound: NSSound?
+    /// For a request that was made without speech.
+    var isMuted = false
 
     func say(_ text: String) {
         // Marks that Claude was asked to leave out sound odd when read.
         let plain = text.replacing(/[*_`#]+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !plain.isEmpty else { return }
+        guard !plain.isEmpty, !isMuted else { return }
         quiet()
         let speaker = AVSpeechSynthesizer()
         self.speaker = speaker
@@ -32,6 +34,7 @@ final class Voice {
 
     /// The request was taken.
     func chime() {
+        guard !isMuted else { return }
         sound = NSSound(named: "Tink")
         sound?.playbackDeviceIdentifier = OutputDevice.best()
         sound?.play()

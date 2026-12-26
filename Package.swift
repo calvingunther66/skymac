@@ -175,13 +175,13 @@ let package = Package(
         // A window with buttons that only count, for the tests.
         .executableTarget(name: "SkymacFixture"),
         .testTarget(name: "SkymacCoreTests", dependencies: ["SkymacCore"]),
-        .testTarget(name: "SkymacMCPTests", dependencies: ["SkymacMCP"]),
+        .testTarget(name: "SkymacMCPTests", dependencies: ["SkymacMCP", "skymac-mcp"]),
         .testTarget(name: "SkymacMemoryTests", dependencies: ["SkymacMemory", sqlcipher]),
         .testTarget(name: "SkymacSensesTests", dependencies: ["SkymacSenses"]),
         .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture"]),
         .testTarget(
             name: "SkymacAppTests",
-            dependencies: ["SkymacApp", "SkymacControl", "SkymacMemory", "SkymacSenses", "Recorder"],
+            dependencies: ["SkymacApp", "SkymacControl", "SkymacMemory", "SkymacSenses", "Recorder", "skymac-mcp"],
             linkerSettings: nativeLibrariesInPlace),
     ] + recorderModules
 )

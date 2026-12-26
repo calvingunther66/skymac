@@ -24,11 +24,12 @@ final class Teacher {
     /// and neither is the key press or click that opened it.
     func personTurnedHere() { if lesson != nil { turned = .now.addingTimeInterval(-0.3) } }
 
-    /// The lesson and when it ended.
+    /// The lesson and when it ended, if it ends now.
+    var shown: (Lesson, Date)? { lesson.map { ($0, max(turned ?? .now, $0.start)) } }
+
     func finish() -> (Lesson, Date)? {
-        guard let lesson else { return nil }
         defer { cancel() }
-        return (lesson, max(turned ?? .now, lesson.start))
+        return shown
     }
 
     func cancel() { (lesson, turned) = (nil, nil) }

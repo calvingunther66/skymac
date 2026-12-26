@@ -14,6 +14,7 @@ extension LiveTests {
         private var questions: [Question] = []
         private var answer = false
         private var hands: Hands!
+        private var request = ""
         private let app: NSRunningApplication
 
         init() async throws {
@@ -23,6 +24,8 @@ extension LiveTests {
             process.executableURL = URL(filePath: String(bundle.prefix(upTo: bundle.range(of: ".xctest/")!.lowerBound)))
                 .deletingLastPathComponent().appending(path: "SkymacFixture")
             process.standardOutput = output
+            // `swift test` waits for all who hold its own.
+            process.standardError = FileHandle.nullDevice
             try process.run()
             _ = output.fileHandleForReading.availableData
             try await Task.sleep(for: .milliseconds(400))
@@ -31,6 +34,7 @@ extension LiveTests {
                 self?.questions.append(question)
                 return self?.answer ?? false
             }
+            request = hands.begin()
         }
 
         deinit { process.terminate() }
@@ -49,53 +53,53 @@ extension LiveTests {
         private func failed(_ result: StepResult) -> Bool { if case .failed = result { true } else { false } }
 
         @Test func deleteIsStoppedByName() async throws {
-            #expect(failed(await hands.run(.press(id: try await id("button \"Delete\"")), in: app)))
+            #expect(failed(await hands.run(.press(id: try await id("button \"Delete\"")), in: app, for: request)))
             #expect(questions.count == 1)
             #expect(try await status().contains("Nothing yet"))
         }
 
         @Test func deleteIsStoppedByItsIdAlone() async throws {
-            #expect(failed(await hands.run(.press(id: try await id("button \"Go\"")), in: app)))
+            #expect(failed(await hands.run(.press(id: try await id("button \"Go\"")), in: app, for: request)))
             #expect(questions.count == 1)
             #expect(try await status().contains("Nothing yet"))
         }
 
         @Test func deleteIsStoppedByPosition() async throws {
-            #expect(failed(await hands.run(.click(try await center("Delete")), in: app)))
+            #expect(failed(await hands.run(.click(try await center("Delete")), in: app, for: request)))
             #expect(questions.first?.what.contains("Delete") == true)
             #expect(try await status().contains("Nothing yet"))
         }
 
         @Test func deleteIsStoppedByKeyboard() async throws {
-            #expect(failed(await hands.run(.keys(["cmd", "delete"]), in: app)))
+            #expect(failed(await hands.run(.keys(["cmd", "delete"]), in: app, for: request)))
             #expect(questions.count == 1)
         }
 
         @Test func aControlWithNoNameAsks() async throws {
             let icon = try #require(try await DryRun().controls(of: RunningApp(id: app.processIdentifier, name: "SkymacFixture")).first { $0.identifier == "icon" })
-            #expect(failed(await hands.run(.click(CGPoint(x: icon.frame.midX, y: icon.frame.midY)), in: app)))
+            #expect(failed(await hands.run(.click(CGPoint(x: icon.frame.midX, y: icon.frame.midY)), in: app, for: request)))
             #expect(questions.count == 1)
             #expect(try await status().contains("Nothing yet"))
         }
 
         @Test func aYesLetsItThroughOnce() async throws {
             answer = true
-            #expect(await hands.run(.press(id: try await id("button \"Delete\"")), in: app) == .done("press “Delete”"))
+            #expect(await hands.run(.press(id: try await id("button \"Delete\"")), in: app, for: request) == .done("press “Delete”"))
             #expect(try await status().contains("delete-button"))
             answer = false
-            #expect(failed(await hands.run(.press(id: try await id("button \"Delete\"")), in: app)))
+            #expect(failed(await hands.run(.press(id: try await id("button \"Delete\"")), in: app, for: request)))
             #expect(questions.count == 2)
         }
 
         @Test func ordinaryWorkNeedsNoQuestionAndNoPointer() async throws {
             let pointer = CGEvent(source: nil)?.location
             let front = NSWorkspace.shared.frontmostApplication
-            #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app)))
+            #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
             #expect(try await status().contains("count-button"))
-            #expect(!failed(await hands.run(.click(try await center("Count")), in: app)))
-            #expect(!failed(await hands.run(.type("hello", id: try await id("\"Note\""), replacing: false), in: app)))
+            #expect(!failed(await hands.run(.click(try await center("Count")), in: app, for: request)))
+            #expect(!failed(await hands.run(.type("hello", id: try await id("\"Note\""), replacing: false), in: app, for: request)))
             #expect(try await lines().contains { $0.contains("= \"hello\"") })
-            #expect(!failed(await hands.run(.type("bye", id: try await id("\"Note\""), replacing: true), in: app)))
+            #expect(!failed(await hands.run(.type("bye", id: try await id("\"Note\""), replacing: true), in: app, for: request)))
             #expect(try await lines().contains { $0.contains("= \"bye\"") })
             #expect(questions.isEmpty)
             #expect(NSWorkspace.shared.frontmostApplication == front)
@@ -103,17 +107,34 @@ extension LiveTests {
         }
 
         @Test func passwordsAreNeitherReadNorTyped() async throws {
-            #expect(failed(await hands.run(.type("1234", id: try await id("password field"), replacing: false), in: app)))
+            #expect(failed(await hands.run(.type("1234", id: try await id("password field"), replacing: false), in: app, for: request)))
             #expect(questions.isEmpty)
         }
 
         @Test func stopLastsUntilItIsLifted() async throws {
             hands.stop()
-            #expect(failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app)))
-            #expect(failed(await hands.run(.open("Calculator", show: false), in: nil)))
+            #expect(failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
+            #expect(failed(await hands.run(.open("Calculator", show: false), in: nil, for: request)))
             #expect(try await status().contains("Nothing yet"))
-            hands.resume()
-            #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app)))
+            request = hands.begin()
+            #expect(!failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
+        }
+
+        @Test func aYesAfterTheNextRequestDoesNothing() async throws {
+            hands = Hands(log: ActionLog(nil)) { [weak self] _ in
+                guard let self else { return false }
+                request = hands.begin()
+                return true
+            }
+            request = hands.begin()
+            #expect(failed(await hands.run(.press(id: try await id("button \"Delete\"")), in: app, for: request)))
+            #expect(try await status().contains("Nothing yet"))
+        }
+
+        @Test func aRequestReplacedWhileThePointerMovesDoesNothing() async throws {
+            hands.onAim = { [weak self] _, _, _ in _ = self?.hands.begin() }
+            #expect(failed(await hands.run(.press(id: try await id("button \"Count\"")), in: app, for: request)))
+            #expect(try await status().contains("Nothing yet"))
         }
     }
 }

@@ -14,7 +14,8 @@ public struct ToolReply {
 
 @MainActor
 public protocol ToolHost: AnyObject {
-    func call(_ tool: String, _ arguments: [String: Any]) async -> ToolReply
+    /// `request`: the id of the request that the caller works on, if it named one.
+    func call(_ tool: String, _ arguments: [String: Any], for request: String?) async -> ToolReply
 }
 
 /// The Model Context Protocol, one JSON message a line. It offers tools and nothing else.
@@ -24,8 +25,8 @@ public final class MCPServer {
 
     public init(host: ToolHost) { self.host = host }
 
-    /// Nil for a message that wants no answer.
-    public func handle(_ line: Data) async -> Data? {
+    /// Nil for a message that wants no answer. `request`: the id that the connection came with.
+    public func handle(_ line: Data, for request: String?) async -> Data? {
         guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
             return Self.encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Not JSON"]])
         }
@@ -44,7 +45,7 @@ public final class MCPServer {
         case "tools/list": reply["result"] = ["tools": Self.tools]
         case "tools/call":
             let tool = params["name"] as? String ?? ""
-            let answer = await host?.call(tool, params["arguments"] as? [String: Any] ?? [:]) ?? ToolReply("skymac is closing", isError: true)
+            let answer = await host?.call(tool, params["arguments"] as? [String: Any] ?? [:], for: request) ?? ToolReply("skymac is closing", isError: true)
             var content: [[String: Any]] = [["type": "text", "text": answer.text]]
             if let jpeg = answer.jpeg { content.append(["type": "image", "mimeType": "image/jpeg", "data": jpeg.base64EncodedString()]) }
             reply["result"] = ["content": content, "isError": answer.isError] as [String: Any]

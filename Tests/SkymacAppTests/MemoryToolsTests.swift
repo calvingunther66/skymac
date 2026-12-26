@@ -21,20 +21,20 @@ import Testing
             return yes
         }
         let save: [String: Any] = ["save": ["name": "File an expense", "description": "Files a receipt.", "steps": "1. Open Books."]]
-        #expect(await tools.call("skill", save).isError)
+        #expect(await tools.call("skill", save) {}.isError)
         #expect(store.all().isEmpty)
         #expect(questions.last?.detail == "Files a receipt.\n\n1. Open Books.")
         yes = true
-        #expect(await !tools.call("skill", save).isError)
+        #expect(await !tools.call("skill", save) {}.isError)
         #expect(store.all().map(\.id) == ["file-an-expense"])
-        #expect(await tools.call("skill", ["read": "file-an-expense"]).text.contains("1. Open Books."))
+        #expect(await tools.call("skill", ["read": "file-an-expense"]) {}.text.contains("1. Open Books."))
         yes = false
-        #expect(await tools.call("skill", ["forget": "file-an-expense"]).isError)
+        #expect(await tools.call("skill", ["forget": "file-an-expense"]) {}.isError)
         #expect(store.all().count == 1)
     }
 
     @Test func saysWhenThereIsNoHistory() async {
-        let reply = await tools { _ in false }.call("recall", ["words": "tent"])
+        let reply = await tools { _ in false }.call("recall", ["words": "tent"]) {}
         #expect(reply.isError)
         #expect(reply.text.contains("no screen history"))
     }
@@ -60,6 +60,17 @@ import Testing
         #expect(lesson.name == "sort mail")
         #expect(end < turned && end >= lesson.start)
         #expect(teacher.lesson == nil)
+    }
+
+    @Test func aRequestThatIsOverLeavesTheLesson() async throws {
+        let tools = tools { _ in false }
+        tools.teacher.begin("sort mail")
+        let start = ContinuousClock.now
+        let reply = await tools.call("learn", ["finish": true]) { if start.duration(to: .now) > .milliseconds(300) { throw HandsError.over } }
+        #expect(reply.text.contains("this request is over"))
+        // It does not hold up the next one either.
+        #expect(start.duration(to: .now) < .seconds(3))
+        #expect(tools.teacher.lesson?.name == "sort mail")
     }
 
     @Test func namesSkillsToClaude() throws {

@@ -73,6 +73,7 @@ struct VoiceView: View {
                     Text(status)
                         .font(.system(size: 13))
                         .foregroundStyle(.primary.opacity(0.65))
+                        .fixedSize(horizontal: false, vertical: true)
                     if model.phase == .downloading { SkyShimmer(isActive: true).padding(.top, 4) }
                 }
                 closeButton
@@ -134,11 +135,15 @@ struct VoiceView: View {
         case .finished: "Stopped listening"
         case .failed(.microphone): "skymac can’t hear you"
         case .failed(.claudeMissing): "Claude Code isn’t installed"
+        case .failed(.toolsMissing): "skymac’s tools didn’t start"
         case .failed(.other): "Transcription stopped"
         }
     }
 
-    private var status: String {
+    /// What is wrong, when the person's words are in its place above.
+    private var cause: String { model.hasText ? prompt + ". " : "" }
+
+    var status: String {
         switch model.phase {
         case .starting: "Opening the microphone"
         case .downloading: "macOS downloads it once for each language"
@@ -149,7 +154,8 @@ struct VoiceView: View {
         case .finished where model.sendingAt != nil: "Starting"
         case .finished: "Stopped listening. Your words are ready to send."
         case .failed(.microphone): "Allow the microphone in System Settings"
-        case .failed(.claudeMissing): "Install it from claude.com/claude-code, then try again"
+        case .failed(.claudeMissing): cause + "Install it from claude.com/claude-code, then try again"
+        case .failed(.toolsMissing): cause + "Quit skymac and open it again. Nothing was sent to Claude."
         case .failed(.other(let reason)): reason
         }
     }

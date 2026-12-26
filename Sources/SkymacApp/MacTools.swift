@@ -14,18 +14,28 @@ final class MacTools: ToolHost {
 
     init(_ hands: Hands, _ memory: MemoryTools) { (self.hands, self.memory) = (hands, memory) }
 
-    func call(_ tool: String, _ arguments: [String: Any]) async -> ToolReply {
+    /// Only for the request that is running now. An old one gets nothing done and sees nothing.
+    func call(_ tool: String, _ arguments: [String: Any], for request: String?) async -> ToolReply {
         let before = last
         let (stream, done) = AsyncStream<Void>.makeStream()
         last = Task { for await _ in stream {} }
         defer { done.finish() }
         await before?.value
-        switch tool {
-        case "look": return await look(arguments)
-        case "act": return await act(arguments)
-        default: return await memory.call(tool, arguments)
-        }
+        do {
+            // It may have been replaced while it waited for its turn.
+            try hands.check(request)
+            switch tool {
+            case "look":
+                let reply = await look(arguments)
+                try hands.check(request)
+                return reply
+            case "act": return await act(arguments, for: request)
+            default: return await memory.call(tool, arguments) { [hands] in try hands.check(request) }
+            }
+        } catch { return ToolReply("Not done: \(error.localizedDescription)", isError: true) }
     }
+
+    private func isOver(_ request: String?) -> Bool { (try? hands.check(request)) == nil }
 
     // MARK: look
 
@@ -66,7 +76,7 @@ final class MacTools: ToolHost {
 
     // MARK: act
 
-    private func act(_ arguments: [String: Any]) async -> ToolReply {
+    private func act(_ arguments: [String: Any], for request: String?) async -> ToolReply {
         guard let raw = arguments["steps"] as? [[String: Any]], (1...8).contains(raw.count) else {
             return ToolReply("steps must hold 1 to 8 steps.", isError: true)
         }
@@ -82,30 +92,31 @@ final class MacTools: ToolHost {
                 failed = true
                 break steps
             }
-            switch await hands.run(step, in: app) {
+            switch await hands.run(step, in: app, for: request) {
             case .done(let what): report.append("\(index + 1). Done: \(what)")
             case .failed(let why):
                 report.append("\(index + 1). Not done: \(why)")
                 failed = true
                 break steps
             }
-            if case .open(let what, _) = step { app = await opened(what) }
+            if case .open(let what, _) = step { app = await opened(what, for: request) }
             // Let the app react before the next step reads it.
             try? await Task.sleep(for: .milliseconds(200))
         }
         if failed, report.count < raw.count { report.append("The other steps were not tried.") }
         var text = report.joined(separator: "\n")
-        if let app, !hands.isStopped {
+        if let app, !isOver(request) {
             try? await Task.sleep(for: .milliseconds(250))
-            text += "\n\nNow: " + (await show(app).text)
+            let now = await show(app).text
+            if !isOver(request) { text += "\n\nNow: " + now }
         }
         return ToolReply(text, isError: failed)
     }
 
     /// The app something opened in, once it has a window.
-    private func opened(_ what: String) async -> NSRunningApplication? {
+    private func opened(_ what: String, for request: String?) async -> NSRunningApplication? {
         let isLink = what.contains("://")
-        for _ in 0..<24 {
+        for _ in 0..<24 where !isOver(request) {
             let app = isLink
                 ? NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).flatMap { browser in
                     NSWorkspace.shared.runningApplications.first { $0.bundleURL == browser }

@@ -43,7 +43,7 @@ enum Check {
                 do {
                     let agent = try Agent(name: "check-\(getpid())")
                     let start = Date.now
-                    let answer = try await agent.answer(request) { print("  uses \($0)") }
+                    let answer = try await agent.answer(request, onTool: { print("  uses \($0)") })
                     print("\(answer)\n(\(Int(Date.now.timeIntervalSince(start))) s)")
                     agent.close()
                     exit(0)

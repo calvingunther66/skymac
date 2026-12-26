@@ -4,16 +4,20 @@ import SkymacControl
 import SkymacMCP
 import SkymacMemory
 
-/// Takes a request, lets Claude Code work on it in the background, and speaks the answer.
+/// Takes a request, lets a brain work on it in the background, and speaks the answer.
+///
+/// Each request has an id from `Hands`. Once another is asked, or it is stopped or done, whatever
+/// still comes with the old id is refused.
 @MainActor
 final class Agent {
     static let support = URL.applicationSupportDirectory.appending(path: "io.github.calvingunther66.skymac")
 
-    private let hands: Hands
-    private let tools: MacTools
+    let hands: Hands
+    let tools: MacTools
     private let server: MCPServer
     private var socket: SocketServer?
-    private let brain: ClaudeCode
+    private let brain: any Brain
+    private let dismiss: @MainActor () -> Void
     private let voice = Voice()
     private let pointer = WorkPointer()
     let memory: MemoryTools
@@ -25,52 +29,74 @@ final class Agent {
     private(set) var current: String? { didSet { onChange() } }
     var onChange: () -> Void = {}
 
-    /// `name` keeps a check run from a script apart from the app.
-    init(name: String = "mcp") throws {
-        let log = ActionLog(Self.support.appending(path: "actions.log"))
+    /// `name` keeps a check run from a script apart from the app. `folder` holds the log, the
+    /// skills and the socket. `dismiss` answers no to what `ask` still has open. `brain` gets
+    /// the folder and the path of the socket.
+    init(
+        name: String = "mcp", folder: URL = Agent.support, ask: @escaping Hands.Approver = ApprovalCard.ask,
+        dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude
+    ) throws {
+        let log = ActionLog(folder.appending(path: "actions.log"))
         let approve: Hands.Approver = { [voice] question in
             voice.say("I need your OK to \(question.what).")
-            return await ApprovalCard.ask(question)
+            return await ask(question)
         }
         hands = Hands(log: log, approve: approve)
-        memory = MemoryTools(teacher: teacher, log: log, approve: approve)
+        memory = MemoryTools(skills: SkillStore(folder.appending(path: "skills")), teacher: teacher, log: log, approve: approve)
         tools = MacTools(hands, memory)
         server = MCPServer(host: tools)
-        let path = Self.support.appending(path: "\(name).sock").path
-        brain = ClaudeCode(
-            folder: Self.support.appending(path: "claude"),
-            helper: Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "skymac-mcp"), socket: path)
+        let path = folder.appending(path: "\(name).sock").path
+        self.brain = brain(folder, path)
+        self.dismiss = dismiss
         let server = server
-        socket = try SocketServer(path: path) { line in await server.handle(line) }
+        socket = try SocketServer(path: path) { line, request in await server.handle(line, for: request) }
         hands.onStop = { [weak self] in self?.halt() }
         hands.onAim = { [pointer] in await pointer.aim(at: $0, $1, of: $2) }
         memory.onHistory = { [hands] in hands.knowsHistory = true }
         teacher.onChange = { [weak self] in self?.onChange() }
     }
 
+    static func claude(_ folder: URL, _ socket: String) -> any Brain {
+        ClaudeCode(
+            folder: folder.appending(path: "claude"),
+            helper: Bundle.main.executableURL!.deletingLastPathComponent().appending(path: "skymac-mcp"), socket: socket)
+    }
+
     /// The person's own new request also lifts a Stop. One that is still running is replaced.
     func ask(_ request: String, speaking: Bool = true) {
         halt()
-        hands.resume()
+        let id = hands.begin()
         current = request
-        if speaking { voice.chime() }
+        voice.isMuted = !speaking
+        voice.chime()
         work = Task {
             let answer: String
-            do { answer = try await self.answer(request) } catch {
+            do { answer = try await self.answer(request, id) { _ in } } catch {
                 answer = "That didn’t work. \(error.localizedDescription)"
             }
-            guard !Task.isCancelled else { return }
+            guard hands.request == id else { return }
+            end()
             current = nil
-            if speaking, !ClaudeCode.isSilent(answer) { voice.say(answer) }
+            if !ClaudeCode.isSilent(answer) { voice.say(answer) }
         }
     }
 
+    /// For a check from a script, which waits for the answer.
     func answer(_ request: String, onTool: @escaping @MainActor (String) -> Void = { _ in }) async throws -> String {
+        let id = hands.begin()
+        defer { if hands.request == id { end() } }
+        return try await answer(request, id, onTool)
+    }
+
+    private func answer(_ request: String, _ id: String, _ onTool: @escaping @MainActor (String) -> Void) async throws -> String {
+        // It may have been replaced before it began.
+        try hands.check(id)
         // A request soon after the last one goes on with the same conversation.
         let recent = session.flatMap { $0.used.timeIntervalSinceNow > -600 ? $0.id : nil }
         if recent == nil { hands.knowsHistory = false }
-        let answer = try await brain.run(Self.situation(teacher.lesson) + request, continuing: recent, skills: memory.skills.all(), onTool: onTool)
-        if let id = answer.session, !answer.isError { session = (id, .now) }
+        let answer = try await brain.run(Self.situation(teacher.lesson) + request, id: id, continuing: recent, skills: memory.skills.all(), onTool: onTool)
+        // An old request must not bring its conversation back.
+        if let session = answer.session, !answer.isError, hands.request == id { self.session = (session, .now) }
         return answer.text
     }
 
@@ -102,12 +128,18 @@ final class Agent {
         socket?.stop()
     }
 
+    /// Its card and pointer go with a request: Stop and Escape no longer reach them.
+    private func end() {
+        hands.end()
+        dismiss()
+        pointer.hide()
+    }
+
     private func halt() {
+        end()
         work?.cancel()
         work = nil
         brain.stop()
-        ApprovalCard.dismiss()
-        pointer.hide()
         voice.quiet()
         if current != nil { current = nil }
     }

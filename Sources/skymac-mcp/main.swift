@@ -3,6 +3,11 @@ import Foundation
 
 // What Claude starts. It only passes lines between Claude and the skymac app, which holds
 // the permissions and decides. It has none itself.
+//
+//   skymac-mcp SOCKET REQUEST
+//
+// REQUEST is the id of the request that Claude was started for. It goes first, so that the
+// app can refuse a Claude whose request is over.
 signal(SIGPIPE, SIG_IGN)
 let path = CommandLine.arguments.count > 1
     ? CommandLine.arguments[1]
@@ -33,6 +38,11 @@ guard connected == 0 else {
             offset += sent
         }
     }
+}
+
+if CommandLine.arguments.count > 2 {
+    let first = Array("request \(CommandLine.arguments[2])\n".utf8)
+    guard write(server, first, first.count) == first.count else { exit(1) }
 }
 
 Thread.detachNewThread {
