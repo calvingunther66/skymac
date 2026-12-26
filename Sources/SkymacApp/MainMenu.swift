@@ -1,5 +1,4 @@
 import AppKit
-import Recorder
 
 /// Shown while one of skymac's windows is in front. Without it, Copy, Paste and Close have no shortcuts.
 @MainActor
@@ -44,5 +43,5 @@ enum MainMenu {
 @MainActor
 private final class MenuActions: NSObject {
     static let shared = MenuActions()
-    @objc func settings() { RecorderHost.shared.showSettings() }
+    @objc func settings() { AppDelegate.shared.open(.voice) }
 }

@@ -1,3 +1,4 @@
+import SkymacLook
 import SwiftUI
 
 /// The pill below the menu bar, and what it opens to. It says what happens, and never asks.
@@ -20,7 +21,7 @@ struct IslandView: View {
 
     var body: some View {
         content
-            .modifier(IslandSurface())
+            .skyCard(.quiet)
             .contentShape(SkySteppedRectangle())
             .onTapGesture(perform: click)
     }
@@ -135,23 +136,6 @@ extension Island {
         case .stopped, .failed: .stopped
         case .done, nil: .idle
         }
-    }
-}
-
-/// Like `skyCard(.quiet)`, and it follows the settings for contrast and transparency.
-private struct IslandSurface: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var isOpaque
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    func body(content: Content) -> some View {
-        let shape = SkySteppedRectangle()
-        content
-            .background(isOpaque ? Color(nsColor: .windowBackgroundColor) : Color(nsColor: .textBackgroundColor).opacity(0.7), in: shape)
-            .background(isOpaque ? AnyShapeStyle(.clear) : AnyShapeStyle(.regularMaterial), in: shape)
-            .overlay {
-                SkyEdge().fill(contrast == .increased ? .primary : SkyColor.line, style: FillStyle(eoFill: true))
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }
     }
 }
 

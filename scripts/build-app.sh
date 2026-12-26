@@ -67,7 +67,7 @@ otool -l "$app/Contents/MacOS/Skymac" | awk '/LC_RPATH/ {f = 1} f && / path \// 
 # Shortcuts and Spotlight read the app's actions from this.
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 toolchain=$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")
-ls "$PWD"/Sources/SkymacApp/*.swift >"$work/sources"
+find "$PWD"/Sources/SkymacApp -name '*.swift' >"$work/sources"
 find "$PWD/.build/out/Intermediates.noindex/skymac.build/Release" \
   -path '*SkymacApp*' -name '*.swiftconstvalues' >"$work/constvalues"
 xcrun appintentsmetadataprocessor --output "$app/Contents/Resources" \

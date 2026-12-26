@@ -55,6 +55,8 @@ public struct StepNote: Equatable, Sendable {
     public let name: String?
     /// For `open`: what is opened.
     public let app: String
+    /// For `open`: `app` is the site of an address, not an app or a folder.
+    public var isAddress = false
 }
 
 public enum StepResult: Equatable, Sendable {
@@ -91,6 +93,8 @@ public final class Hands {
     public var onAim: @MainActor (CGRect, String, pid_t) async -> Void = { _, _, _ in }
     /// A step that may go ahead begins, and later ends: request, step, whether it is over. It only reports.
     public var onStep: @MainActor (String, StepNote, Bool) -> Void = { _, _, _ in }
+    /// A step that may not be taken: request, kind, app or what was to be opened, and why. It only reports.
+    public var onRefusal: @MainActor (String, StepNote.Kind, String, String) -> Void = { _, _, _, _ in }
     /// The brain has read the screen history in this conversation. See `Gate.judge`.
     public var knowsHistory = false
     /// Whether the person is using that app now. A test puts its own in this place.
@@ -474,6 +478,7 @@ public final class Hands {
         case .allow: return nil
         case .deny(let why):
             log.write(app: app.name, step: says, verdict: "denied", detail: why)
+            refuse(action, app, why, for: request)
             return .failed("not allowed: \(why). Do not try another way.")
         case .ask(let why):
             let shown = await look()
@@ -485,6 +490,19 @@ public final class Hands {
             try check(request)
             return yes ? nil : .failed("the person did not approve: \(says). Do not try another way. Tell them what is left.")
         }
+    }
+
+    /// Reports only. What is to be opened can be a whole address, so only its place goes out.
+    private func refuse(_ action: Action, _ app: AppContext, _ why: String, for request: String?) {
+        let (kind, name): (StepNote.Kind, String) =
+            switch action {
+            case .press: (.press, app.name)
+            case .type: (.type, app.name)
+            case .keys: (.keys, app.name)
+            case .scroll: (.scroll, app.name)
+            case .open(let what): (.open, place(what))
+            }
+        onRefusal(request ?? "", kind, name, why)
     }
 
     private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext) -> StepResult {
@@ -764,10 +782,13 @@ public final class Hands {
         if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", for: request) { return refusal }
         executor.targetApp = nil
         // An app that is off limits stays so under any name.
-        if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) { return .failed("not allowed: \(why).") }
+        if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) {
+            refuse(.open(what), context, why, for: request)
+            return .failed("not allowed: \(why).")
+        }
         executor.mode = show ? .drive : .background
         defer { executor.mode = .background }
-        let note = StepNote(kind: .open, name: nil, app: place(what))
+        let note = StepNote(kind: .open, name: nil, app: place(what), isAddress: Self.site(what) != nil)
         onStep(request ?? "", note, false)
         defer { onStep(request ?? "", note, true) }
         // Nothing may come between this and the step.
@@ -775,11 +796,17 @@ public final class Hands {
         return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
     }
 
+    private static func site(_ what: String) -> String? {
+        guard let parts = URLComponents(string: what.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme != nil, let host = parts.host, !host.isEmpty
+        else { return nil }
+        return host
+    }
+
     /// The site of an address, or an app or folder that is there. Anything else can hold words that
     /// were typed or searched for.
     func place(_ what: String) -> String {
         let text = what.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let parts = URLComponents(string: text), parts.scheme != nil, let host = parts.host, !host.isEmpty { return host }
+        if let host = Self.site(text) { return host }
         if text.contains(":") { return "a link" }
         // As the executor will look it up.
         return switch executor.resolveOpen(text) {

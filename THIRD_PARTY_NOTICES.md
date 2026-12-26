@@ -10,7 +10,7 @@ https://github.com/lymvista/DeskDive, from the fork https://github.com/calvingun
 | In skymac | From | Changes |
 |---|---|---|
 | `Sources/SkymacApp/App.swift` | `macos/DeskDive/App.swift` | Listens in-process; menu bar item, permissions and dry-run windows; no feed mode |
-| `Sources/SkymacApp/SkyCursor.swift`, `Resources/AppIcon.icon` | `src/overlay/macos/stage.m` | The arrow, redrawn in pixels |
+| `Sources/SkymacLook/SkyCursor.swift`, `Resources/AppIcon.icon` | `src/overlay/macos/stage.m` | The arrow, redrawn in pixels |
 | `Sources/SkymacApp/VoiceModel.swift`, `VoiceView.swift` | `macos/DeskDive/`, same names | Typing; no feed or wake phrase |
 | `Sources/SkymacApp/Settings.swift`, `Intents.swift` | `macos/DeskDive/`, same names | Names and default shortcut; requests go to Claude Code in the background |
 | `Sources/SkymacMCP/Server.swift` | `src/mcp.rs` | New code; the instructions follow DeskDive's |

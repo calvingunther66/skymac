@@ -541,39 +541,35 @@ public struct DashboardView: View {
                 let layoutSize = LayoutSize.from(width: geometry.size.width)
                 let isCompactLayout = geometry.size.width < dashboardCompactLayoutThreshold
 
-                HStack(alignment: .top, spacing: isCompactLayout ? 0 : 24) {
-                    if !isCompactLayout {
+                if isCompactLayout {
+                    // Too narrow for two columns, so they stack: app usage first, then the figures.
+                    ScrollView {
+                        VStack(spacing: 16) {
+                            appUsageSection(layoutSize: layoutSize)
+                                .frame(height: max(geometry.size.height, 420))
+                            statsColumn(layoutSize: layoutSize)
+                        }
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 24) {
                         // Left column: Stats cards (single column, fixed width)
                         ZStack {
                             ScrollView(showsIndicators: false) {
-                                VStack(spacing: 16) {
-                                    ForEach(statsCards) { card in
-                                        statCard(
-                                            icon: card.icon,
-                                            title: card.title,
-                                            value: card.value,
-                                            subtitle: card.subtitle,
-                                            graphData: card.graphData,
-                                            graphColor: card.graphColor,
-                                            valueFormatter: card.valueFormatter,
-                                            layoutSize: layoutSize
-                                        )
-                                    }
-                                }
-                                .padding(.top, 2)
-                                .padding(.bottom, 20) // Extra padding for scroll affordance
+                                statsColumn(layoutSize: layoutSize)
+                                    .padding(.top, 2)
+                                    .padding(.bottom, 20) // Extra padding for scroll affordance
                             }
 
                             ScrollAffordance(height: 32, color: themeScrollAffordanceColor)
                         }
                         .frame(width: layoutSize.cardWidth)
-                    }
 
-                    // Right column: App usage (scrolls internally)
-                    appUsageSection(layoutSize: layoutSize)
+                        // Right column: App usage (scrolls internally)
+                        appUsageSection(layoutSize: layoutSize)
+                    }
+                    .frame(maxWidth: dashboardMaxWidth)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: dashboardMaxWidth)
-                .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 32)
             .padding(.bottom, 24)
@@ -603,6 +599,8 @@ public struct DashboardView: View {
         }
         .onDisappear {
             removeAppUsageRangeShortcutMonitor()
+            // Also when the window goes on to another view, which would not hear it close.
+            viewModel.isWindowVisible = false
         }
         .task {
             viewModel.isWindowVisible = true
@@ -1249,6 +1247,23 @@ public struct DashboardView: View {
                 graphColor: .recorderSeries1
             ),
         ]
+    }
+
+    private func statsColumn(layoutSize: LayoutSize) -> some View {
+        VStack(spacing: 16) {
+            ForEach(statsCards) { card in
+                statCard(
+                    icon: card.icon,
+                    title: card.title,
+                    value: card.value,
+                    subtitle: card.subtitle,
+                    graphData: card.graphData,
+                    graphColor: card.graphColor,
+                    valueFormatter: card.valueFormatter,
+                    layoutSize: layoutSize
+                )
+            }
+        }
     }
 
     private func statCard(

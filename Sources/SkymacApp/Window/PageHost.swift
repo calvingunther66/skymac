@@ -1,0 +1,249 @@
+import Recorder
+import SkymacMemory
+import SwiftUI
+
+/// What the window needs of the app.
+struct WindowServices {
+    let journal: Journal
+    var skills = SkillStore()
+    var history = History()
+    var settings: VoiceSettings?
+    var island: () -> Island = { Island() }
+    var stop: () -> Void = {}
+    var watch: () -> Void = {}
+    var islandChanged: () -> Void = {}
+    /// While details are on the screen, the window is left out of the history.
+    var keepOut: (Bool) -> Void = { _ in }
+    /// Whether a request runs.
+    var isBusy: () -> Bool = { false }
+    /// The next request goes on with that conversation. False while one runs.
+    var resume: (UUID) -> Bool = { _ in false }
+}
+
+/// The page that is shown, and only that one, so that nothing runs for the others.
+struct PageHost: View {
+    @Bindable var model: WindowModel
+    let services: WindowServices
+
+    var body: some View {
+        switch model.page {
+        case .now: NowHost(model: model, services: services)
+        case .activity: ActivityHost(model: model, services: services)
+        case .skills: SkillsHost(services: services)
+        case .history: HistoryHost(history: services.history)
+        case .health: RecorderScreen(content: .health)
+        case .voice:
+            if let settings = services.settings { VoicePage(settings: settings, islandChanged: services.islandChanged) }
+        case .claude: ClaudePage(lastAnswer: services.journal.entries.first { $0.by == .claude && $0.ending == .done }?.ended)
+            .task { await services.journal.load() }
+        case .safety: SafetyPage()
+        case .permissions: ScrollView { PermissionsView().frame(maxWidth: .infinity) }
+        // One branch for all of them, so that the settings stay as they are from tab to tab.
+        case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
+            if let tab = model.page.recorderTab { RecorderScreen(content: .settings(tab, target: model.target)) }
+        }
+    }
+}
+
+private struct NowHost: View {
+    let model: WindowModel
+    let services: WindowServices
+    @State private var state = NowState()
+    @State private var facts = Need.Facts()
+    @State private var history = HistoryLine()
+
+    var body: some View {
+        NowPage(
+            state: state, needs: Need.needs(facts), today: DaySummary(services.journal.entries, on: .now),
+            recent: Array(services.journal.entries.prefix(5)), history: history,
+            stop: services.stop, go: { model.go($0) },
+            openEntry: { entry in
+                model.go(.activity)
+                model.openRows = [entry.id]
+            },
+            pause: { RecorderHost.shared.pauseRecording(for: $0) }, record: { RecorderHost.shared.startRecording() },
+            timeline: { RecorderHost.shared.showTimeline() }
+        )
+        .task {
+            await services.journal.load()
+            var seconds = 0
+            var isSized = false
+            while !Task.isCancelled {
+                refresh(checksDisk: seconds % 30 == 0)
+                if !isSized, RecorderHost.shared.state == .ready {
+                    isSized = true
+                    history.bytes = await RecorderHost.shared.historySize()
+                }
+                if seconds % 5 == 0 {
+                    facts.textStopped = await RecorderHost.shared.hasTextReadingStopped()
+                    facts.recordingEnded = await RecorderHost.shared.hasStoppedByItself()
+                }
+                seconds += 1
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func refresh(checksDisk: Bool) {
+        let recorder = RecorderHost.shared
+        state = NowState(services.island())
+        if case .failed = recorder.state { facts.historyFailed = true } else { facts.historyFailed = false }
+        facts.hasAccessibility = Permission.accessibility.isGranted
+        facts.hasScreenRecording = Permission.screenRecording.isGranted
+        facts.hasMicrophone = Permission.microphone.isGranted
+        facts.hasInputMonitoring = Permission.inputMonitoring.isGranted
+        facts.recordsClicks = recorder.recordsClicks
+        facts.hasClaude = ClaudeCode.program != nil
+        facts.recordingInterrupted = recorder.isInterrupted
+        if checksDisk { facts.storageFull = recorder.isStorageNearlyFull }
+        history.recording =
+            switch recorder.state {
+            case .starting: .starting
+            case .failed: .closed
+            case .ready where recorder.isInterrupted: .interrupted
+            case .ready where recorder.isRecording: .on(since: recorder.recordingSince)
+            case .ready: recorder.pauseRemaining.map { HistoryLine.Recording.paused(secondsLeft: $0) } ?? .off
+            }
+    }
+}
+
+private struct ActivityHost: View {
+    @Bindable var model: WindowModel
+    let services: WindowServices
+    @State private var stored: [SessionFiles.Kept] = []
+    @State private var continuable: Set<UUID> = []
+    @State private var message: String?
+
+    /// What makes it look again at what is kept.
+    private struct Stamp: Equatable {
+        var count: Int
+        var open: Set<UUID>
+    }
+
+    var body: some View {
+        let journal = services.journal, lock = services.journal.details
+        ActivityPage(
+            entries: journal.entries,
+            access: DetailAccess(
+                state: lock.state, showsFreely: lock.showsFreely, details: { lock.details(of: $0) },
+                // Only these and Continue ever ask, and each only for the person's own click.
+                show: { Task { _ = await lock.unlock() } }, turn: { on in Task { _ = await journal.setShowsFreely(on) } },
+                continuable: continuable, resume: { resume($0) }),
+            clear: {
+                model.openRows = []
+                Task {
+                    await journal.clear()
+                    await look()
+                }
+            },
+            open: $model.openRows, keeps: journal.keepsDays, stored: stored,
+            keep: { days in
+                Task {
+                    await journal.setKeeps(days)
+                    await look()
+                }
+            },
+            remove: { id in
+                Task {
+                    if await journal.sessions?.remove(id) == false { message = "That conversation is in use. Try again in a moment." }
+                    await look()
+                }
+            }
+        )
+        .task(id: Stamp(count: journal.entries.count, open: model.openRows)) {
+            await journal.load()
+            await look()
+        }
+        .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {}
+        // Before any detail is drawn, and whether or not a row is open.
+        .onChange(of: lock.state, initial: true) { services.keepOut(lock.state == .open) }
+        .onDisappear {
+            lock.lock()
+            services.keepOut(false)
+        }
+    }
+
+    private func look() async {
+        guard let sessions = services.journal.sessions else { return }
+        stored = await sessions.kept()
+        var there = Set(stored.map(\.id))
+        // One that is not put away yet can be gone on with too.
+        for entry in services.journal.entries where model.openRows.contains(entry.id) {
+            if let id = entry.session, await sessions.isThere(id) { there.insert(id) }
+        }
+        continuable = there
+    }
+
+    /// Unlocks as Show Details does, puts the files back and makes the next request go on there.
+    private func resume(_ id: UUID) {
+        let busy = "Continue when the running request is done."
+        guard !services.isBusy() else {
+            message = busy
+            return
+        }
+        Task {
+            guard let sessions = services.journal.sessions, await services.journal.details.unlock() else { return }
+            switch await sessions.giveBack(id) {
+            case .given:
+                message = services.resume(id)
+                    ? "Your next request goes on with that conversation, if you make it within ten minutes. It is sent to Claude again and uses your plan."
+                    : busy
+            case .gone: message = "skymac no longer has that conversation."
+            case .locked: message = "It could not be opened on this Mac."
+            case .damaged: message = "What skymac kept of it is damaged."
+            case .occupied: message = "Claude Code has other files in its place, so nothing was changed."
+            case .failed: message = "It could not be put back. Nothing was changed."
+            }
+        }
+    }
+}
+
+private struct SkillsHost: View {
+    let services: WindowServices
+    @State private var skills: [Skill] = []
+    @State private var problem: String?
+
+    var body: some View {
+        SkillsPage(
+            skills: skills, uses: SkillUse.uses(services.journal.entries), keeps: services.journal.keepsDays, problem: problem,
+            trash: { skill in
+                do {
+                    try services.skills.remove(skill.id)
+                    (skills, problem) = (services.skills.all(), nil)
+                } catch { problem = error.localizedDescription }
+            },
+            watch: services.watch
+        )
+        // Claude can add one while this is open.
+        .task {
+            await services.journal.load()
+            while !Task.isCancelled {
+                let now = services.skills.all()
+                if now != skills { skills = now }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
+/// The recorder's dashboard, or in its place what is recorded and who may read it. Each gets the whole page.
+private struct HistoryHost: View {
+    let history: History
+    @State private var isExplaining = !RecorderHost.shared.isRecording || !MemoryTools.usesHistory
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button(isExplaining ? "Show Screen History" : "What Is Recorded…") { isExplaining.toggle() }
+            }
+            .padding(.horizontal, 28).padding(.vertical, 10)
+            Divider()
+            if isExplaining {
+                ScrollView { HistoryView(history: history).frame(maxWidth: .infinity) }
+            } else {
+                RecorderScreen(content: .history)
+            }
+        }
+    }
+}

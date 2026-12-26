@@ -87,7 +87,7 @@ No hype, no numbers that were not measured, no promise about work that is not fi
 
 ## In the app
 
-The Swift is in `../Sources/SkymacApp`: `Theme.swift`, `SkyCursor.swift`, `SkyShimmer.swift` and `SkyCard.swift`. It has no assets.
+The Swift is in `../Sources/SkymacLook`: `Theme.swift`, `SkyCursor.swift`, `SkyShimmer.swift` and `SkyCard.swift`. It has no assets.
 
 | Part | Use | In place of |
 |---|---|---|

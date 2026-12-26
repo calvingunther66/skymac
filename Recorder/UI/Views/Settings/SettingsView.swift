@@ -42,7 +42,13 @@ public struct SettingsView: View {
 
     // MARK: - Initialization
 
-    public init(initialTab: SettingsTab? = nil, initialScrollTargetID: String? = nil) {
+    /// Inside skymac's window, which has its own sidebar and chooses the tab. A change of these moves to it.
+    let isEmbedded: Bool
+    let requestedTab: SettingsTab?
+    let requestedTargetID: String?
+
+    public init(initialTab: SettingsTab? = nil, initialScrollTargetID: String? = nil, isEmbedded: Bool = false) {
+        (self.isEmbedded, requestedTab, requestedTargetID) = (isEmbedded, initialTab, initialScrollTargetID)
         _shellViewModel = StateObject(
             wrappedValue: SettingsShellViewModel(
                 initialTab: initialTab,
@@ -382,7 +388,18 @@ public struct SettingsView: View {
             .ignoresSafeArea()
     }
 
-    var settingsShell: some View {
+    @ViewBuilder var settingsShell: some View {
+        if isEmbedded {
+            content
+                .frame(maxWidth: settingsMaxWidth)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(settingsBackground)
+        } else {
+            standaloneShell
+        }
+    }
+
+    private var standaloneShell: some View {
         GeometryReader { geometry in
             let windowWidth = geometry.size.width
             let detached = windowWidth > settingsMaxWidth
@@ -478,13 +495,15 @@ public struct SettingsView: View {
             }
         }
         .background {
-            // Hidden button for Cmd+K shortcut
-            Button("") {
-                openSettingsSearch(source: "keyboard_cmd_k")
+            // Hidden button for Cmd+K shortcut. Inside skymac's window, the sidebar's search has it.
+            if !isEmbedded {
+                Button("") {
+                    openSettingsSearch(source: "keyboard_cmd_k")
+                }
+                .keyboardShortcut("k", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
             }
-            .keyboardShortcut("k", modifiers: .command)
-            .frame(width: 0, height: 0)
-            .opacity(0)
         }
     }
 
@@ -495,6 +514,12 @@ public struct SettingsView: View {
     public var body: some View {
         let _ = UIDiagnostics.render("SettingsView.body")
         settingsBodyBase
+            .onChange(of: requestedTab) { tab in
+                if isEmbedded, let tab { shellViewModel.selectedTab = tab }
+            }
+            .onChange(of: requestedTargetID) { target in
+                if isEmbedded, let target { requestNavigation(to: target) }
+            }
             .onChange(of: shellViewModel.selectedTab) { newTab in
         let _ = UIDiagnostics.render("SettingsView.body")
                 postSelectedTabNotification(newTab)

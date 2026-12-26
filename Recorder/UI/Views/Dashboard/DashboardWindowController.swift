@@ -23,6 +23,8 @@ public class DashboardWindowController: NSObject {
 
     private(set) var window: NSWindow?
     private var coordinator: AppCoordinator?
+    /// skymac's own window, which the app hosts in place of this one. See `RecorderHost.host`.
+    var elsewhere: (window: () -> NSWindow?, show: () -> Void)?
 
     /// Whether the dashboard window is currently visible
     public private(set) var isVisible = false
@@ -62,6 +64,15 @@ public class DashboardWindowController: NSObject {
     /// Show the dashboard window
     public func show() {
         Log.info("[DashboardWindowController] show requested state=\(windowStateSnapshot())", category: .ui)
+
+        if let elsewhere {
+            let wasVisible = isVisible && window?.isVisible == true
+            elsewhere.show()
+            window = elsewhere.window()
+            isVisible = true
+            if !wasVisible { NotificationCenter.default.post(name: .dashboardDidOpen, object: nil) }
+            return
+        }
 
         // If window already exists and is visible, just bring it to front
         if let window = window, window.isVisible {

@@ -1,4 +1,5 @@
 import Recorder
+import SkymacLook
 import SkymacMemory
 import SwiftUI
 
@@ -33,7 +34,7 @@ struct HistoryView: View {
             if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
         }
         .padding(24)
-        .frame(width: 520)
+        .frame(maxWidth: 560, alignment: .leading)
         .task {
             while !Task.isCancelled {
                 do { (health, problem) = (try await history.health(), nil) } catch { problem = "Not readable: \(error.localizedDescription)" }
@@ -75,66 +76,5 @@ struct HistoryView: View {
             Spacer(minLength: 12)
             button()
         }
-    }
-}
-
-/// What the person taught.
-struct SkillsView: View {
-    let store: SkillStore
-    @State private var skills: [Skill] = []
-    @State private var problem: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SkyDissolve().scaleEffect(y: -1)
-            if skills.isEmpty {
-                VStack(spacing: 14) {
-                    SkyCursor(state: .watching, cell: 4).accessibilityHidden(true)
-                    Text("Nothing learned yet").font(.title3.weight(.semibold))
-                    Text("Choose Watch Me in skymac’s menu, or say “watch me file an expense”. Do it once. Then say “done”.")
-                        .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 340)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 14) { ForEach(skills) { card($0) } }.padding(20)
-                }
-            }
-            if let problem { Text(problem).font(.footnote).foregroundStyle(.red).padding(8) }
-        }
-        .frame(width: 560, height: 460)
-        // Claude can add one while this is open.
-        .task {
-            while !Task.isCancelled {
-                let now = store.all()
-                if now != skills { skills = now }
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
-    }
-
-    private func card(_ skill: Skill) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(skill.id.replacing("-", with: " ")).font(.headline)
-            Text(skill.summary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            DisclosureGroup("Steps") {
-                Text(skill.steps).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-            }
-            HStack {
-                if let learned = skill.learned { Text("Learned \(learned.formatted(date: .abbreviated, time: .omitted))").font(.footnote).foregroundStyle(.secondary) }
-                Spacer()
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([skill.file]) }
-                Button("Move to Trash") {
-                    do {
-                        try store.remove(skill.id)
-                        (skills, problem) = (store.all(), nil)
-                    } catch { problem = error.localizedDescription }
-                }
-            }
-            .controlSize(.small)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .skyCard(.learned)
     }
 }

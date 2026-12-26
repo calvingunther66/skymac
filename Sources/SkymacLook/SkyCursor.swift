@@ -4,10 +4,10 @@ import AppKit
 import SwiftUI
 
 /// What skymac is doing. The shape says it as well as the colour.
-enum SkyState: String, CaseIterable, Sendable {
+public enum SkyState: String, CaseIterable, Sendable {
     case idle, listening, thinking, remembering, speaking, acting, waiting, watching, stopped
 
-    var label: String {
+    public var label: String {
         switch self {
         case .idle: "Idle"
         case .listening: "Listening"
@@ -33,17 +33,19 @@ enum SkyState: String, CaseIterable, Sendable {
 
 /// The arrow, 15 cells square with its rim. The tip is one cell in from the top left.
 /// Only thinking and watching run a timeline, and only while they are on screen.
-struct SkyCursor: View {
-    var state: SkyState
+public struct SkyCursor: View {
+    public var state: SkyState
     /// The side of one cell, in points. Use 1, 2, 3 or 4, so that cells stay sharp.
-    var cell: CGFloat = 2
+    public var cell: CGFloat
     /// How loud the voice is, from 0 to 1, for listening.
-    var level: Double = 0
+    public var level: Double
+
+    public init(state: SkyState, cell: CGFloat = 2, level: Double = 0) { (self.state, self.cell, self.level) = (state, cell, level) }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var scale
 
-    var body: some View {
+    public var body: some View {
         Group {
             if let beat = state.beat, !reduceMotion {
                 TimelineView(.periodic(from: .now, by: beat)) { timeline in
@@ -67,18 +69,21 @@ struct SkyCursor: View {
     }
 }
 
-enum SkyArrow {
+public enum SkyArrow {
     /// The first and last filled cell of each row.
     private static let rows = [
         (0, 1), (0, 4), (1, 7), (1, 11), (1, 9), (2, 7), (2, 5), (2, 5), (3, 4), (3, 4), (3, 3), (3, 3),
     ]
 
-    struct Cell: Hashable { var x, y: Int }
+    public struct Cell: Hashable, Sendable {
+        public var x, y: Int
+        public init(x: Int, y: Int) { (self.x, self.y) = (x, y) }
+    }
 
-    static let body: [Cell] = rows.enumerated().flatMap { y, row in (row.0...row.1).map { Cell(x: $0, y: y) } }
+    public static let body: [Cell] = rows.enumerated().flatMap { y, row in (row.0...row.1).map { Cell(x: $0, y: y) } }
 
     /// The cells around some others, corners too.
-    static func rim(of cells: Set<Cell>) -> Set<Cell> {
+    public static func rim(of cells: Set<Cell>) -> Set<Cell> {
         var rim: Set<Cell> = []
         for cell in cells {
             for dy in -1...1 { for dx in -1...1 { rim.insert(Cell(x: cell.x + dx, y: cell.y + dy)) } }
@@ -126,7 +131,7 @@ enum SkyArrow {
         Double(x - y) / 18 + noise > 0.5 ? SkyColor.cellBlue : SkyColor.cellViolet
     }
 
-    static func cells(_ state: SkyState, tick: Int, level: Double, size: CGFloat) -> SkyCells {
+    public static func cells(_ state: SkyState, tick: Int, level: Double, size: CGFloat) -> SkyCells {
         var drawing = SkyCells()
         var taken = Set(body)
         for cell in body { drawing.add(cell.x + 1, cell.y + 1, fill(state, cell.x, cell.y, tick: tick), size: size) }
@@ -152,8 +157,8 @@ enum SkyArrow {
 
 /// The menu bar image: an outline at rest, filled while Claude works. It is a template, so
 /// macOS colours it, and contentTintColor still works.
-enum SkyGlyph {
-    @MainActor static func image(working: Bool) -> NSImage {
+public enum SkyGlyph {
+    @MainActor public static func image(working: Bool) -> NSImage {
         let cells = working ? Set(SkyArrow.body) : SkyArrow.rim(of: Set(SkyArrow.body))
         let image = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
             NSColor.black.setFill()

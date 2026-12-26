@@ -392,6 +392,13 @@ public actor CGWindowListCapture {
             Log.warning("[CGWindowListCapture] Failed to capture CGImage for displayID=\(displayID), excludedCount=\(excludedIDs.count)", category: .capture)
             return nil
         }
+        // One may have been taken out after the windows were looked through. Then the picture may show it.
+        let isLate = windowServer.onScreenWindows()?.contains { window in
+            guard Self.isOwnWindowKeptOut(window), shouldConsiderWindowForCapture(window, displayBounds: windowServer.displayBounds(displayID)),
+                  let windowID = window[kCGWindowNumber as String] as? CGWindowID else { return false }
+            return !excludedIDs.contains(windowID)
+        } ?? PrivateWindow.isShowing
+        if isLate { return nil }
         let cgImage = captureResult.image
         let displaySurfaceBytes = Self.estimatedImageSurfaceBytes(width: cgImage.width, height: cgImage.height)
         lastDisplaySurfaceBytes = displaySurfaceBytes
@@ -488,7 +495,7 @@ public actor CGWindowListCapture {
                 redactionContextByWindowID: redactionContextByWindowID,
                 redactionWindowOrder: redactionWindowOrder,
                 visibleWindowContext: visibleWindowContext,
-                captureBlockReason: hasExclusionRules(config) ? Self.windowListUnavailableReason : nil
+                captureBlockReason: hasExclusionRules(config) || PrivateWindow.isShowing ? Self.windowListUnavailableReason : nil
             )
         }
 
@@ -556,6 +563,19 @@ public actor CGWindowListCapture {
                 privateCompanionCandidatesByPID[ownerPID, default: []].append(
                     (windowID: windowID, bundleID: bundleID, ownerName: ownerName)
                 )
+            }
+
+            // skymac's own window while it shows what must not reach the history
+            if Self.isOwnWindowKeptOut(windowInfo) {
+                excludedIDs.insert(windowID)
+                redactedWindowIDs.insert(windowID)
+                redactionWindowOrder.append(windowID)
+                redactionContextByWindowID[windowID] = RedactionWindowContext(
+                    reason: "Private details in skymac",
+                    appBundleID: bundleID,
+                    appName: appDisplayName(ownerName: ownerName, bundleID: bundleID)
+                )
+                continue
             }
 
             // Check 1: Excluded app bundle IDs (check by bundle ID from PID)
@@ -798,6 +818,14 @@ public actor CGWindowListCapture {
             visibleWindowContext: visibleWindowContext,
             captureBlockReason: captureBlockReason
         )
+    }
+
+    /// An ordinary window of this app whose sharing type is none. The sharing type alone does not keep
+    /// this capture from reading it, so it is masked here. The app sets it while details are on the screen.
+    private static func isOwnWindowKeptOut(_ window: [String: Any]) -> Bool {
+        window[kCGWindowOwnerPID as String] as? pid_t == ProcessInfo.processInfo.processIdentifier
+            && window[kCGWindowLayer as String] as? Int == 0
+            && window[kCGWindowSharingState as String] as? Int == 0
     }
 
     /// Get bundle ID for a process ID

@@ -576,6 +576,7 @@ extension SettingsView {
         resetStorageSettings()
         resetPrivacySettings()
         resetAdvancedSettings()
+        NotificationCenter.default.post(name: .skymacSettingsWereReset, object: nil)
     }
 
     func deleteAllData() {

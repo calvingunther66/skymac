@@ -1,4 +1,5 @@
 import AppKit
+import SkymacLook
 import SwiftUI
 
 /// skymac's own pointer. It glides to what is about to be pressed and says its name. Clicks go

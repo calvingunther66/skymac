@@ -26,7 +26,8 @@ public final class RecorderHost: NSObject {
     /// The state, or whether it records, has changed.
     public var onChange: () -> Void = {}
 
-    private var coordinatorWrapper: AppCoordinatorWrapper?
+    /// The pages of skymac's window read it too.
+    private(set) var coordinatorWrapper: AppCoordinatorWrapper?
     private var control: RecordingControl?
     private var waiting: [() -> Void] = []
     private var lock: CInt = -1

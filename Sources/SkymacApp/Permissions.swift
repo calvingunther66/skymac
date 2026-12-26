@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import ApplicationServices
+import SkymacLook
 import SwiftUI
 
 /// What macOS has to allow. Only a person can answer its questions: skymac asks,
@@ -132,7 +133,7 @@ struct PermissionsView: View {
             }
         }
         .padding(24)
-        .frame(width: 520)
+        .frame(maxWidth: 560)
         // macOS does not announce these changes.
         .task {
             while !Task.isCancelled {

@@ -79,7 +79,7 @@ final class VoiceSettings {
     /// macOS keeps this one, and shows it in System Settings.
     var opensAtLogin: Bool {
         didSet {
-            guard opensAtLogin != oldValue else { return }
+            guard opensAtLogin != oldValue, opensAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
             do {
                 if opensAtLogin {
                     try SMAppService.mainApp.register()
@@ -91,6 +91,9 @@ final class VoiceSettings {
             }
         }
     }
+
+    /// General's "Launch at Login" changes it too.
+    func readOpensAtLogin() { opensAtLogin = SMAppService.mainApp.status == .enabled }
 
     init(_ action: @escaping () -> Void) {
         key = HotKey(action)

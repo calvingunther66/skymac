@@ -195,7 +195,7 @@ extension SettingsView {
                 resetAllSettings()
             }
         } message: {
-            Text("This will reset all settings to their defaults. Your recordings will not be deleted.")
+            Text("This will reset all settings to their defaults, also those for talking to skymac and for Claude, and turn off showing details without unlocking. Your recordings and activity will not be deleted.")
         }
         .alert("Delete All Data?", isPresented: $showingDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}

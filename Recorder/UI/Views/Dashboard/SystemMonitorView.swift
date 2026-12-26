@@ -18,8 +18,12 @@ public struct SystemMonitorView: View {
         case memory
     }
 
-    public init(coordinator: AppCoordinator) {
+    /// Inside skymac's window, whose sidebar is the way back.
+    private let isEmbedded: Bool
+
+    public init(coordinator: AppCoordinator, isEmbedded: Bool = false) {
         self.coordinator = coordinator
+        self.isEmbedded = isEmbedded
         _viewModel = StateObject(wrappedValue: SystemMonitorViewModel(coordinator: coordinator))
     }
 
@@ -110,32 +114,34 @@ public struct SystemMonitorView: View {
 
     private var header: some View {
         HStack(alignment: .center) {
-            // Back button
-            Button(action: {
-                NotificationCenter.default.post(name: .openDashboard, object: nil)
-            }) {
-                HStack(spacing: 6) {
-                    RecorderSymbol("chevron.left", size: 12, weight: .semibold)
-                    Text("Dashboard")
-                        .font(.recorderCaptionMedium)
+            if !isEmbedded {
+                // Back button
+                Button(action: {
+                    NotificationCenter.default.post(name: .openDashboard, object: nil)
+                }) {
+                    HStack(spacing: 6) {
+                        RecorderSymbol("chevron.left", size: 12, weight: .semibold)
+                        Text("Dashboard")
+                            .font(.recorderCaptionMedium)
+                    }
+                    .foregroundColor(.recorderInk2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(isHoveringBack ? Color.recorderSurfaceHover : Color.recorderSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: .radiusSm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: .radiusSm, style: .continuous)
+                            .stroke(Color.recorderBorderStrong, lineWidth: 1)
+                    )
                 }
-                .foregroundColor(.recorderInk2)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(isHoveringBack ? Color.recorderSurfaceHover : Color.recorderSurface)
-                .clipShape(RoundedRectangle(cornerRadius: .radiusSm, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: .radiusSm, style: .continuous)
-                        .stroke(Color.recorderBorderStrong, lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isHoveringBack = hovering
-                if hovering {
-                    NSCursor.pointingHand.push()
-                } else {
-                    NSCursor.pop()
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    isHoveringBack = hovering
+                    if hovering {
+                        NSCursor.pointingHand.push()
+                    } else {
+                        NSCursor.pop()
+                    }
                 }
             }
 
@@ -946,8 +952,8 @@ public struct SystemMonitorView: View {
     }
 
     private func installScrollMonitorIfNeeded() {
-        scrollLatch.installMonitorIfNeeded { event in
-            event.window?.title == "System Monitor"
+        scrollLatch.installMonitorIfNeeded { [isEmbedded] event in
+            event.window?.title == (isEmbedded ? "skymac" : "System Monitor")
         }
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import SkymacCore
+import SkymacLook
 import SwiftUI
 
 /// Outlines the control of a planned click for a few seconds. Clicks and keys go

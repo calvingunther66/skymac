@@ -75,6 +75,21 @@ final class ClaudeCode: Brain {
         (self.folder, self.helper, self.socket, self.program) = (folder, helper, socket, program)
     }
 
+    /// Puts its own copy of each conversation away. Nil leaves it all where Claude Code has it.
+    var sessions: SessionFiles? {
+        didSet {
+            // What the last launch left.
+            if let sessions { Task { await sessions.putAway() } }
+        }
+    }
+    /// The latest run's conversation, as soon as it is known: a stopped or failed run has one too.
+    var latestSession: String?
+    /// Waits for the conversation to be too old to go on with.
+    private var idle: Task<Void, Never>?
+
+    /// Seconds after its last use that a conversation is put away.
+    private static let rest = 600.0
+
     static var program: String? {
         let home = NSHomeDirectory()
         return ["\(home)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"].first(where: FileManager.default.isExecutableFile)
@@ -84,6 +99,49 @@ final class ClaudeCode: Brain {
 
     func run(
         _ request: String, id: String, continuing session: String?, skills: [Skill] = [], onTool: @escaping @MainActor (String) -> Void = { _ in }
+    ) async throws -> Answer {
+        let files = sessions
+        var seen: [String] = []
+        latestSession = session
+        idle?.cancel()
+        if let files {
+            if let session {
+                seen = [session]
+                await files.began(session)
+            }
+            // Whatever this request does not go on with is over.
+            Task { await files.putAway(keeping: session) }
+        }
+        func over() async {
+            guard let files else { return }
+            for id in seen { await files.ended(id) }
+            idle?.cancel()
+            idle = Task {
+                try? await Task.sleep(for: .seconds(Self.rest + 1))
+                if !Task.isCancelled { await files.putAway(idle: Self.rest) }
+            }
+        }
+        do {
+            // It may have been stopped while that was written down.
+            try Task.checkCancellation()
+            let answer = try await once(request, id: id, continuing: session, skills: skills, onTool: onTool) { found in
+                guard !seen.contains(found) else { return }
+                seen.append(found)
+                self.latestSession = found
+                await files?.began(found)
+            }
+            await over()
+            return answer
+        } catch {
+            await over()
+            throw error
+        }
+    }
+
+    /// One run of the program.
+    private func once(
+        _ request: String, id: String, continuing session: String?, skills: [Skill], onTool: @MainActor (String) -> Void,
+        onSession: @MainActor (String) async -> Void
     ) async throws -> Answer {
         guard let program else { throw Problem.missing }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -125,7 +183,7 @@ final class ClaudeCode: Brain {
         let complaint = Child.lines(of: errors.fileHandleForReading)
 
         var answer: Answer?
-        do { answer = try await Self.read(Child.lines(of: output.fileHandleForReading), session, onTool) } catch {
+        do { answer = try await Self.read(Child.lines(of: output.fileHandleForReading), session, onTool, onSession) } catch {
             child.stop()
             await child.reap()
             throw error
@@ -134,25 +192,36 @@ final class ClaudeCode: Brain {
         guard let answer else {
             var why = ""
             for await line in complaint { why += line + "\n" }
+            if session != nil, why.contains(Self.unknown) { throw Problem.noAnswer(Self.notContinued) }
             throw Problem.noAnswer(why.suffix(2000).trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        if session != nil, answer.isError, answer.text.contains(Self.unknown) { throw Problem.noAnswer(Self.notContinued) }
         return answer
     }
 
+    /// What Claude Code says of a conversation that it no longer has.
+    private static let unknown = "No conversation found"
+    private static let notContinued = "Claude Code couldn’t continue that conversation. What skymac keeps of it is still there."
+
     /// Nil if it ended without an answer.
-    private static func read(_ lines: AsyncStream<String>, _ session: String?, _ onTool: @MainActor (String) -> Void) async throws -> Answer? {
+    private static func read(
+        _ lines: AsyncStream<String>, _ session: String?, _ onTool: @MainActor (String) -> Void, _ onSession: @MainActor (String) async -> Void
+    ) async throws -> Answer? {
         var answer: Answer?
         var latest = session
         for await line in lines {
             guard let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
-            latest = event["session_id"] as? String ?? latest
+            if let found = event["session_id"] as? String {
+                latest = found
+                await onSession(found)
+            }
             switch event["type"] as? String {
             case "assistant":
                 let content = (event["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
                 for part in content where part["type"] as? String == "tool_use" { onTool(part["name"] as? String ?? "") }
             case "result":
                 answer = Answer(
-                    text: event["result"] as? String ?? "", session: latest,
+                    text: event["result"] as? String ?? (event["errors"] as? [String])?.first ?? "", session: latest,
                     isError: event["is_error"] as? Bool ?? false, tokens: tokens(event["usage"] as? [String: Any] ?? [:]))
             default: break
             }
