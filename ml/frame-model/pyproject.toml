@@ -19,7 +19,7 @@ dependencies = [
 frame-model = "frame_model.cli:main"
 
 [dependency-groups]
-dev = ["pytest==8.4.2"]
+dev = ["pytest==9.0.3"]
 
 [tool.uv.sources]
 index-gate = { path = "../index-gate", editable = true }
