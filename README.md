@@ -52,7 +52,8 @@ open build/Skymac.app
 ```
 
 These settings add tests: `SKYMAC_SPEECH_TEST=1` (15 s of speech), `SKYMAC_LIVE_TEST=1` (acts on skymac's own
-test app, needs Accessibility for the terminal) and `SKYMAC_CLAUDE_TEST=1` (uses your Claude plan).
+test app and shows the island, needs Accessibility for the terminal), `SKYMAC_WEB_TEST=1` (reads local pages in a
+Google Chrome of its own, needs the same) and `SKYMAC_CLAUDE_TEST=1` (uses your Claude plan).
 
 skymac keeps a log of what it did in `~/Library/Application Support/io.github.calvingunther66.skymac/`. What was
 typed is not in it. Escape twice, or **Stop** in the menu bar, stops the work.

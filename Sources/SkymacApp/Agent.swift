@@ -28,6 +28,9 @@ final class Agent {
     /// The request being worked on, or nil. For the menu bar.
     private(set) var current: String? { didSet { onChange() } }
     var onChange: () -> Void = {}
+    /// What happens, for the island. It only reports.
+    var onIsland: (Island.Event) -> Void = { _ in }
+    private let questions = Questions()
 
     /// `name` keeps a check run from a script apart from the app. `folder` holds the log, the
     /// skills and the socket. `dismiss` answers no to what `ask` still has open. `brain` gets
@@ -37,7 +40,9 @@ final class Agent {
         dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude
     ) throws {
         let log = ActionLog(folder.appending(path: "actions.log"))
-        let approve: Hands.Approver = { [voice] question in
+        let approve: Hands.Approver = { [voice, questions] question in
+            questions.open += 1
+            defer { questions.open -= 1 }
             voice.say("I need your OK to \(question.what).")
             return await ask(question)
         }
@@ -50,7 +55,21 @@ final class Agent {
         self.dismiss = dismiss
         let server = server
         socket = try SocketServer(path: path) { line, request in await server.handle(line, for: request) }
-        hands.onStop = { [weak self] in self?.halt() }
+        hands.onStop = { [weak self] in
+            guard let self else { return }
+            let id = hands.request
+            halt()
+            if let id { onIsland(.ended(id: id, .stopped, speech: nil)) }
+        }
+        hands.onStep = { [weak self] in self?.onIsland(.step(id: $0, $1, isOver: $2)) }
+        tools.onCall = { [weak self] in self?.onIsland(.tool(id: $0, $1)) }
+        questions.onChange = { [weak self] in self?.onIsland(.asking($0)) }
+        voice.onSpeech = { [weak self] id, speech in
+            switch speech {
+            case .began(let seconds): self?.onIsland(.speechBegan(id, seconds: seconds))
+            case .ended: self?.onIsland(.speechEnded(id))
+            }
+        }
         hands.onAim = { [pointer] in await pointer.aim(at: $0, $1, of: $2) }
         memory.onHistory = { [hands] in hands.knowsHistory = true }
         teacher.onChange = { [weak self] in self?.onChange() }
@@ -66,18 +85,29 @@ final class Agent {
     func ask(_ request: String, speaking: Bool = true) {
         halt()
         let id = hands.begin()
+        onIsland(.began(id: id, text: request, place: brain.place))
         current = request
         voice.isMuted = !speaking
         voice.chime()
         work = Task {
-            let answer: String
-            do { answer = try await self.answer(request, id) { _ in } } catch {
-                answer = "That didn’t work. \(error.localizedDescription)"
+            let text: String
+            let ending: Island.Ending
+            do {
+                // skymac's own tools report themselves, with their end.
+                let answer = try await self.answer(request, id) { [weak self] tool in
+                    if !tool.hasPrefix("mcp__skymac__") { self?.onIsland(.tool(id: id, Island.Tool(tool, [:]))) }
+                }
+                text = answer.text
+                ending = answer.isError ? .failed(.other) : .done(isSilent: ClaudeCode.isSilent(text))
+            } catch {
+                text = "That didn’t work. \(error.localizedDescription)"
+                ending = .failed(Island.Failure(error))
             }
             guard hands.request == id else { return }
             end()
             current = nil
-            if !ClaudeCode.isSilent(answer) { voice.say(answer) }
+            let speech = ClaudeCode.isSilent(text) ? nil : voice.say(text)
+            onIsland(.ended(id: id, ending, speech: speech))
         }
     }
 
@@ -85,10 +115,10 @@ final class Agent {
     func answer(_ request: String, onTool: @escaping @MainActor (String) -> Void = { _ in }) async throws -> String {
         let id = hands.begin()
         defer { if hands.request == id { end() } }
-        return try await answer(request, id, onTool)
+        return try await answer(request, id, onTool).text
     }
 
-    private func answer(_ request: String, _ id: String, _ onTool: @escaping @MainActor (String) -> Void) async throws -> String {
+    private func answer(_ request: String, _ id: String, _ onTool: @escaping @MainActor (String) -> Void) async throws -> Answer {
         // It may have been replaced before it began.
         try hands.check(id)
         // A request soon after the last one goes on with the same conversation.
@@ -97,7 +127,7 @@ final class Agent {
         let answer = try await brain.run(Self.situation(teacher.lesson) + request, id: id, continuing: recent, skills: memory.skills.all(), onTool: onTool)
         // An old request must not bring its conversation back.
         if let session = answer.session, !answer.isError, hands.request == id { self.session = (session, .now) }
-        return answer.text
+        return answer
     }
 
     /// What Claude cannot know by itself: the time, and whether it is being shown something.
@@ -112,6 +142,12 @@ final class Agent {
         if teacher.lesson != nil { return ask("I’m done showing you. Make it a skill.") }
         teacher.begin(nil)
         voice.say("I’m watching. Show me, then choose Finish Watching in the menu.")
+    }
+
+    /// Nothing is learned from what was shown.
+    func stopWatching() {
+        teacher.cancel()
+        voice.quiet()
     }
 
     func stop() {
@@ -143,4 +179,11 @@ final class Agent {
         voice.quiet()
         if current != nil { current = nil }
     }
+}
+
+/// Counts the questions that wait for an answer: a second one is refused at once, while the first stays.
+@MainActor
+private final class Questions {
+    var open = 0 { didSet { onChange(open > 0) } }
+    var onChange: (Bool) -> Void = { _ in }
 }

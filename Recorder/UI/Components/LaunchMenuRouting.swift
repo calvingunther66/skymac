@@ -69,6 +69,16 @@ enum LaunchMenuRouting {
         DashboardWindowController.shared.showSettings()
     }
 
+    /// Opening this page lets macOS ask about the OpenRouter key.
+    @MainActor
+    static func showKeySettings() {
+        if TimelineWindowController.shared.isVisible {
+            TimelineWindowController.shared.hideToShowDashboard()
+        }
+        DashboardWindowController.shared.show()
+        NotificationCenter.default.post(name: .openSettingsAI, object: nil)
+    }
+
     @MainActor
     static func showSystemMonitor() {
         NotificationCenter.default.post(name: .openSystemMonitor, object: nil)

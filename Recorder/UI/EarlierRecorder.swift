@@ -19,7 +19,7 @@ enum EarlierRecorder {
                 Log.error("[EarlierRecorder] skymac will not open at login: \(error)", category: .app)
             }
         }
-        // macOS asks the person whether skymac may read the key, so nothing waits for it.
+        // macOS may want to ask the person about the key. Then it stays until they do something that needs it.
         Task.detached(priority: .utility) { OpenRouterCredentialsManager.adoptEarlierKey() }
     }
 

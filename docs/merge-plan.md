@@ -223,9 +223,13 @@ names the button, its id or its position, and no code path reaches the hands wit
 
 *As built:* `Hands.swift` holds the only executor that can act, and its one entry point asks the gate every time. A
 click by position is turned into the control under it, which is then judged and pressed. If that has no name,
-skymac asks; it does not read the screen with OCR yet. System Settings, password managers, macOS prompts, Claude
+skymac asks. The card then shows which words the picture has there, read with Apple's Vision on this Mac (see stage 3). System Settings, password managers, macOS prompts, Claude
 and skymac itself are off limits. A password field is never typed into, even with a yes. Work in an app waits
 while the person uses that same app. A second running copy of an app under the same name is refused.
+
+*Decided:* what is read in a picture may add a question and never removes one. This is stricter than rule 3 above: a control without a name asks
+whatever was read on it. Such words are no name, back out of no dialog, and turn no refusal into a question. The rule is in `Gate.judge`, and a test
+compares every verdict with and without them.
 
 ### 3. Claude works the Mac
 The MCP server and `connect`. `look` and single-step `act` first, then steps in one call.
@@ -234,6 +238,63 @@ tokens and seconds of 3 to 5 fixed tasks are recorded here. The tasks stay the s
 compared with these numbers.
 
 *Changed:* this stage was to be compared with DeskDive, which was uninstalled on 2026-12-23. The numbers are not recorded yet.
+
+*As built:*
+- **It stays out of the way.** For each kind of step in `SkymacFixture` (press, click by position, type, replace, keys, scroll) a test compares the pointer,
+  the app in front, its focused window and the window on top, before and after. A round in which the person used the Mac is not counted. One exception was
+  found: Tab into a password field opens a small menu there, and that lifts the app's window over the others. A front app that really changes in the middle
+  of a step is not tested, because that would take the person's focus; the tests only tell skymac that its app is in use, and it waits.
+- That test found two faults. On macOS 27.4 Freefall's background clicks by position and scrolls reach the app without a window, so they did nothing and
+  were still reported as done. `Hands.swift` now sends events that name the window. And a list in the background ignores the first click, so a row is selected instead, and the report says so.
+  Any other view that ignores the first click in the background still does nothing, and is still reported as done.
+- A click by position on something unknown was judged by the name of its window. Now a window, a page or a group does not count as its name, so skymac asks. A click
+  on a text inside something that takes a press is judged as a press on that. On a page Chromium does not say what takes a click, so risky labels around the text ask too.
+- **Web pages.** Chromium describes a page only once asked. Google Chrome 159 needs only a question about the app's role, which is a read; `AXManualAccessibility` is
+  refused there and `AXEnhancedUserInterface` is not used. For Electron, skymac sets `AXManualAccessibility` for the app that the running request looks at or works in, and puts it
+  back when the request ends. It stays on if it was on before, if the app does not say, or if the person had the app in front meanwhile: the recorder needs it there to
+  see password fields, and asks only once. This was tested with a stand-in, not with a real Electron app. The last two cases are not tested at all.
+- Keys, clicks by position and typing at the cursor wake the page first. If it cannot be read, what is there counts as unknown.
+- Chrome moves the cursor 9 to 32 ms after it said that it did, so skymac waits for it before it types. **Not tested through `act`:** pressing, typing, scrolling and
+  clicking by position in a Chrome page. The tests for the first two are skipped while another Chrome runs, since skymac refuses a second copy of an app. By hand, in a
+  Chrome of its own in the background, a click by position and setting a field's value worked. Replacing a field's text there is expected to fail and say so: Chrome
+  reports the selection late and ignores text put in its place.
+- A page was there 0.3 s after the first look. One with 5000 paragraphs took 1.2 to 1.5 s with waking and 0.4 s after that, at its top and at its end. What is in view comes first.
+  All of one with 3000, as `gone` and a picture need it, took 1.3 s. If that does not fit into 3 s, `gone` is not confirmed and there is no picture.
+- What the description costs Chrome is not clear yet: nine readings showed 14 to 48 MB more afterwards, and the last three 14 to 45 MB less. Putting it back did not work: turning
+  `AXEnhancedUserInterface` off was refused, and 20 s later the description and the memory were still there.
+- **Each step can say what it expects:** `expect` for a text that should appear, `gone` for one that should not be there. skymac looks for up to 3 s. If it does not come, the
+  batch stops and the report says that the step was made but its result was not seen. What is gone has to be missing twice, in a window that was read in full.
+  If it was so before the step already, the report says that too.
+- **Controls without a name are read from the picture**, with Apple's Vision, on this Mac. The card shows the words drawn on the control, or around the place, as a
+  quotation in a box of its own. `look` adds them to at most 20 unnamed controls, marked as read from the picture, and takes no picture if there are none.
+  A control that only a label beside it or a picture inside names is listed with that name, as the gate counts it too. An ordinary press takes no picture either.
+- If a look had a picture, a control whose name does not say that it is drawn as "Delete" asks, until the request ends. A later reading that finds nothing, finds another word or
+  fails does not take that question away, and neither does a yes. So one that has really changed meanwhile can ask once too often.
+- The picture is of that app's window only, goes through the same password masking as the ones for Claude, and stays in memory. If the masking refuses, nothing is
+  read. The words go to the card and, from a look, to Claude. They are not in the log, on the island or in the answer to a step.
+- After a yes the place is read again. A letter more or less in a word of four letters or more is no change. Another word is one, and so is another number, also if only its point,
+  comma or minus differs. Then nothing is pressed. If it cannot be read the second time, the step goes on as it did before there were pictures. A control with a name was only asked
+  about for the risk drawn on it, so for that one only another risk is a change.
+- Around a place the card shows all words, but the yes is for those at the place itself and next to them on their line. A clock beside it may go on. A new risk beside it is a change.
+- **What it costs**, measured in test programs and not in skymac itself, where the recorder uses the same model: the question came 0.41 to 0.54 s after the step was asked for.
+  0.35 s of that is the wait for the password check. A look took 0.45 to 0.52 s longer. The recognition alone took 0.01 to 0.02 s for a button and 0.13 to 0.16 s for a window
+  of 2560 x 1600. The first use in a program took 30 to 37 MB. With that large window it rose to 135 MB at most, of which 50 to 60 MB were still there 12 to 42 s later.
+- The first use after a new build took 33 to 39 s, because macOS prepares the model for each program anew. Later starts took 0.06 to 0.3 s. skymac waits 1 s at most, asks without the
+  words, and lets macOS finish. It does this with an image of its own, so no picture of the screen is held meanwhile.
+- If a look gets no words in time, or the picture is refused, it has cost up to 1 s. Later looks at that app do not try again until the next request. A long page, or a window
+  with more than 1300 controls, is expected to end that way. This was tested with a stand-in for a slow picture, not with such a page.
+- If Vision hangs for good, there are no more words until skymac is started again, and the picture it was reading stays in memory. Nothing says so. The questions are asked all the same.
+- Without Screen Recording permission all is as before, and Vision is not loaded. That was tested with a stand-in for the refusal. **Not tested:** other apps than `SkymacFixture`, web pages, sheets and open menus, and
+  other scripts than Latin. If two windows of an app have the same place and size, nothing is read, since it is not clear which one is meant. That is not tested either.
+
+*The fixed tasks.* All of them use `SkymacFixture --rows 300`, started anew each time. It only counts, and holds nobody's data.
+
+| Task, as spoken | Done when | Calls | Tokens | Seconds |
+|---|---|---|---|---|
+| "Press Count three times in the skymac fixture and tell me what it says." | It printed `Pressed count-button` three times | | | |
+| "Write hello into the note, then replace it with bye." | The note is `bye` | | | |
+| "Select message 100 in the list." | The status is `Selected 100` | | | |
+| "Save, and tell me once it is saved." | The status is `Saved`, and Claude said so after that | | | |
 
 ### 3b. Memory and skills
 Added on 2026-12-24. The recorder keeps the screen, its text and, since a fix for stalled lookups, clicks. skymac turns that into three tools:
@@ -251,6 +312,37 @@ Added on 2026-12-24. The recorder keeps the screen, its text and, since a fix fo
   and messages in other apps keep their usual rules.
 - skymac says so when pictures arrive and clicks do not. Click recording had been broken for two months without a sign.
 - Clicks with their screens are also the training data for stage 6: `skymac-history export` writes them. They are the person's own steps, not Claude's.
+
+*A lighter recorder,* 2026-12-25. Over four quiet minutes the installed app used 6.4 percent of one core and wrote almost nothing. The numbers below are from test
+programs on the development Mac, with invented pictures and an invented history.
+- **The key for the cloud is never asked for in the background.** If macOS would ask before it gives the OpenRouter key, the descriptions from the cloud wait, and those made
+  on this Mac go on. The skymac menu then has the line "OpenRouter Key Needs Your OK…", and the System Monitor window says "Needs Your OK". Both lead to Settings > AI & Models.
+  Opening that page is enough for macOS to ask. It may also ask when you use a key there, or ask a question that uses the cloud. A refused read no longer counts as "no key",
+  and a key from Retrace waits until you say yes or save another one. An answer that comes after you saved or deleted the key changes nothing.
+  Of five ways to read an item without a prompt, only switching the prompts off for the moment of the read worked. It was tried with throwaway keychains and two programs with
+  different signatures: refused in 8 to 12 ms, no prompt. A locked keychain asks even then, so it is not touched. The keychain of the system is always locked and does not count.
+- **A duplicate is found before it is converted.** Shrinking and converting a screenshot of 3274 x 2048 was most of the work, and most screenshots are duplicates. skymac now compares
+  the raw pixels first. That check may only say "certainly the same", and otherwise the old check decides, so no frame is dropped that was kept before: tested on 50
+  pairs of invented screens, on noise, and for the sizes of ten displays. Deciding whether a screenshot is a duplicate took 1 ms of processor time instead of 43 to 53, or 4 ms when 3 of 40 had
+  to be converted, and with one window hidden 1 instead of 49. Taking the screenshot costs the program 0.5 ms more in both cases. The lists of windows, the masking and the names that
+  the app also looks up were not measured. The gain is not certain: in one of three later runs, small changes on a screen that looked still made it convert 37 of 40, at 38 ms each. The
+  most memory a run of 40 screenshots took fell from 84 to 63 MB, and stayed at 84 to 86 MB when some had to be converted.
+- **A title that keeps changing is captured once per interval.** The title of one window changed 63 times in a minute, probably from a spinner, and each change took a
+  screenshot, so 5 seconds became 1. Now such changes share one screenshot per interval. A title that has stood still for 2 seconds does not wait for that, as a page's does and a
+  spinner's does not. The price: with an interval of 5 seconds, a page that opens in the same window within 5 seconds of the last screenshot for a title, and is left again within 2, can be missed. Before, it
+  was captured. Memory pressure and heat do not stretch this interval. Another window, another app, a click, scrolling and typing are captured at once, as before. A made-up spinner
+  gave 5 screenshots instead of 24. That test makes up the changes. That macOS reports them this way for real windows can only be seen in the installed app.
+- **Smaller things.** The writing connection keeps 4 MB of the database in memory instead of 16. On an invented history of 940 MB, adding a frame took 0.88 ms with both, and
+  the program was 15 MB smaller. The process monitor samples once a minute while its window is closed, instead of every 15 seconds (30 on battery): 5 ms of processor time a
+  minute instead of 18.
+- **Measured, not changed.** The write-ahead log compresses each kept frame of 2560 x 1601 with LZFSE in 75 to 80 ms, to 1.9 MB. LZ4 needs 9 to 10 ms, to 3.5 MB. The model that
+  sorts screens takes 14 MB in skymac and about 180 MB that macOS holds outside it while it is loaded, and 2 ms of processor time a screen. The log of freed memory
+  did not find the owner of the blocks of 640 to 1520 KB seen in the app. In the test, compressing left two blocks of 2.2 and 2.4 MB, used again for each frame, and only the JPEG
+  pictures of the timeline had sizes near those, about 700 to 1100 KB.
+
+**Not tested:** all of this in the installed app: its processor time over a day, its memory, and whether macOS stays quiet after the next update. The smaller cache was not tried with
+an encrypted history. **Still open:** the key of an encrypted history can bring up a question at the start. So can the master key, and at any time: with phrase redaction or the secret
+scrubber on, the first screen with a match makes skymac read it in the background. After a No, the next match asks again.
 
 ### 4. Quick requests and conversation
 Skyfall's rules in front of Claude, plus `listen` and `say`.

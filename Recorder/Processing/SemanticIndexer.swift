@@ -263,13 +263,7 @@ public actor SemanticIndexer {
         // and on-device vector embeddings are always generated.
         await processBaselineStage(nowMs: nowMs)
 
-        let apiKey = OpenRouterCredentialsManager.getAPIKey() ?? ""
-        guard !apiKey.isEmpty else {
-            currentStatus = .awaitingKey
-            currentStatusMessage = "OpenRouter API Key not configured (Stage 1 on-device active)"
-            Log.info("[SemanticIndexer] OpenRouter API key not configured; Stage 1 baseline on-device indexing active", category: .processing)
-            return .noAPIKey
-        }
+        guard let apiKey = cloudKey() else { return .noAPIKey }
 
         // Stage 2: Deep visual indexing via vision LLM, strictly governed by daily request budget
         do {
@@ -386,6 +380,24 @@ public actor SemanticIndexer {
             Log.error("[SemanticIndexer] Batch selection failed: \(error.localizedDescription)", category: .processing)
             return .error(error.localizedDescription)
         }
+    }
+
+    /// The key for stage 2, or nil and the reason in the status. Nobody asked for this work, so macOS must not ask anybody about it.
+    func cloudKey(reading read: () -> OpenRouterCredentialsManager.KeyRead = OpenRouterCredentialsManager.getAPIKeyQuietly) -> String? {
+        let before = currentStatus
+        switch read() {
+        case .key(let key):
+            return key
+        case .missing:
+            currentStatus = .awaitingKey
+            currentStatusMessage = "OpenRouter API Key not configured (Stage 1 on-device active)"
+        case .refused:
+            currentStatus = .needsPermission
+            currentStatusMessage = "Needs your OK: macOS wants to ask you before skymac reads your OpenRouter key. Open Settings > AI & Models to answer. Until then, frames are described on this Mac only."
+        }
+        // The loop comes by every 30 seconds.
+        if currentStatus != before { Log.info("[SemanticIndexer] No cloud key (\(currentStatus.rawValue)); on-device indexing goes on", category: .processing) }
+        return nil
     }
 
     /// Stage 1: Fast image-free on-device baseline indexing using Apple Foundation Models & NaturalLanguage.

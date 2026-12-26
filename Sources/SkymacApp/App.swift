@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: VoiceSettings?
     private var statusMenu: StatusMenu?
     private var panel: VoicePanel?
+    private var island: IslandPanel?
     private var model: VoiceModel?
     private var listener: Listener?
     private var reading: Task<Void, Never>?
@@ -95,9 +96,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { agent = try Agent() } catch { NSLog("skymac's tools did not start: \(error)") }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
         statusMenu = StatusMenu(opened: { [weak self] in self?.agent?.teacher.personTurnedHere() }) { [weak self] in self?.choose($0) }
-        agent?.onChange = { [weak self] in self?.statusMenu?.show(request: self?.agent?.current, lesson: self?.agent?.teacher.lesson) }
+        island = IslandPanel(
+            voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
+            stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() })
+        island?.send(.on(IslandPanel.isWanted))
+        agent?.onIsland = { [weak self] in self?.island?.send($0) }
+        agent?.onChange = { [weak self] in
+            self?.statusMenu?.show(request: self?.agent?.current, lesson: self?.agent?.teacher.lesson)
+            self?.island?.send(.lesson(self?.agent?.teacher.lesson))
+        }
         let recorder = RecorderHost.shared
-        recorder.onChange = { [weak self] in self?.statusMenu?.showRecording() }
+        recorder.onChange = { [weak self] in
+            self?.statusMenu?.showRecording()
+            self?.showRecording()
+        }
+        showRecording()
         Task { await recorder.start() }
     }
 
@@ -125,6 +138,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// skymac://timeline and the like.
     func application(_: NSApplication, open urls: [URL]) { urls.forEach(RecorderHost.shared.open) }
 
+    private func showRecording() { island?.send(.recording(RecorderHost.shared.isRecording && !RecorderHost.shared.isInterrupted)) }
+
+    /// Stop on the island ends what it shows.
+    private func stop(_ target: Island.Target) {
+        switch target {
+        case .microphone: finish()
+        case .lesson: agent?.stopWatching()
+        case .request: agent?.stop()
+        }
+    }
+
     private func choose(_ choice: StatusMenu.Choice) {
         switch choice {
         case .talk: talk()
@@ -138,8 +162,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .record: RecorderHost.shared.startRecording()
         case .history: history.show()
         case .settings: RecorderHost.shared.showSettings()
+        case .key: RecorderHost.shared.showKeySettings()
         case .dryRun: dryRun.show()
         case .permissions: permissions.show()
+        case .island:
+            IslandPanel.isWanted.toggle()
+            statusMenu?.showIsland()
+            island?.send(.on(IslandPanel.isWanted))
         }
     }
 
@@ -225,6 +254,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 finish()
             }
         }
+        model.onPhase = { [weak self, weak model] in
+            // One that is closed says nothing more.
+            guard let self, let model, self.model === model else { return }
+            island?.send(.microphone(model.phase == .listening))
+        }
         self.model = model
         let panel = VoicePanel(model, settings: settings)
         self.panel = panel
@@ -242,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         reading = nil
         listener?.stop()
         listener = nil
+        island?.send(.microphone(false))
     }
 
     private func finish() {

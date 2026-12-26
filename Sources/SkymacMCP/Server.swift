@@ -80,13 +80,13 @@ public final class MCPServer {
     private static let tools: [[String: Any]] = {
         let json = #"""
             [{"name":"look","title":"Look at an app","annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true},
-            "description":"List the controls and text of an app's windows on this Mac, or of the app in front. Also says which apps are running. Password fields are never read.",
+            "description":"List the controls and text of an app's windows on this Mac, or of the app in front. Also says which apps are running. Password fields are never read. Where a control has no name, it can say which words the picture shows on it. skymac reads those itself, so a letter can be wrong, and it still asks the person before such a control is pressed.",
             "inputSchema":{"type":"object","additionalProperties":false,"properties":{
             "app":{"type":"string","description":"The app's name, such as Mail. Leave out for the app in front."},
             "picture":{"type":"boolean","description":"Also return a picture of the window. Costs much more than the list."},
             "limit":{"type":"integer","minimum":20,"maximum":400,"description":"Most lines to return. Default 150."}}}},
             {"name":"act","title":"Use an app","annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true},"_meta":{"anthropic/alwaysLoad":true},
-            "description":"Do up to 8 steps in one app, in order, then show the app again. Each step is an object with exactly one of: press, click, type, keys, scroll, wait, open.",
+            "description":"Do up to 8 steps in one app, in order, then show the app again. Each step is an object with exactly one of: press, click, type, keys, scroll, wait, open. It can add expect or gone: if that is not so within 3 s, act stops there.",
             "inputSchema":{"type":"object","additionalProperties":false,"required":["steps"],"properties":{
             "app":{"type":"string","description":"The app's name. Not needed when the first step opens it."},
             "steps":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{
@@ -99,7 +99,9 @@ public final class MCPServer {
             "scroll":{"type":"object","description":"Lines to scroll: positive is down and right. over is the id of what to scroll.","properties":{"down":{"type":"integer"},"right":{"type":"integer"},"over":{"type":"string"}}},
             "wait":{"type":"number","description":"Seconds, at most 10"},
             "open":{"type":"string","description":"An installed app by name, or a web address"},
-            "show":{"type":"boolean","description":"With open: bring it to the front for the person. Default true. Use false when only you need it."}}}}}}},
+            "show":{"type":"boolean","description":"With open: bring it to the front for the person. Default true. Use false when only you need it."},
+            "expect":{"type":"string","description":"Short text that the step should bring on screen"},
+            "gone":{"type":"string","description":"Text that should no longer be there"}}}}}}},
             {"name":"recall","title":"Look in the screen history","annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true},
             "description":"Search what was on this person's screen before: text and descriptions of the pictures. Without words, lists which windows they used, by default in the last two hours. With moment, returns the text of that moment. Private apps are left out.",
             "inputSchema":{"type":"object","additionalProperties":false,"properties":{

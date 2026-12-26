@@ -169,9 +169,6 @@ public actor AppLifecycle {
     public func handleLowMemory() async throws {
         Log.warning("[AppLifecycle] Low memory warning received — flushing caches", category: .app)
 
-        // Clear in-memory credential caches
-        OpenRouterCredentialsManager.clearMemoryCache()
-
         // Run database maintenance to free up resources (WAL checkpoint, temp table cleanup)
         if currentState == .running || currentState == .paused {
             try await coordinator.runDatabaseMaintenance()

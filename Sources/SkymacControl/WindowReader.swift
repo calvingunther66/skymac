@@ -35,13 +35,23 @@ struct WindowReader {
         var hasHidden = false
         /// The app answered too slowly to finish.
         var isLate = false
+        /// Something in view may not have been read: it changed meanwhile, or a long page had too much without a size.
+        var hasUnread = false
+        var isWhole: Bool { hasAnswered && !isLate && !isCut && !hasUnread }
+        /// The app said which windows it has. If not, nothing can be said about what is missing.
+        var hasAnswered = false
+        var hasWindow = false
+        /// A web page with something in it.
+        var hasPage = false
     }
 
     static let seconds = 3.0
 
-    static func read(_ pid: pid_t, limit: Int, seconds: Double = seconds) async -> Result {
+    /// `all`: for whoever has to know what is not there. It looks at everything without a size too, as long as there is time.
+    /// `longest`: the most letters of a value.
+    static func read(_ pid: pid_t, limit: Int, seconds: Double = seconds, all: Bool = false, longest: Int = 120) async -> Result {
         let displays = Displays.all()
-        return await away { read(pid, on: displays, limit: limit, seconds: seconds) }
+        return await away { read(pid, on: displays, limit: limit, seconds: seconds, all: all, longest: longest) }
     }
 
     // MARK: The walk
@@ -56,17 +66,22 @@ struct WindowReader {
         /// Unnamed controls around it, which take its text as their name.
         var around: [Int] = []
         var isRoot = false
+        var isInPage = false
+        /// Without a size in a page. What has one goes first.
+        var isPutOff = false
     }
 
     private static let actionable = AXNode.textRoles.union(AXNode.pressRoles).union(["AXCell", "AXRow", "AXSecureTextField"])
     private static let listed = actionable.union(["AXStaticText", "AXImage"])
 
-    private static func read(_ pid: pid_t, on displays: [DisplayGeometry], limit: Int, seconds: Double) -> Result {
+    private static func read(_ pid: pid_t, on displays: [DisplayGeometry], limit: Int, seconds: Double, all: Bool, longest: Int) -> Result {
         let end = ContinuousClock.now + .seconds(seconds)
         var result = Result()
         var found: [Item] = []
         let root = AXNode.application(pid: pid)
         let windows = root.allWindows
+        result.hasWindow = !windows.isEmpty
+        result.hasAnswered = result.hasWindow || root.attr(kAXWindowsAttribute) != nil
         let onTop = Self.onTop(root, windows)
         var stack = (windows + onTop.reversed().map(\.node)).map { Visit(node: $0, clip: .infinite) }
         for (index, top) in onTop.reversed().enumerated() {
@@ -75,7 +90,26 @@ struct WindowReader {
             stack[windows.count + index].isRoot = true
         }
         var seen = 0
-        while var visit = stack.popLast() {
+        // Chromium makes what is out of view 0 or 1 point high. An empty box around things in view can be so too, and is looked into last.
+        var putOff: [Visit] = []
+        var lookedInto = 0
+        func nextVisit() -> Visit? {
+            if let visit = stack.popLast() { return visit }
+            guard !putOff.isEmpty else { return nil }
+            if !all, lookedInto == 1000 {
+                (result.hasHidden, result.hasUnread) = (true, true)
+                return nil
+            }
+            lookedInto += 1
+            // From the end of the page, where many sites put their dialogs.
+            return putOff.popLast()
+        }
+        /// An app that did not answer in time, or a control that is no longer there. Either can hide something.
+        func note(_ error: AXError) {
+            if error == .cannotComplete { result.isLate = true }
+            if error == .invalidUIElement { result.hasUnread = true }
+        }
+        while var visit = nextVisit() {
             guard ContinuousClock.now < end else {
                 result.isLate = true
                 break
@@ -84,10 +118,10 @@ struct WindowReader {
                 result.isCut = true
                 break
             }
-            seen += 1
             let node = visit.node
             if !visit.isRoot, onTop.contains(where: { CFEqual($0.node.element, node.element) }) { continue }
             let about = Attributes(node, Attributes.basic)
+            note(about.error)
             let (role, subrole, frame) = (about.string(kAXRoleAttribute), about.string(kAXSubroleAttribute), about.frame)
             let hasSize = frame.map { $0.width > 1 && $0.height > 1 } ?? false
             let layer = ElementContext.layer(role: role, subrole: subrole)
@@ -96,6 +130,18 @@ struct WindowReader {
             if hasSize, let frame, !frame.intersects(visit.clip) {
                 result.hasHidden = true
                 continue
+            }
+            if visit.isInPage, let frame, !hasSize {
+                // One point each way is a text for screen readers only.
+                if listed.contains(role), max(frame.width, frame.height) > 1 { result.hasHidden = true }
+                if !visit.isPutOff {
+                    visit.isPutOff = true
+                    putOff.append(visit)
+                    continue
+                }
+            } else {
+                // What is out of view does not count, or the start of a long page would use up the limit.
+                seen += 1
             }
             let isOnDisplay = frame.map { frame in displays.contains { $0.contains(frame.minX, frame.minY) } } ?? false
             let (title, label) = (about.string(kAXTitleAttribute), about.string(kAXDescriptionAttribute))
@@ -121,7 +167,8 @@ struct WindowReader {
             if listed.contains(role), hasSize, isOnDisplay, let frame {
                 let more = Attributes(node, Attributes.further)
                 let (placeholder, help) = (more.string("AXPlaceholderValue"), String(more.string(kAXHelpAttribute).prefix(ElementContext.nameLimit)))
-                let value = String(more.string(kAXValueAttribute).prefix(120))
+                note(more.error)
+                let value = String(more.string(kAXValueAttribute).prefix(longest))
                 let isUnnamed = [title, label, placeholder, help].allSatisfy(\.isEmpty)
                 if !isUnnamed || !id.isEmpty || !value.isEmpty
                     || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: visit.ancestor)
@@ -149,10 +196,15 @@ struct WindowReader {
             visit.ancestor = ElementContext.ancestor(role: role, ownName: own, inherited: visit.ancestor)
             if ElementContext.isDialog(role: role, subrole: subrole, title: own) { visit.dialog = ElementContext.dialogText(of: node, title: own) }
             if role == "AXScrollArea", hasSize, let frame { visit.clip = visit.clip.intersection(frame) }
-            let (children, isPart) = inView(node, role: role)
+            let (children, isPart, error) = inView(node, role: role)
+            note(error)
             if isPart { result.hasHidden = true }
+            if role == "AXWebArea" {
+                visit.isInPage = true
+                if !children.isEmpty { result.hasPage = true }
+            }
             stack += children.reversed().map {
-                Visit(node: $0, clip: visit.clip, ancestor: visit.ancestor, dialog: visit.dialog, layer: visit.layer, around: visit.around)
+                Visit(node: $0, clip: visit.clip, ancestor: visit.ancestor, dialog: visit.dialog, layer: visit.layer, around: visit.around, isInPage: visit.isInPage)
             }
         }
         // The order is the one Freefall's table has: what is on top first, then controls, then text.
@@ -172,18 +224,20 @@ struct WindowReader {
     }
 
     /// The children to look at. A long list can say which of its rows are in view.
-    private static func inView(_ node: AXNode, role: String) -> (nodes: [AXNode], isPart: Bool) {
-        let all = node.children
-        guard all.count > 50 else { return (all, false) }
+    private static func inView(_ node: AXNode, role: String) -> (nodes: [AXNode], isPart: Bool, error: AXError) {
+        var children: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(node.element, kAXChildrenAttribute as CFString, &children)
+        let all = (children as? [AXUIElement] ?? []).map(AXNode.init)
+        guard all.count > 50 else { return (all, false, error) }
         for name in [kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute] {
             guard let some = node.attr(name) as? [AXUIElement], !some.isEmpty, some.count < all.count else { continue }
             var nodes = some.map(AXNode.init)
             if let header = node.attr(kAXHeaderAttribute), CFGetTypeID(header) == AXUIElementGetTypeID() {
                 nodes.insert(AXNode(header as! AXUIElement), at: 0)
             }
-            return (nodes, true)
+            return (nodes, true, error)
         }
-        return (all, false)
+        return (all, false, error)
     }
 
     /// Open menus, popovers, sheets and dialogs, found without a walk.
@@ -227,15 +281,22 @@ private struct Attributes {
     static let further = ["AXPlaceholderValue", kAXHelpAttribute, kAXValueAttribute]
 
     private var values: [String: CFTypeRef] = [:]
+    /// Why nothing, or not all, was read.
+    private(set) var error = AXError.success
 
     init(_ node: AXNode, _ names: [String]) {
         var array: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(node.element, names as CFArray, [], &array) == .success,
-            let found = array as? [CFTypeRef], found.count == names.count
-        else { return }
-        // One that is missing comes back as an error value.
-        for (name, value) in zip(names, found) where CFGetTypeID(value) != AXValueGetTypeID() || AXValueGetType(value as! AXValue) != .axError {
-            values[name] = value
+        error = AXUIElementCopyMultipleAttributeValues(node.element, names as CFArray, [], &array)
+        guard error == .success, let found = array as? [CFTypeRef], found.count == names.count else { return }
+        for (name, value) in zip(names, found) {
+            // One that is missing comes back as an error value.
+            guard CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError else {
+                values[name] = value
+                continue
+            }
+            var why = AXError.success
+            AXValueGetValue(value as! AXValue, .axError, &why)
+            if [.cannotComplete, .invalidUIElement].contains(why) { error = why }
         }
     }
 

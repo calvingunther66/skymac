@@ -9,6 +9,7 @@ You are responsible for the **Capture** module of skymac: event-driven screen ca
 ```
 Capture/
 ├── CaptureManager.swift           # CaptureProtocol implementation: priority capture scheduler + dedup pipeline
+├── TitleChangeLimit.swift         # One capture per interval for a window that keeps changing its title
 ├── ScreenCapture/
 │   ├── CGWindowListCapture.swift  # One-shot capture (CGDisplayCreateImage, through the ScreenImage module) + per-capture exclusion/redaction
 │   ├── ExcludedWindowMasker.swift # Blurs excluded regions; returns nil (no frame) if any step fails
@@ -33,6 +34,7 @@ Capture/
 │   └── InputEventMonitor.swift    # Actor + listen-only CGEvent tap (mouse, scroll, key-down); pump/completion split
 ├── Deduplication/
 │   ├── FrameDeduplicator.swift    # DeduplicationProtocol impl: sampled-pixel similarity (used in production)
+│   ├── RawScreenSamples.swift     # Finds certain duplicates on the raw screenshot, before the conversion
 │   └── PerceptualHash.swift       # dHash helper; currently UNREFERENCED anywhere in the repo
 ├── Metadata/
 │   ├── AppInfoProvider.swift      # Foreground app/window context (its CGWindowList window first, AX focused window fallback)
@@ -66,6 +68,8 @@ Capture/
     ├── InputEventAggregatorTests.swift           # Click/scroll/shortcut/typing rules, secure-input discard, key-name table
     ├── InputEventMonitorTests.swift              # Monitor flow with fake tap + context, privacy policy, real-CGEvent -> RawInputEvent conversion
     ├── LiveInputContextProviderTests.swift       # Real display layout / window / geometry (no AX permission assumed)
+    ├── RawScreenSamplesTests.swift               # Never drops what FrameDeduplicator keeps: invented screens, noise, reach of the conversion
+    ├── TitleChangeTests.swift                    # Title limit, and a duplicate is not converted, with a made-up screen
     ├── TestLogger.swift
     └── _future/
         └── PrivateWindowDetectorTests.swift      # Despite the name, picked up by RecorderCaptureTests (see below)
@@ -102,7 +106,7 @@ There is **no `Timer.scheduledTimer` poll**. `CaptureManager` (an actor) keeps a
 | Trigger | Priority | Settle delay | Source |
 | --- | --- | --- | --- |
 | `interval` | 1 | 0 s | Re-armed after every capture attempt (`scheduleNextIntervalCapture`) |
-| `windowChange` | 2 | 0.15 s | `DisplaySwitchMonitor` app-activation / AX-activation events (gated by `captureOnWindowChange`) |
+| `windowChange` | 2 | 0.15 s | `DisplaySwitchMonitor` app-activation / AX-activation events (gated by `captureOnWindowChange`). New titles of one window: see `TitleChangeLimit` |
 | `mouseClick` | 3 | 0.15 s | `MouseClickMonitor` left-mouse-up (gated by `captureOnMouseClick`, default off) |
 | `inputPre` | 4 | 0 s | `InputEventMonitor` mouse-down (gated by `inputEventLoggingEnabled`, default off). **Bypasses the refractory window** (but still yields to an executing capture) and does **not** start one |
 | `inputPost` | 3 | 0.15 s | A logged action finished (click/scroll/shortcut/typing), gated by `inputEventLoggingEnabled`. Skipped for left clicks when `captureOnMouseClick` already covers them |
@@ -138,7 +142,7 @@ Not a stream and not ScreenCaptureKit. Each `captureFrame(displayID:)` call:
    - capture-block states: `loginwindow` or screensaver window visible (`captureBlockReason`), and session-locked / screensaver / display-asleep from `ScreenLockStateMonitor`. When blocked the capture returns `nil` (a skipped tick, logged once as `[CapturePause]`).
    - window list or display bounds unavailable while any exclusion rule is configured: also a blocked tick (`window-list-unavailable`), because "nothing excluded" would be a guess
 2. `captureWithFiltering`: no exclusions uses `ScreenImageCreateForDisplay` (`CGDisplayCreateImage`). With exclusions it first tries `ScreenImageCreateFromWindows` (`CGWindowListCreateImageFromArray`) over included layer-0 windows (only when nothing needs redaction); if that API fails it sets `arrayCaptureBroken` and permanently uses `captureWithMasking`. When redaction is needed (`forceMasking`) it takes the full-display image and replaces the **visible** (non-occluded) parts of redacted windows with a heavily blurred patch of the screen (`ExcludedWindowMasker`: blur radius 400 over the full region, plus a rounded border). Only layer-0 windows with alpha >= 1 count as covering a redacted window; window alpha cannot reveal per-pixel transparency. If the window list, geometry, blur or drawing fails, the frame is **dropped** (`nil`), never returned unmasked. Note the `CaptureConfig` doc comments still say "black placeholder pixels"; the code blurs.
-3. Converts to BGRA `Data` (downscaling to `maxResolution`) and returns a `CapturedFrame` whose `FrameMetadata` carries app/window context and `redactionReason` (window name is withheld when a redaction applied).
+3. `captureScreen` returns the masked picture as a `CapturedScreen`, not converted yet. `convert` makes BGRA `Data` of it (longest side at most 2560) and returns a `CapturedFrame` whose `FrameMetadata` carries app/window context and `redactionReason` (window name is withheld when a redaction applied).
 
 Successfully redacted frames are **kept** (with blurred patches over the redacted regions). A dropped tick is not an error: `CaptureManager` schedules the next interval capture and recording continues. Capture covers **one display per tick** (the active/current display chosen by `CaptureManager.displayIDForCapture`); there is no `captureAllDisplays` setting in `CaptureConfig`.
 
@@ -146,7 +150,9 @@ Successfully redacted frames are **kept** (with blurred patches over the redacte
 
 `PermissionChecker.hasScreenRecordingPermission()` uses `CGPreflightScreenCaptureAccess()` (no prompt); `requestPermission()` calls `SCShareableContent` on the main actor to trigger the prompt. `PermissionMonitor.shared` (actor with a lock-protected cache) polls Screen Recording + Accessibility and exposes `safe*` AX wrappers (`safeGetFocusedWindow`, `safeGetWindowTitle`, ...) used by `DisplayMonitor`, `DisplaySwitchMonitor` and `AppInfoProvider`. `MouseClickMonitor` uses `CGPreflightListenEventAccess()` and a listen-only tap; `CaptureManager.retryMouseClickMonitoringIfNeeded()` retries after the user grants it.
 
-### 4. Frame deduplication (`FrameDeduplicator`)
+### 4. Frame deduplication (`FrameDeduplicator`, `RawScreenSamples`)
+
+- `RawScreenSamples` looks first, at the raw picture, and can only say "certain duplicate" or nothing. It counts the places of the grid below where **any** raw pixel that the conversion uses has changed, so it never counts fewer changes than `FrameDeduplicator`. Another size, format, colour space, display or masking, or anything unclear, means nothing is said, and the picture is converted and compared as below. Keep it that way: a frame dropped here is lost.
 
 - `computeSimilarity`: samples a uniform ~10,000-point grid of both frames and counts pixels whose R, G and B each differ by < 13 (about 5%); similarity is matching/total. Different dimensions return 0.0.
 - `shouldKeepFrame(_:comparedTo:threshold:)`: keep when there is no reference, the size changed, or `similarity <= threshold`. Default threshold `CaptureConfig.defaultDeduplicationThreshold` = **0.9985**.
