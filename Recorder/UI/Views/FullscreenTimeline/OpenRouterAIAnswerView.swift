@@ -81,7 +81,7 @@ public struct OpenRouterAIAnswerView: View {
                         .foregroundColor(.recorderPrimary)
                     Spacer()
                     Button("Open Settings") {
-                        NotificationCenter.default.post(name: NSNotification.Name("OpenSettingsAI"), object: nil)
+                        NotificationCenter.default.post(name: .openSettingsAI, object: nil)
                     }
                     .font(.recorderCaptionMedium)
                     .foregroundColor(.recorderAccent)

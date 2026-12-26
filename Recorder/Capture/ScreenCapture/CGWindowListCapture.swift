@@ -321,12 +321,31 @@ public actor CGWindowListCapture {
     // MARK: - Private Helpers
 
     func captureFrame(displayID: CGDirectDisplayID) async -> CapturedFrame? {
-        currentDisplayID = displayID
-        return await captureFrameInternal(displayID: displayID)
+        guard let screen = await captureScreen(displayID: displayID) else { return nil }
+        return await convert(screen)
     }
 
-    /// Capture a single frame with real-time filtering of excluded apps and private windows
-    private func captureFrameInternal(displayID: CGWindowID) async -> CapturedFrame? {
+    func captureScreen(displayID: CGDirectDisplayID) async -> CapturedScreen? {
+        currentDisplayID = displayID
+        return await captureScreenInternal(displayID: displayID)
+    }
+
+    /// Converts (downscaling before BGRA inside). The source goes when the caller drops the screen.
+    func convert(_ screen: CapturedScreen) async -> CapturedFrame? {
+        guard let image = screen.image else { return nil }
+        let frame = screen.frame
+        guard let data = autoreleasepool(invoking: { convertCGImageToBGRAData(image) }) else {
+            Log.warning("[CGWindowListCapture] Failed to convert CGImage to BGRA data for displayID=\(frame.metadata.displayID)", category: .capture)
+            return nil
+        }
+        return CapturedFrame(
+            timestamp: frame.timestamp, imageData: data, width: frame.width, height: frame.height,
+            bytesPerRow: frame.bytesPerRow, metadata: frame.metadata
+        )
+    }
+
+    /// Capture a single screen with real-time filtering of excluded apps and private windows
+    private func captureScreenInternal(displayID: CGWindowID) async -> CapturedScreen? {
         guard isActive, let config = currentConfig else { return nil }
         let residualEpoch = await MemoryLedger.beginResidualEpoch(
             ownerFunction: "capture.screen_capture",
@@ -402,20 +421,8 @@ public actor CGWindowListCapture {
             )
         }
 
-        // Single live CGImage per tick: convert (downscaling before BGRA
-        // inside), then release the source immediately on scope exit.
-        let conversion: (data: Data, width: Int, height: Int)? = autoreleasepool {
-            convertCGImageToBGRADataWithSize(cgImage)
-        }
-        guard let conversion else {
-            Log.warning("[CGWindowListCapture] Failed to convert CGImage to BGRA data for displayID=\(displayID)", category: .capture)
-            return nil
-        }
-        let frameData = conversion.data
-
-        // Get display info and captured image dimensions (post-downscale size)
-        let width = conversion.width
-        let height = conversion.height
+        // Get display info and image dimensions as they are after the conversion
+        let (width, height) = Self.convertedSize(of: cgImage)
         let bytesPerRow = width * 4
 
         Log.verbose("[CGWindowListCapture] Frame captured: \(width)x\(height), excluded \(excludedIDs.count) windows", category: .capture)
@@ -437,10 +444,10 @@ public actor CGWindowListCapture {
         let resolvedAppName = redactionSummary?.appName ?? visibleWindowContext?.appName
         let resolvedWindowName = redactionSummary == nil ? visibleWindowContext?.windowName : nil
 
-        // Create captured frame
+        // Its pixels are converted later, and only if it is no duplicate
         let frame = CapturedFrame(
             timestamp: Date(),
-            imageData: frameData,
+            imageData: Data(),
             width: width,
             height: height,
             bytesPerRow: bytesPerRow,
@@ -453,7 +460,7 @@ public actor CGWindowListCapture {
             )
         )
 
-        return frame
+        return CapturedScreen(frame: frame, image: cgImage, maskedWindows: captureResult.visibleExcludedWindowIDs)
     }
 
     /// Compute which window IDs should be excluded based on current config
@@ -1312,28 +1319,14 @@ public actor CGWindowListCapture {
     /// Uses the shared colorspace/bitmap-info; caller holds the single live
     /// CGImage for this tick and it is released on return.
     private func convertCGImageToBGRAData(_ cgImage: CGImage) -> Data? {
-        convertCGImageToBGRADataWithSize(cgImage)?.data
-    }
-
-    private func convertCGImageToBGRADataWithSize(_ cgImage: CGImage) -> (data: Data, width: Int, height: Int)? {
         // Compute the (possibly downscaled) target dimensions up front, then draw the
         // original image directly into a single final Data-backed BGRA context sized
         // to those dimensions. This avoids the previous two-context round trip
         // (downscale into a throwaway context + makeImage(), then redraw into a
         // second context just to copy bytes into Data) that oversized displays paid
         // on every capture tick.
-        let longest = max(cgImage.width, cgImage.height)
-        let needsDownscale = longest > Self.bgraMaxDimension && longest > 0
-        let width: Int
-        let height: Int
-        if needsDownscale {
-            let scale = CGFloat(Self.bgraMaxDimension) / CGFloat(longest)
-            width = max(1, Int(CGFloat(cgImage.width) * scale))
-            height = max(1, Int(CGFloat(cgImage.height) * scale))
-        } else {
-            width = cgImage.width
-            height = cgImage.height
-        }
+        let (width, height) = Self.convertedSize(of: cgImage)
+        let needsDownscale = max(cgImage.width, cgImage.height) > Self.bgraMaxDimension
         let bytesPerRow = width * 4 // BGRA = 4 bytes per pixel
         let dataSize = bytesPerRow * height
         guard dataSize > 0 else { return nil }
@@ -1371,8 +1364,15 @@ public actor CGWindowListCapture {
                 return true
             }
         }
-        guard success else { return nil }
-        return (pixelData, width, height)
+        return success ? pixelData : nil
+    }
+
+    /// The size of a picture after the conversion.
+    static func convertedSize(of image: CGImage) -> (width: Int, height: Int) {
+        let longest = max(image.width, image.height)
+        guard longest > bgraMaxDimension else { return (image.width, image.height) }
+        let scale = CGFloat(bgraMaxDimension) / CGFloat(longest)
+        return (max(1, Int(CGFloat(image.width) * scale)), max(1, Int(CGFloat(image.height) * scale)))
     }
 
     private static func estimatedImageSurfaceBytes(width: Int, height: Int, copies: Int64 = 1) -> Int64 {

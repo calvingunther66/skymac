@@ -742,6 +742,7 @@ public struct SystemMonitorView: View {
                         case .rateLimited: return ("Rate Limited", .recorderWarningText)
                         case .error: return ("Error", .recorderCritical)
                         case .awaitingKey: return ("No Key", .recorderWarningText)
+                        case .needsPermission: return ("Needs Your OK", .recorderWarningText)
                         case .idle: return ("Idle", .recorderInk2)
                         case .disabled: return ("Off", .recorderInk2)
                         case .restarting: return ("Restarting", .recorderWarningText)
@@ -787,19 +788,26 @@ public struct SystemMonitorView: View {
                             .frame(height: 6)
 
                             if let message = stats.statusMessage, !message.isEmpty {
+                                let isWarning = [.rateLimited, .budgetExhausted, .needsPermission].contains(stats.status)
                                 HStack(alignment: .top, spacing: 8) {
-                                    RecorderSymbol(stats.status == .error ? "xmark.octagon.fill" : (stats.status == .rateLimited || stats.status == .budgetExhausted ? "exclamationmark.triangle.fill" : "info.circle.fill"), size: 11)
-                                        .foregroundColor(stats.status == .error ? .recorderCritical : (stats.status == .rateLimited || stats.status == .budgetExhausted ? .recorderWarningText : .recorderInk2))
+                                    RecorderSymbol(stats.status == .error ? "xmark.octagon.fill" : (isWarning ? "exclamationmark.triangle.fill" : "info.circle.fill"), size: 11)
+                                        .foregroundColor(stats.status == .error ? .recorderCritical : (isWarning ? .recorderWarningText : .recorderInk2))
                                         .padding(.top, 2)
                                     Text(message)
                                         .font(.recorderCaption2)
-                                        .foregroundColor(stats.status == .error ? .recorderCritical : (stats.status == .rateLimited || stats.status == .budgetExhausted ? .recorderWarningText : .recorderInk2))
+                                        .foregroundColor(stats.status == .error ? .recorderCritical : (isWarning ? .recorderWarningText : .recorderInk2))
                                     Spacer()
+                                    if stats.status == .needsPermission {
+                                        Button("Open Settings") { NotificationCenter.default.post(name: .openSettingsAI, object: nil) }
+                                            .font(.recorderCaption2)
+                                            .foregroundColor(.recorderAccent)
+                                            .buttonStyle(.plain)
+                                    }
                                 }
                                 .padding(8)
                                 .background(
                                     RoundedRectangle(cornerRadius: .radiusSm, style: .continuous)
-                                        .fill(stats.status == .error ? Color.recorderCriticalBg : (stats.status == .rateLimited || stats.status == .budgetExhausted ? Color.recorderWarningBg : Color.recorderSurfaceSunken))
+                                        .fill(stats.status == .error ? Color.recorderCriticalBg : (isWarning ? Color.recorderWarningBg : Color.recorderSurfaceSunken))
                                 )
                             }
 
@@ -846,7 +854,7 @@ public struct SystemMonitorView: View {
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            NotificationCenter.default.post(name: NSNotification.Name("OpenSettingsAI"), object: nil)
+                            NotificationCenter.default.post(name: .openSettingsAI, object: nil)
                         }
                         .padding(16)
                     }

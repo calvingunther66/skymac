@@ -6,16 +6,23 @@ import RecorderShared
 /// Monitors active window changes and detects when user switches to a different display
 /// Uses NSWorkspace notifications and Accessibility API for real-time detection
 actor DisplaySwitchMonitor {
+    /// What it asks macOS when a notification comes in.
+    struct Lookup: Sendable {
+        var hasPermission: @Sendable () -> Bool = { PermissionMonitor.shared.hasAccessibilityPermission() }
+        var frontApp: @MainActor @Sendable () -> CaptureAppSnapshot? = { DisplaySwitchMonitor.applicationSnapshot(NSWorkspace.shared.frontmostApplication) }
+        var focusedWindow: @Sendable (pid_t) -> AXUIElement? = { PermissionMonitor.shared.safeGetFocusedWindow(for: $0) }
+    }
 
     // MARK: - Properties
 
     private let displayMonitor: DisplayMonitor
+    private let lookup: Lookup
     private var currentDisplayID: UInt32?
     private var notificationTask: Task<Void, Never>?
     private var axObserver: AXObserver?
     private var observedApp: NSRunningApplication?
     /// Token handed to the C callback in place of a pointer to `self`. Zero means "no observer installed".
-    private var axToken: UInt = 0
+    var axToken: UInt = 0
     /// Bumped by every `setupAXObserverForFrontmostApp()`; a setup that finds it changed after an `await` was superseded.
     private var setupGeneration = 0
     private var nextWindowChangeEventID: UInt64 = 0
@@ -32,8 +39,9 @@ actor DisplaySwitchMonitor {
 
     // MARK: - Initialization
 
-    init(displayMonitor: DisplayMonitor) {
+    init(displayMonitor: DisplayMonitor, lookup: Lookup = Lookup()) {
         self.displayMonitor = displayMonitor
+        self.lookup = lookup
     }
 
     // MARK: - Lifecycle
@@ -184,11 +192,11 @@ actor DisplaySwitchMonitor {
 
     /// Handle window change from AX observer (window focus change within app)
     /// Triggers immediate capture callback and then checks for display switch
-    func handleWindowChangeFromAX(token: UInt) async {
+    func handleWindowChangeFromAX(token: UInt, isTitle: Bool = false) async {
         // A notification from an observer that has since been replaced or removed is stale.
         guard token != 0, token == axToken else { return }
         // Check permission first - if revoked, clean up and notify
-        guard PermissionMonitor.shared.hasAccessibilityPermission() else {
+        guard lookup.hasPermission() else {
             Log.warning("[DisplaySwitchMonitor] AX callback received but permission revoked - cleaning up", category: .capture)
             await removeCurrentAXObserver()
             if let callback = onAccessibilityPermissionDenied {
@@ -197,13 +205,13 @@ actor DisplaySwitchMonitor {
             return
         }
 
-        let frontmostApp = await MainActor.run {
-            Self.applicationSnapshot(NSWorkspace.shared.frontmostApplication)
-        }
+        let frontmostApp = await lookup.frontApp()
         let event = makeWindowChangeEvent(
             source: .axActivation,
             activatedApp: nil,
-            workspaceFrontmostApp: frontmostApp
+            workspaceFrontmostApp: frontmostApp,
+            // The window in front counts, whichever one the title belongs to. If it is not known, this is a change like any other.
+            titleWindow: isTitle ? frontmostApp.flatMap { lookup.focusedWindow($0.pid) }.map(TitledWindow.init) : nil
         )
         // Notify window change for immediate capture
         if let callback = onWindowChange {
@@ -247,7 +255,8 @@ actor DisplaySwitchMonitor {
     private func makeWindowChangeEvent(
         source: WindowChangeEventSource,
         activatedApp: CaptureAppSnapshot?,
-        workspaceFrontmostApp: CaptureAppSnapshot?
+        workspaceFrontmostApp: CaptureAppSnapshot?,
+        titleWindow: TitledWindow? = nil
     ) -> WindowChangeEvent {
         nextWindowChangeEventID += 1
         return WindowChangeEvent(
@@ -255,12 +264,13 @@ actor DisplaySwitchMonitor {
             source: source,
             observedAt: Date(),
             activatedApp: activatedApp,
-            workspaceFrontmostApp: workspaceFrontmostApp
+            workspaceFrontmostApp: workspaceFrontmostApp,
+            titleWindow: titleWindow
         )
     }
 
     @MainActor
-    private static func applicationSnapshot(_ app: NSRunningApplication?) -> CaptureAppSnapshot? {
+    fileprivate static func applicationSnapshot(_ app: NSRunningApplication?) -> CaptureAppSnapshot? {
         guard let app else { return nil }
 
         let name = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -311,11 +321,11 @@ final class DisplaySwitchAXRegistry: @unchecked Sendable {
     }
 
     /// Entry point for the C callback. Safe to call with any refcon, including one whose observer is long gone.
-    static func dispatch(refcon: UnsafeMutableRawPointer?) {
+    static func dispatch(refcon: UnsafeMutableRawPointer?, notification: String = kAXFocusedWindowChangedNotification) {
         guard let refcon else { return }
         let token = UInt(bitPattern: refcon)
         guard let monitor = shared.monitor(for: token) else { return }
-        Task { await monitor.handleWindowChangeFromAX(token: token) }
+        Task { await monitor.handleWindowChangeFromAX(token: token, isTitle: notification == kAXTitleChangedNotification) }
     }
 }
 
@@ -326,5 +336,5 @@ private func displaySwitchAXCallback(
     _ notification: CFString,
     _ refcon: UnsafeMutableRawPointer?
 ) {
-    DisplaySwitchAXRegistry.dispatch(refcon: refcon)
+    DisplaySwitchAXRegistry.dispatch(refcon: refcon, notification: notification as String)
 }

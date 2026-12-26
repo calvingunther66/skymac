@@ -313,6 +313,37 @@ Added on 2026-12-24. The recorder keeps the screen, its text and, since a fix fo
 - skymac says so when pictures arrive and clicks do not. Click recording had been broken for two months without a sign.
 - Clicks with their screens are also the training data for stage 6: `skymac-history export` writes them. They are the person's own steps, not Claude's.
 
+*A lighter recorder,* 2026-12-25. Over four quiet minutes the installed app used 6.4 percent of one core and wrote almost nothing. The numbers below are from test
+programs on the development Mac, with invented pictures and an invented history.
+- **The key for the cloud is never asked for in the background.** If macOS would ask before it gives the OpenRouter key, the descriptions from the cloud wait, and those made
+  on this Mac go on. The skymac menu then has the line "OpenRouter Key Needs Your OK…", and the System Monitor window says "Needs Your OK". Both lead to Settings > AI & Models.
+  Opening that page is enough for macOS to ask. It may also ask when you use a key there, or ask a question that uses the cloud. A refused read no longer counts as "no key",
+  and a key from Retrace waits until you say yes or save another one. An answer that comes after you saved or deleted the key changes nothing.
+  Of five ways to read an item without a prompt, only switching the prompts off for the moment of the read worked. It was tried with throwaway keychains and two programs with
+  different signatures: refused in 8 to 12 ms, no prompt. A locked keychain asks even then, so it is not touched. The keychain of the system is always locked and does not count.
+- **A duplicate is found before it is converted.** Shrinking and converting a screenshot of 3274 x 2048 was most of the work, and most screenshots are duplicates. skymac now compares
+  the raw pixels first. That check may only say "certainly the same", and otherwise the old check decides, so no frame is dropped that was kept before: tested on 50
+  pairs of invented screens, on noise, and for the sizes of ten displays. Deciding whether a screenshot is a duplicate took 1 ms of processor time instead of 43 to 53, or 4 ms when 3 of 40 had
+  to be converted, and with one window hidden 1 instead of 49. Taking the screenshot costs the program 0.5 ms more in both cases. The lists of windows, the masking and the names that
+  the app also looks up were not measured. The gain is not certain: in one of three later runs, small changes on a screen that looked still made it convert 37 of 40, at 38 ms each. The
+  most memory a run of 40 screenshots took fell from 84 to 63 MB, and stayed at 84 to 86 MB when some had to be converted.
+- **A title that keeps changing is captured once per interval.** The title of one window changed 63 times in a minute, probably from a spinner, and each change took a
+  screenshot, so 5 seconds became 1. Now such changes share one screenshot per interval. A title that has stood still for 2 seconds does not wait for that, as a page's does and a
+  spinner's does not. The price: with an interval of 5 seconds, a page that opens in the same window within 5 seconds of the last screenshot for a title, and is left again within 2, can be missed. Before, it
+  was captured. Memory pressure and heat do not stretch this interval. Another window, another app, a click, scrolling and typing are captured at once, as before. A made-up spinner
+  gave 5 screenshots instead of 24. That test makes up the changes. That macOS reports them this way for real windows can only be seen in the installed app.
+- **Smaller things.** The writing connection keeps 4 MB of the database in memory instead of 16. On an invented history of 940 MB, adding a frame took 0.88 ms with both, and
+  the program was 15 MB smaller. The process monitor samples once a minute while its window is closed, instead of every 15 seconds (30 on battery): 5 ms of processor time a
+  minute instead of 18.
+- **Measured, not changed.** The write-ahead log compresses each kept frame of 2560 x 1601 with LZFSE in 75 to 80 ms, to 1.9 MB. LZ4 needs 9 to 10 ms, to 3.5 MB. The model that
+  sorts screens takes 14 MB in skymac and about 180 MB that macOS holds outside it while it is loaded, and 2 ms of processor time a screen. The log of freed memory
+  did not find the owner of the blocks of 640 to 1520 KB seen in the app. In the test, compressing left two blocks of 2.2 and 2.4 MB, used again for each frame, and only the JPEG
+  pictures of the timeline had sizes near those, about 700 to 1100 KB.
+
+**Not tested:** all of this in the installed app: its processor time over a day, its memory, and whether macOS stays quiet after the next update. The smaller cache was not tried with
+an encrypted history. **Still open:** the key of an encrypted history can bring up a question at the start. So can the master key, and at any time: with phrase redaction or the secret
+scrubber on, the first screen with a match makes skymac read it in the background. After a No, the next match asks again.
+
 ### 4. Quick requests and conversation
 Skyfall's rules in front of Claude, plus `listen` and `say`.
 **Done when** simple spoken requests work with the network off, and one conversation with Claude can go back and forth by voice.

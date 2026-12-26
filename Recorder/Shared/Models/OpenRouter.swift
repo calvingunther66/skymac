@@ -10,6 +10,7 @@ public enum SemanticIndexStatus: String, Sendable, Equatable {
     case rateLimited = "Rate Limited"
     case error = "Error"
     case awaitingKey = "No API Key"
+    case needsPermission = "Needs Your OK"
     case disabled = "Off"
     case restarting = "Restarting"
     case pausedForPressure = "Paused (Memory Pressure)"

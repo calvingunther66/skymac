@@ -163,7 +163,7 @@ public enum MasterKeyManager {
         ]
 
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = QuietKeychain.whileAsking { SecItemCopyMatching(query as CFDictionary, &result) }
         guard status == errSecSuccess, let keyData = result as? Data else {
             if status == errSecItemNotFound {
                 cacheHasMasterKeyValue(false)

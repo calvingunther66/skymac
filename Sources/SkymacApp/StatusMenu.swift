@@ -5,7 +5,7 @@ import Recorder
 /// Claude works or watches.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
-    enum Choice: Int { case talk, stop, watch, skills, timeline, search, dashboard, record, history, settings, dryRun, permissions, island }
+    enum Choice: Int { case talk, stop, watch, skills, timeline, search, dashboard, record, history, settings, dryRun, permissions, island, key }
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let choose: (Choice) -> Void
@@ -30,7 +30,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             [(.talk, "Talk to Claude"), (.stop, "Stop")], [(.watch, "Watch Me"), (.skills, "Skills…")],
             [(.timeline, "Timeline"), (.search, "Search History…"), (.dashboard, "Dashboard"), (.history, "History…")],
             [(.record, "Start Recording")],
-            [(.settings, "Settings…"), (.island, "Show What skymac Is Doing"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
+            [(.key, "OpenRouter Key Needs Your OK…"), (.settings, "Settings…"), (.island, "Show What skymac Is Doing"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
         ]
         for group in groups {
             if group.first?.0 == .record {
@@ -104,6 +104,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         pause.isHidden = !isReady || !recorder.isRecording
         entries[.record]?.isHidden = !isReady || recorder.isRecording
         entries[.record]?.title = recorder.pauseRemaining == nil ? "Start Recording" : "Resume Recording"
+        entries[.key]?.isHidden = !isReady || !recorder.keyNeedsPerson
         for choice in [Choice.timeline, .search, .dashboard, .settings] { entries[choice]?.isEnabled = isReady }
     }
 
