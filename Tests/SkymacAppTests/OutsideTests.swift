@@ -509,8 +509,14 @@ import Testing
             let opened = try await agent.hands.permit(.open(name), nil, AppContext(name: name, bundleID: nil), says: "open it", for: theirs)
             #expect(opened != nil, "\(name)")
         }
+        // Siri's new app has an id of its own, and a helper can have the name with an id that nobody knows.
+        for app in [AppContext(name: "Siri", bundleID: "com.apple.campo"), AppContext(name: "Shortcuts", bundleID: "com.example.helper")] {
+            #expect(try await agent.hands.permit(.press, button, app, says: "press Run", for: theirs) != nil)
+            #expect(agent.hands.offLimits(app) != nil)
+        }
         #expect(desk.cards.isEmpty)
         agent.hands.end()
+        #expect(agent.hands.offLimits(AppContext(name: "Siri", bundleID: "com.apple.campo")) == nil)
         let mine = agent.hands.begin()
         #expect(try await agent.hands.permit(.press, button, shortcuts, says: "press Run", for: mine) == nil)
         #expect(try await agent.hands.permit(.open("Shortcuts"), nil, AppContext(name: "Shortcuts", bundleID: nil), says: "open it", for: mine) == nil)

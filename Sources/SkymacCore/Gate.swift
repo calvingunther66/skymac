@@ -119,7 +119,9 @@ public enum Gate {
     /// may not use them: through them it could make itself one of the person's.
     public static func startsAutomation(_ app: AppContext) -> String? {
         let id = app.bundleID?.lowercased() ?? ""
-        return automation.contains { id.hasPrefix($0) } ? "a request from outside skymac may not use what starts shortcuts or scripts" : nil
+        // By name too: macOS has helpers of the same name with other ids.
+        let isOne = automation.contains { id.hasPrefix($0) } || automationNames.contains(app.name.lowercased())
+        return isOne ? "a request from outside skymac may not use what starts shortcuts or scripts" : nil
     }
 
     /// Password managers and macOS's own prompts. Not even their past is for a brain.
@@ -291,7 +293,12 @@ public enum Gate {
     }
 
     private static let ownApps = ["io.github.calvingunther66.skymac", "com.anthropic."]
-    private static let automation = ["com.apple.shortcuts", "com.apple.automator", "com.apple.scripteditor", "com.apple.spotlight", "com.apple.siri"]
+    /// Siri's app of macOS 27 is com.apple.campo.
+    private static let automation = [
+        "com.apple.shortcuts", "com.apple.workflowkit", "com.apple.automator", "com.apple.scripteditor", "com.apple.scriptmenuapp",
+        "com.apple.spotlight", "com.apple.siri", "com.apple.campo",
+    ]
+    private static let automationNames: Set = ["shortcuts", "automator", "script editor", "spotlight", "siri", "siri ai"]
     private static let systemPrompts: Set = [
         "com.apple.securityagent", "com.apple.usernotificationcenter", "com.apple.coreservices.uiagent",
         "com.apple.universalaccessauthwarn", "com.apple.localauthentication.uiagent", "com.apple.loginwindow",
