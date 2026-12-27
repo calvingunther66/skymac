@@ -154,7 +154,8 @@ skymac/
     SkymacSenses/     element store, OCR, speech; wraps Skyfall modules
     SkymacMemory/     screen history for Claude, demonstrations, skills; only reads
     SkymacModel/      your own model: messages, choices and the local socket. Apple's model. Later Gemma, iPhone
-    SkymacMCP/        server for Claude; connect and disconnect
+    SkymacMCP/        server for Claude, and for programs outside; connect and disconnect
+    skymac-cli/       the command for Claude Code and the terminal
     SkymacApp/        voice panel, cards, pointer, setup, settings
   Recorder/           records the screen and shows it: capture, text, storage, search, windows
   phone/              PhoneKit and the iPhone app
@@ -407,6 +408,11 @@ The approval card stays separate. The pill can say that skymac is waiting, but i
 with its real click, its guard against a click made too early, and its time limit.
 **Done when** the pill follows a request from the first word to the answer, never takes the focus or a click meant for the app
 under it, uses no processor time at rest, and the approval card's tests pass unchanged.
+
+### 4c. Claude Code and the command line
+Added on 2026-12-26, at the owner's wish. `skymac-cli` and an MCP server let a program outside skymac use it, off until it is turned on
+with a real click: [how it works](outside.md). It goes through the same gate and card. *Not tried yet:* a real Claude Code session.
+**Done when** Claude Code finishes a task through it, and everything outside tries while the person works is told that skymac is busy.
 
 ### 6. Your model
 Comes before stage 5. The model contract, the local socket, shadow mode and the bench. The recorder is already there, since stage 3b.

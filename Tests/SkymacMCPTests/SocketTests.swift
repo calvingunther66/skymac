@@ -30,6 +30,29 @@ import Testing
         #expect(try await send("a\n", []) == "none: a\n")
     }
 
+    /// The id of a request can be read in the list of processes, so knowing it is not enough.
+    @Test func aProgramThatSkymacDidNotStartGetsNothing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "test.sock").path
+        let server = try SocketServer(path: path) { line, _ in line + Data("\n".utf8) }
+        defer { server.stop() }
+        /// What netcat gets back. `isOurs` false: its parent has ended, so it no longer comes from this process.
+        func answer(isOurs: Bool) async throws -> String {
+            let out = folder.appending(path: "\(isOurs).txt").path
+            let ask = "(printf 'request one\\nhello\\n'; sleep 1) | nc -U '\(path)' > '\(out)'"
+            let process = Process()
+            process.executableURL = URL(filePath: "/bin/sh")
+            process.arguments = ["-c", isOurs ? "\(ask); touch '\(out).done'" : "(sleep 0.3; \(ask); touch '\(out).done') &"]
+            try process.run()
+            for _ in 0..<200 where !FileManager.default.fileExists(atPath: out + ".done") { try await Task.sleep(for: .milliseconds(50)) }
+            #expect(FileManager.default.fileExists(atPath: out + ".done"))
+            return try String(contentsOfFile: out, encoding: .utf8)
+        }
+        #expect(try await answer(isOurs: true) == "hello\n")
+        #expect(try await answer(isOurs: false) == "")
+    }
+
     @Test func aConnectionCannotChangeItsRequest() async throws {
         #expect(try await send("request two\na\n", ["one"]) == "one: request two\none: a\n")
     }

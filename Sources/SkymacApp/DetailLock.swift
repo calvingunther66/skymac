@@ -194,6 +194,20 @@ final class DetailLock {
         return await unlock()
     }
 
+    /// For a program outside skymac, which brings no click of theirs: it always asks, also with the switch on.
+    /// `reason` says who asks. `lock` after use.
+    func unlockForOutside(_ reason: String) async -> Bool {
+        guard state == .locked || state == .open else { return false }
+        guard let answer = await ask(reason) else {
+            // With the switch on it is open again. A question that came after this one stays.
+            if state == .locked { lock() }
+            return false
+        }
+        context = answer
+        state = .open
+        return true
+    }
+
     /// Before the switch is turned on. Nil if they said no. What it returns opens locked details, this once.
     func askToShowFreely() async -> LAContext? {
         guard state == .locked || state == .open else { return nil }

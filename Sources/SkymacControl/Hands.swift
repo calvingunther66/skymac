@@ -106,8 +106,10 @@ public final class Hands {
 
     /// The one request that may look and act. Nil between requests, and then nothing may.
     public private(set) var request: String?
-    /// Set by Stop, and only cleared by a new request.
+    /// Set by Stop, and only cleared by the person: a new request of theirs, or letting outside go on.
     public private(set) var isStopped = false
+    /// The request that runs came from outside skymac.
+    public private(set) var isOutside = false
     public var onStop: () -> Void = {}
     /// Just before a press or typing: where, on what and in which app. For the pointer that shows it.
     public var onAim: @MainActor (CGRect, String, pid_t) async -> Void = { _, _, _ in }
@@ -173,16 +175,30 @@ public final class Hands {
     public func begin() -> String {
         letPagesGo()
         let id = UUID().uuidString
-        (request, isStopped) = (id, false)
+        (request, isStopped, isOutside) = (id, false, false)
         // An Escape from before does not count as the first of two.
         tap.resetKillSwitch()
         listen()
         return id
     }
 
+    /// A request from outside skymac. Nil while another runs or a Stop holds: it replaces nothing and lifts no Stop.
+    public func beginOutside() -> String? {
+        guard request == nil, !isStopped else { return nil }
+        letPagesGo()
+        let id = UUID().uuidString
+        (request, isOutside) = (id, true)
+        tap.resetKillSwitch()
+        listen()
+        return id
+    }
+
+    /// The person lets outside go on after a Stop. Nothing while a request runs.
+    public func liftStop() { if request == nil { isStopped = false } }
+
     /// The request is done or given up. What it still has under way may do nothing more.
     public func end() {
-        request = nil
+        (request, isOutside) = (nil, false)
         letPagesGo()
     }
 
@@ -231,7 +247,7 @@ public final class Hands {
     /// `quickly`: for a rule. It reads only the window in front, but all of that, and gives up soon.
     func read(_ app: NSRunningApplication, limit: Int, for request: String?, quickly: Bool = false) async throws(HandsError) -> Reading {
         guard AXPermission.trusted else { throw .needsAccessibility }
-        if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
+        if let why = offLimits(Self.context(app)) { throw .offLimits(why) }
         await waking?.value
         let last = ContinuousClock.now + .seconds(Self.quickly)
         func read() async -> Reading {
@@ -267,7 +283,7 @@ public final class Hands {
     /// Throws as soon as the request may not go on.
     public func sees(_ expected: Expected, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
         guard AXPermission.trusted else { throw .needsAccessibility }
-        if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
+        if let why = offLimits(Self.context(app)) { throw .offLimits(why) }
         let pid = app.processIdentifier
         let hasEngine = await engine(of: app) != nil
         let end = ContinuousClock.now + .seconds(3)
@@ -299,7 +315,7 @@ public final class Hands {
     public func isAlready(_ expected: Expected, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
         try check(request)
         guard AXPermission.trusted else { throw .needsAccessibility }
-        if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
+        if let why = offLimits(Self.context(app)) { throw .offLimits(why) }
         guard try await hasPage(app, for: request) else { return false }
         let sight = await ScreenReader.glance(app.processIdentifier, seconds: 1, all: expected.gone != nil)
         try check(request)
@@ -505,8 +521,10 @@ public final class Hands {
         _ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, drawn: String? = nil, doubt: Doubt? = nil, for request: String?,
         look: @MainActor () async -> Question.Drawing? = { nil }
     ) async throws(HandsError) -> StepResult? {
-        var verdict = Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory, drawn: drawn)
+        // What the person's conversation has read says nothing about one from outside, which cannot read the history.
+        var verdict = Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: drawn)
         if let doubt { verdict = doubt.added(to: verdict) }
+        if isOutside, let why = startsAutomation(action, app) { verdict = .deny(why) }
         // The log names a model that wanted the step.
         let by = doubt.map { ", wanted by \($0.who)" } ?? ""
         switch verdict {
@@ -527,6 +545,21 @@ public final class Hands {
             try check(request)
             return yes ? nil : .failed("the person did not approve: \(says). Do not try another way. Tell them what is left.")
         }
+    }
+
+    /// Why the running request may not look at that app.
+    func offLimits(_ app: AppContext) -> String? { Gate.offLimits(app) ?? (isOutside ? Gate.startsAutomation(app) : nil) }
+
+    /// For a request from outside. What is opened is looked up as the executor will, since it may not be running yet.
+    private func startsAutomation(_ action: Action, _ app: AppContext) -> String? {
+        guard case .open(let what) = action else { return Gate.startsAutomation(app) }
+        let path: String? =
+            switch executor.resolveOpen(what.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            case .app(let path), .folder(let path): path
+            case .link, nil: nil
+            }
+        let id = path.flatMap { Bundle(url: URL(filePath: $0))?.bundleIdentifier }
+        return Gate.startsAutomation(AppContext(name: what, bundleID: id))
     }
 
     /// Reports only. What is to be opened can be a whole address, so only its place goes out.
@@ -819,7 +852,7 @@ public final class Hands {
         if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", doubt: doubt, for: request) { return refusal }
         executor.targetApp = nil
         // An app that is off limits stays so under any name.
-        if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) {
+        if let app = app(named: what), let why = offLimits(Self.context(app)) {
             refuse(.open(what), context, why, for: request)
             return .failed("not allowed: \(why).")
         }

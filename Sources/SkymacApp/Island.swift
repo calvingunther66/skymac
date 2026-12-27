@@ -284,7 +284,8 @@ struct Island: Equatable {
         case .watching: isWatchingInVain ? "Nothing is recorded right now. Start it in skymac’s menu." : "Show me, then choose Finish."
         case .speaking: isRunning ? toolLine : "Reading the answer aloud."
         case .done: says ?? (wasSpoken ? "The answer was read aloud." : nil)
-        case .stopped: "You stopped it."
+        // A program outside skymac can end its own request.
+        case .stopped: request?.place == Agent.outsidePlace ? "It was stopped." : "You stopped it."
         case .failed: failure
         case .needsYou, nil: nil
         }

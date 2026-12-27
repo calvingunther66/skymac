@@ -40,7 +40,7 @@ extension Hands {
     /// Nil if there is none, or if it is switched off.
     public func menuItem(for key: String, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> String? {
         guard AXPermission.trusted else { throw .needsAccessibility }
-        if let why = Gate.offLimits(Self.context(app)) { throw .offLimits(why) }
+        if let why = offLimits(Self.context(app)) { throw .offLimits(why) }
         let pid = app.processIdentifier
         let found = await away { () -> (AXNode, ElementSnapshot)? in
             guard let bar = AXNode.application(pid: pid).attr(kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }

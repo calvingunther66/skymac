@@ -19,6 +19,11 @@ final class MacTools: ToolHost {
 
     init(_ hands: Hands, _ memory: MemoryTools, _ conversation: Conversation? = nil) { (self.hands, self.memory, self.conversation) = (hands, memory, conversation) }
 
+    /// What a request from outside skymac does not get: the history, skills, the voice and the microphone.
+    private static let own: Set<String> = ["recall", "learn", "skill", "say", "listen"]
+
+    func hidden(for request: String?) -> Set<String> { hands.isOutside && request == hands.request ? Self.own : [] }
+
     /// Only for the request that is running now. An old one gets nothing done and sees nothing.
     func call(_ tool: String, _ arguments: [String: Any], for request: String?) async -> ToolReply {
         let before = last
@@ -29,6 +34,7 @@ final class MacTools: ToolHost {
         do {
             // It may have been replaced while it waited for its turn.
             try hands.check(request)
+            if hands.isOutside, Self.own.contains(tool) { return ToolReply("Not done: that is not for a request from outside skymac.", isError: true) }
             onCall(request ?? "", Island.Tool(tool, arguments))
             defer { onCall(request ?? "", nil) }
             switch tool {
@@ -74,7 +80,7 @@ final class MacTools: ToolHost {
         let name = app.localizedName ?? "App"
         do {
             var reading = try await hands.look(at: app, limit: limit, for: request)
-            if !isOver(request) { models?.saw(reading, app: name, hands) }
+            if !isOver(request), !hands.isOutside { models?.saw(reading, app: name, hands) }
             if reads { reading = await hands.readUnnamed(in: reading, of: app, for: request) }
             let titles = await hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
             var text = "\(name)\(app.isActive ? " (in front)" : ""). Windows: \(titles.isEmpty ? "none on this desktop" : titles).\n"
@@ -113,7 +119,7 @@ final class MacTools: ToolHost {
                 failed = true
                 break steps
             }
-            if !isOver(request) { models?.claude(step) }
+            if !isOver(request), !hands.isOutside { models?.claude(step) }
             var wasSo = false
             if let expected, let app, item["open"] == nil { wasSo = (try? await hands.isAlready(expected, in: app, for: request)) == true }
             switch await hands.run(step, in: app, for: request) {

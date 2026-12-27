@@ -4,7 +4,7 @@ import SkymacLook
 /// Something that only the person can put right. The order of the cases is the order on the page: the worst first.
 enum Need: Int, CaseIterable, Comparable, Identifiable {
     case historyClosed, accessibility, claudeMissing, screenRecording, recordingStopped, recordingEnded, recoveryFailed, storageFull, textStopped
-    case crashed, restartNotAllowed, restartOff, microphone, inputMonitoring, openAtLogin
+    case crashed, restartNotAllowed, restartOff, microphone, inputMonitoring, openAtLogin, outsideOff
 
     var id: Self { self }
 
@@ -17,6 +17,8 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         var recordsClicks = false
         var hasClaude = true
         var recordingInterrupted = false, recordingEnded = false, storageFull = false, textStopped = false
+        /// Programs outside skymac could use it before it last started.
+        var outsideWaits = false
         var crashed = false, recoveryFailed = false, restartNotAllowed = false, restartOff = false, remindsOfLogin = false
     }
 
@@ -38,6 +40,7 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         if !facts.hasMicrophone { needs.append(.microphone) }
         // Only wanted once clicks are to be recorded.
         if facts.recordsClicks, !facts.hasInputMonitoring { needs.append(.inputMonitoring) }
+        if facts.outsideWaits { needs.append(.outsideOff) }
         return needs.sorted()
     }
 
@@ -58,6 +61,7 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         case .restartNotAllowed: "skymac will not restart after a crash until you allow it in Login Items."
         case .restartOff: "skymac could not set up its restart after a crash."
         case .openAtLogin: "skymac does not open at login, so nothing is recorded until you open it."
+        case .outsideOff: "Claude Code and the command line are off since skymac started."
         }
     }
 
@@ -73,6 +77,7 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         case .restartNotAllowed: "Open Login Items"
         case .restartOff: "Try Again"
         case .openAtLogin: "Open at Login"
+        case .outsideOff: "Claude Settings"
         }
     }
 
@@ -84,7 +89,7 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         switch self {
         case .crashed, .recoveryFailed, .restartNotAllowed, .restartOff, .openAtLogin: nil
         case .historyClosed, .recordingEnded: .history
-        case .claudeMissing: .claude
+        case .claudeMissing, .outsideOff: .claude
         case .storageFull: .storage
         case .recordingStopped, .textStopped: .health
         case .accessibility, .screenRecording, .microphone, .inputMonitoring: .permissions
@@ -103,7 +108,7 @@ struct NowState: Equatable {
     }
 
     init(_ island: Island) {
-        let who = island.place == QuickWork.place ? "skymac" : "Claude"
+        let who = island.place == QuickWork.place ? "skymac" : island.place == Agent.outsidePlace ? "Claude Code" : "Claude"
         let sentence: String
         switch island.mood {
         case nil, .done, .stopped, .failed:

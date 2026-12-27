@@ -53,11 +53,25 @@ struct VoiceRows: View {
 }
 
 struct ClaudePage: View {
+    static let outsideLabel = "Let Claude Code and the command line use skymac"
+
+    /// The line that adds skymac to Claude Code. A path with more than plain characters is quoted for the shell.
+    static func addLine(_ path: String) -> String {
+        let isPlain = path.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "/._-".contains($0)) }
+        return "claude mcp add skymac -- \(isPlain ? path : "'" + path.replacing("'", with: "'\\''") + "'") mcp"
+    }
+
     /// The last time an answer came back, as far as the journal goes.
     var lastAnswer: Date?
     var target: String?
     var program = ClaudeCode.program
+    /// Programs outside skymac may use it now, or could before it last started.
+    var letsOutside = false
+    var outsideWasOn = false
+    var setOutside: (Bool) -> Bool = { _ in false }
+    var command = Agent.commandLine.path
     @AppStorage(MemoryTools.historyKey) private var usesHistory = true
+    @State private var hasFailed = false
 
     var body: some View {
         SettingsScroll("Claude", target: target) {
@@ -77,6 +91,39 @@ struct ClaudePage: View {
                 Text("skymac’s own tools to look, act, speak, listen and remember, web search, and reading the Agent Hub. It has no shell and no tools for files.")
                     .fixedSize(horizontal: false, vertical: true)
                 SettingToggle("Let Claude look in the history", id: "claude.history", isOn: $usesHistory)
+            }
+            PageSection(title: "Claude Code and the command line") { outside }
+        }
+    }
+
+    /// Turning it on takes a real click, as Agree does. Turning it off takes any.
+    @ViewBuilder private var outside: some View {
+        SettingRow(Self.outsideLabel, help: "Any program that runs as you can then ask skymac to work, and it still asks before risky steps. It is off again each time skymac starts.", id: "claude.outside") {
+            if letsOutside {
+                Button("Turn Off") { _ = setOutside(false) }
+            } else {
+                RealClickButton(title: "Turn On", label: "Turn on: \(Self.outsideLabel)") { hasFailed = !setOutside(true) }
+                    .frame(width: 110, height: 30)
+            }
+        }
+        if outsideWasOn {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                SettingNote("It was on before skymac last started. Turn it on if you still want it.")
+                Spacer(minLength: 12)
+                Button("Leave It Off") { _ = setOutside(false) }
+            }
+        }
+        if hasFailed, !letsOutside { SettingNote("It could not be turned on, since skymac could not open its socket.") }
+        if letsOutside {
+            SettingNote("To add it to Claude Code, run this line in a terminal. skymac changes no settings of Claude Code itself.")
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(verbatim: Self.addLine(command)).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Self.addLine(command), forType: .string)
+                }
+                .accessibilityLabel("Copy the line")
             }
         }
     }

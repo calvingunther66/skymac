@@ -10,6 +10,7 @@ enum ActivityWords {
             case .spoken: "Asked aloud"
             case .typed: "Typed"
             case .shortcut: "From a shortcut"
+            case .outside: "From Claude Code"
             }
         let apps = unique(entry.apps)
         if !apps.isEmpty { return "\(how), worked in \(list(apps))" }

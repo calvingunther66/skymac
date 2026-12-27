@@ -36,7 +36,7 @@ if [ -z "$identity" ]; then
 fi
 
 # The check keeps Freefall's input code out of every target but SkymacControl.
-for product in SkymacApp skymac-mcp skymac-restart skymac-script skymac-read; do
+for product in SkymacApp skymac-mcp skymac-cli skymac-restart skymac-script skymac-read; do
   swift build -c release --product $product --explicit-target-dependency-import-check error
 done
 products=$(swift build -c release --show-bin-path)
@@ -48,6 +48,8 @@ mkdir -p "$work" "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/
   "$app/Contents/Library/Helpers" "$app/Contents/Library/LaunchAgents"
 cp "$products/SkymacApp" "$app/Contents/MacOS/Skymac"
 cp "$products/skymac-mcp" "$app/Contents/MacOS/skymac-mcp"
+# Not named skymac: the file system ignores case, and Skymac is there.
+cp "$products/skymac-cli" "$app/Contents/MacOS/skymac-cli"
 cp "$products/skymac-restart" "$products/skymac-script" "$products/skymac-read" "$app/Contents/Library/Helpers/"
 strip -x "$app"/Contents/MacOS/* "$app"/Contents/Library/Helpers/*
 cp Resources/crash-recovery.plist "$app/Contents/Library/LaunchAgents/$id.crash-recovery.plist"
@@ -98,6 +100,7 @@ codesign --force --identifier "$id.restart" --sign "$identity" "$app/Contents/Li
 codesign --force --identifier "$id.script" --sign "$identity" "$app/Contents/Library/Helpers/skymac-script"
 codesign --force --identifier "$id.read" --sign "$identity" "$app/Contents/Library/Helpers/skymac-read"
 codesign --force --identifier "$id.mcp" --sign "$identity" "$app/Contents/MacOS/skymac-mcp"
+codesign --force --identifier "$id.cli" --sign "$identity" "$app/Contents/MacOS/skymac-cli"
 codesign --force --identifier "$id" --sign "$identity" "$app"
 codesign --verify --strict "$app"
 

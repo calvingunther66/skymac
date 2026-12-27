@@ -104,8 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         journal.sessions = SessionFiles.standard(seal: journal.details)
         do { agent = try Agent(journal: journal, models: models, apple: apple) } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
+        agent?.isRecording = { RecorderHost.shared.isRecording && !RecorderHost.shared.isInterrupted }
         NotificationCenter.default.addObserver(forName: .skymacSettingsWereReset, object: nil, queue: .main) { [weak self, journal = journal] _ in
             MainActor.assumeIsolated {
+                self?.agent?.settingsWereReset()
                 self?.models.stopUsing()
                 self?.apple.watch()
                 self?.settings?.wasReset()
@@ -132,9 +134,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stop: { [weak self] in if let target = self?.island?.island.target { self?.stop(target) } },
                 watch: { [weak self] in self?.choose(.watch) },
                 islandChanged: { [weak self] in self?.showIsland() },
-                isBusy: { [weak self] in self?.agent?.current != nil },
+                isBusy: { [weak self] in self?.agent?.isPersonBusy == true },
                 resume: { [weak self] in self?.agent?.resume($0) ?? false },
-                forgot: { [weak self] in await self?.agent?.forgetRemoved() }, models: models, apple: apple))
+                forgot: { [weak self] in await self?.agent?.forgetRemoved() }, models: models, apple: apple,
+                letsOutside: { [weak self] in self?.agent?.letsOutside == true },
+                remindsOfOutside: { [weak self] in self?.agent?.remindsOfOutside == true },
+                setLetsOutside: { [weak self] in self?.agent?.setLetsOutside($0) ?? false },
+                isOutsideHeld: { [weak self] in self?.agent?.isOutsideHeld == true },
+                letOutsideGoOn: { [weak self] in self?.agent?.letOutsideGoOn() }))
         if let wanted { window?.open(wanted) }
         // At launch, and then once a day.
         Task { [journal = journal] in
@@ -176,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await RecorderHost.shared.shutDown()
             // If there is time. What is left goes at the next launch.
-            await journal.sessions?.putAway()
+            await journal.sessions?.putAway(all: true)
             reply()
         }
         Task {
