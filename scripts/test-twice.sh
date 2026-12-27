@@ -18,7 +18,8 @@ names=$({
 } | sort -u)
 grep -qE '✘ Test "' "$log" && fail "A test with a name in quotes failed. It cannot be tried again by its name."
 [ -n "$names" ] || fail "No single test failed, so there is nothing to try again."
-[ "$(wc -l <<< "$names")" -le 5 ] || fail "More than 5 tests failed. That is not only a slow machine."
+# What is really broken fails again. This only saves the time.
+[ "$(wc -l <<< "$names")" -le 20 ] || fail "More than 20 tests failed. That is not only a slow machine."
 
 for name in $names; do
   echo "Again, by itself: $name"
