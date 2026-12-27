@@ -343,7 +343,7 @@ final class BrowserURLAppleScriptCoordinatorTests: XCTestCase {
             browserBundleID: "company.thebrowser.Browser",
             pid: 990,
             scriptLabel: "ttl-override-1",
-            cacheTTLOverrideSeconds: 0.2
+            cacheTTLOverrideSeconds: 30
         )
         XCTAssertEqual(first.output, "https://example.com/ttl-test")
         XCTAssertFalse(first.returnedFromCache)
@@ -355,7 +355,7 @@ final class BrowserURLAppleScriptCoordinatorTests: XCTestCase {
             browserBundleID: "company.thebrowser.Browser",
             pid: 990,
             scriptLabel: "ttl-override-2",
-            cacheTTLOverrideSeconds: 0.2
+            cacheTTLOverrideSeconds: 30
         )
         XCTAssertEqual(second.output, "https://example.com/ttl-test")
         XCTAssertTrue(second.returnedFromCache)
@@ -382,7 +382,7 @@ final class BrowserURLAppleScriptCoordinatorTests: XCTestCase {
             browserBundleID: "company.thebrowser.Browser",
             pid: 1990,
             scriptLabel: "ttl-prune-1",
-            cacheTTLOverrideSeconds: 0.2
+            cacheTTLOverrideSeconds: 30
         )
         XCTAssertEqual(first.output, "https://example.com/ttl-prune-test")
         XCTAssertFalse(first.returnedFromCache)
@@ -394,7 +394,7 @@ final class BrowserURLAppleScriptCoordinatorTests: XCTestCase {
             browserBundleID: "company.thebrowser.Browser",
             pid: 1990,
             scriptLabel: "ttl-prune-2",
-            cacheTTLOverrideSeconds: 0.2
+            cacheTTLOverrideSeconds: 30
         )
         XCTAssertEqual(second.output, "https://example.com/ttl-prune-test")
         XCTAssertTrue(second.returnedFromCache)
