@@ -93,7 +93,7 @@ final class MemoryTools {
             guard RecorderHost.shared.isRecording else { return ToolReply("Not started: \(problem ?? "nothing is being recorded.")", isError: true) }
             teacher.begin(name.isEmpty ? nil : name)
             return ToolReply(
-                "Watching from now. Do nothing else: end with one sentence that tells them to show you, and to open skymac and say done when they have finished."
+                "Watching from now. Do nothing else: end with one sentence that tells them to show you, and to talk to skymac again and say done when they have finished."
                     + (problem.map { " Also tell them: \($0)" } ?? ""))
         }
         if arguments["finish"] as? Bool == true {

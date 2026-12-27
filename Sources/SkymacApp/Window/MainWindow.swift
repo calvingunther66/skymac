@@ -82,11 +82,9 @@ final class MainWindow: NSObject, NSWindowDelegate {
     private func present() {
         let window = self.window ?? make()
         self.window = window
-        // The app has no Dock icon, so nothing else would bring it forward.
         NSApp.unhide(nil)
-        NSApp.activate()
         fill()
-        window.makeKeyAndOrderFront(nil)
+        window.comeForward()
     }
 
     private func make() -> NSWindow {
