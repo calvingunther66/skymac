@@ -3857,6 +3857,11 @@ public actor AppCoordinator {
         try await services.database.getFramesRewrittenPerMinute(lastMinutes: lastMinutes)
     }
 
+    /// How many screens have a label.
+    public func getLabelCount() async throws -> Int {
+        try await services.database.labelCount()
+    }
+
     /// Get current frame-encoding buffer backlog.
     /// The backlog is derived from frames that were created recently but are still not readable
     /// from the encoded video file, so the counts describe short-lived buffer lag rather than a

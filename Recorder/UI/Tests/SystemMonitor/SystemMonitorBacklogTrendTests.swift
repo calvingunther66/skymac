@@ -226,5 +226,4 @@ private final class StubSystemMonitorDataProvider: SystemMonitorDataProviding {
         await semanticIndexStatisticsHandler()
     }
 
-    func forceRestartSemanticIndexer() async {}
 }

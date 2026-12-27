@@ -59,6 +59,22 @@ Google Chrome of its own, needs the same) and `SKYMAC_CLAUDE_TEST=1` (uses your 
 skymac keeps a log of what it did in `~/Library/Application Support/io.github.calvingunther66.skymac/`. What was
 typed is not in it. Escape twice, or **Stop** in the menu bar, stops the work.
 
+**Activity** in skymac's window shows what was asked. It is read from `requests.jsonl` in that folder, one line for each request, and only
+you can read the file. **Keep activity for** says how long: 7 days, 30 days (the standard), 90 days, 1 year or forever. In the clear it has
+times, how the request ended, counts of steps by kind, app names, what was refused or asked about as short codes, and the names of skills
+that were read. It never has typed text, keys, names of controls, addresses, anything read from the screen, Claude's answers or error text.
+
+The words of a request and its steps by name are kept too, sealed to a key in the Secure Enclave. Seeing them takes Touch ID or your
+password, for one visit at a time. **Show details without unlocking**, off at first, seals them to a second key that needs neither, and
+then other programs that run as you could read them. While details are on the screen, skymac leaves its window out of the screen history.
+
+Claude Code keeps its own copy of each conversation. skymac moves it out of `~/.claude` into its own folder, sealed with the same keys,
+once the conversation is over. **Continue…** on a request puts it back, and sending it to Claude again uses your plan. These copies open
+only on this Mac. What was sent to Claude is also kept by Anthropic under your account settings.
+
+**Clear Activity…** removes the entries and their conversations. Conversations from before skymac moved them are listed as earlier ones and
+stay, with the key they need, until you remove them.
+
 The first launch shows which permissions skymac needs. Only you can grant them. They stay after a rebuild
 as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` picks another certificate.
 With Bluetooth headphones, skymac listens with the Mac's own microphone and answers through its own speakers, so
@@ -70,7 +86,7 @@ The shortcut is ⌥⇧Space, or ⌃⇧Space while DeskDive is installed, since D
 skymac records the screen, the text on it and, if you allow it, clicks, all on this Mac. A new installation records nothing until you choose
 **Start Recording** in the menu bar. **Pause Recording** stops it for a while or for good.
 
-- **Go back.** **Timeline** (⇧⌘Space) moves through what was on the screen, **Search History…** finds words in it, **Dashboard** (⇧⌘D) shows
+- **Go back.** **Timeline** (⇧⌘Space) moves through what was on the screen, **Search History…** finds words in it, **Open skymac** opens its window (⇧⌘D opens or hides it), where **Screen History** shows
   where the time went.
 - **Ask about the past.** "What was that page about tents yesterday?"
 - **Teach a skill.** Say "watch me file an expense" or choose **Watch Me** in the menu bar, do it once, then say "done". Claude turns the

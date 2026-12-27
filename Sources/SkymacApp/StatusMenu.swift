@@ -1,5 +1,6 @@
 import AppKit
 import Recorder
+import SkymacLook
 
 /// The menu bar item. skymac has no Dock icon. The arrow is an outline at rest, and filled while
 /// Claude works or watches.
@@ -28,7 +29,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(doing)
         let groups: [[(Choice, String)]] = [
             [(.talk, "Talk to Claude"), (.stop, "Stop")], [(.watch, "Watch Me"), (.skills, "Skills…")],
-            [(.timeline, "Timeline"), (.search, "Search History…"), (.dashboard, "Dashboard"), (.history, "History…")],
+            [(.timeline, "Timeline"), (.search, "Search History…"), (.dashboard, "Open skymac"), (.history, "History…")],
             [(.record, "Start Recording")],
             [(.key, "OpenRouter Key Needs Your OK…"), (.settings, "Settings…"), (.island, "Show What skymac Is Doing"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
         ]
@@ -105,7 +106,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         entries[.record]?.isHidden = !isReady || recorder.isRecording
         entries[.record]?.title = recorder.pauseRemaining == nil ? "Start Recording" : "Resume Recording"
         entries[.key]?.isHidden = !isReady || !recorder.keyNeedsPerson
-        for choice in [Choice.timeline, .search, .dashboard, .settings] { entries[choice]?.isEnabled = isReady }
+        // skymac's own window opens also without the history.
+        for choice in [Choice.timeline, .search] { entries[choice]?.isEnabled = isReady }
     }
 
     @objc private func pauseRecording(_ entry: NSMenuItem) {

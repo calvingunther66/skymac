@@ -123,7 +123,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
 
     func testAppUsageRangeControlLabelUsesRollingCopyForDefaultRange() {
         XCTAssertEqual(
-            DashboardView.appUsageRangeControlLabel(
+            ScreenHistoryRange.appUsageRangeControlLabel(
                 selectedRangeLabel: "Apr 4 - Apr 10",
                 isDefaultLastSevenDays: true
             ),
@@ -133,7 +133,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
 
     func testAppUsageRangeControlLabelUsesSelectedDatesForCustomRange() {
         XCTAssertEqual(
-            DashboardView.appUsageRangeControlLabel(
+            ScreenHistoryRange.appUsageRangeControlLabel(
                 selectedRangeLabel: "Mar 16 - Apr 5",
                 isDefaultLastSevenDays: false
             ),
@@ -143,28 +143,28 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
 
     func testAppUsageRangeResetIsDisabledForDefaultRangeOnly() {
         XCTAssertFalse(
-            DashboardView.isAppUsageRangeResetEnabled(isDefaultLastSevenDays: true)
+            ScreenHistoryRange.isAppUsageRangeResetEnabled(isDefaultLastSevenDays: true)
         )
         XCTAssertTrue(
-            DashboardView.isAppUsageRangeResetEnabled(isDefaultLastSevenDays: false)
+            ScreenHistoryRange.isAppUsageRangeResetEnabled(isDefaultLastSevenDays: false)
         )
     }
 
     func testEscapeResetIsAvailableOnlyForClosedCustomRanges() {
         XCTAssertTrue(
-            DashboardView.shouldResetAppUsageRangeOnEscape(
+            ScreenHistoryRange.shouldResetAppUsageRangeOnEscape(
                 isDatePopoverPresented: false,
                 isDefaultLastSevenDays: false
             )
         )
         XCTAssertFalse(
-            DashboardView.shouldResetAppUsageRangeOnEscape(
+            ScreenHistoryRange.shouldResetAppUsageRangeOnEscape(
                 isDatePopoverPresented: true,
                 isDefaultLastSevenDays: false
             )
         )
         XCTAssertFalse(
-            DashboardView.shouldResetAppUsageRangeOnEscape(
+            ScreenHistoryRange.shouldResetAppUsageRangeOnEscape(
                 isDatePopoverPresented: false,
                 isDefaultLastSevenDays: true
             )
@@ -173,7 +173,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
 
     func testAppUsageRangeKeyboardShortcutsMapArrowsAndLetterAliases() {
         XCTAssertEqual(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 123,
                 charactersIgnoringModifiers: nil,
                 modifiers: [],
@@ -184,7 +184,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             .previousArrow
         )
         XCTAssertEqual(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 124,
                 charactersIgnoringModifiers: nil,
                 modifiers: [],
@@ -195,7 +195,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             .nextArrow
         )
         XCTAssertEqual(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 51,
                 charactersIgnoringModifiers: nil,
                 modifiers: [.command],
@@ -206,7 +206,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             .reset
         )
         XCTAssertEqual(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 117,
                 charactersIgnoringModifiers: nil,
                 modifiers: [.command],
@@ -217,7 +217,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             .reset
         )
         XCTAssertEqual(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 37,
                 charactersIgnoringModifiers: "l",
                 modifiers: [],
@@ -228,7 +228,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             .previousLetter
         )
         XCTAssertEqual(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 41,
                 charactersIgnoringModifiers: ";",
                 modifiers: [],
@@ -239,7 +239,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             .nextLetter
         )
         XCTAssertEqual(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 123,
                 charactersIgnoringModifiers: nil,
                 modifiers: [.function],
@@ -253,7 +253,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
 
     func testAppUsageRangeKeyboardShortcutsStandDownForBlockedStates() {
         XCTAssertNil(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 123,
                 charactersIgnoringModifiers: nil,
                 modifiers: [.command],
@@ -263,7 +263,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             )
         )
         XCTAssertNil(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 123,
                 charactersIgnoringModifiers: nil,
                 modifiers: [],
@@ -273,7 +273,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             )
         )
         XCTAssertNil(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 123,
                 charactersIgnoringModifiers: nil,
                 modifiers: [],
@@ -283,7 +283,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
             )
         )
         XCTAssertNil(
-            DashboardView.appUsageRangeKeyboardShortcut(
+            ScreenHistoryRange.appUsageRangeKeyboardShortcut(
                 keyCode: 123,
                 charactersIgnoringModifiers: nil,
                 modifiers: [],
@@ -295,20 +295,7 @@ final class DashboardAppUsageDateRangeTests: XCTestCase {
     }
 
     private func makeSnapshot() -> DashboardAppUsageRangeSnapshot {
-        DashboardAppUsageRangeSnapshot(
-            weeklyAppUsage: [],
-            totalWeeklyTime: 0,
-            totalDailyTime: 0,
-            weeklyStorageBytes: 0,
-            dailyScreenTimeData: [],
-            dailyStorageData: [],
-            dailyTimelineOpensData: [],
-            dailySearchesData: [],
-            dailyTextCopiesData: [],
-            timelineOpensThisWeek: 0,
-            searchesThisWeek: 0,
-            textCopiesThisWeek: 0
-        )
+        DashboardAppUsageRangeSnapshot(usage: .ready([]), screenTime: .ready([]), storage: .ready([]))
     }
 
 }

@@ -5,7 +5,7 @@ import SkymacCore
 /// Does what a rule understood, on this Mac and without a model. Each step goes through `Hands`, as Claude's do.
 @MainActor
 final class QuickWork {
-    static let place = "On this Mac"
+    nonisolated static let place = "On this Mac"
 
     struct Outcome: Equatable {
         /// Short, and in skymac's own words.

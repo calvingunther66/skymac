@@ -1,5 +1,6 @@
 import AppKit
 import SkymacControl
+import SkymacLook
 import SwiftUI
 
 /// Asks before a risky step. Only a click made with a mouse or trackpad says yes: not a

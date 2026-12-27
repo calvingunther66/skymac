@@ -80,11 +80,6 @@ enum LaunchMenuRouting {
     }
 
     @MainActor
-    static func showSystemMonitor() {
-        NotificationCenter.default.post(name: .openSystemMonitor, object: nil)
-    }
-
-    @MainActor
     static func toggleSystemMonitor() {
         NotificationCenter.default.post(name: .toggleSystemMonitor, object: nil)
     }

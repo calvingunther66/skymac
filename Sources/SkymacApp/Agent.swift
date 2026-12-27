@@ -42,6 +42,8 @@ final class Agent {
     /// What happens, for the island. It only reports.
     var onIsland: (Island.Event) -> Void = { _ in }
     private let questions = Questions()
+    /// For the journal. It only listens.
+    private let notes: RequestNotes
 
     /// `name` keeps a check run from a script apart from the app. `folder` holds the log, the
     /// skills and the socket. `dismiss` answers no to what `ask` still has open. `brain` gets
@@ -49,17 +51,22 @@ final class Agent {
     init(
         name: String = "mcp", folder: URL = Agent.support, ask: @escaping Hands.Approver = ApprovalCard.ask,
         dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude,
-        voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone
+        voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone, journal: Journal? = nil
     ) throws {
         self.voice = voice
+        let notes = RequestNotes(journal)
+        self.notes = notes
         let log = ActionLog(folder.appending(path: "actions.log"))
-        let approve: Hands.Approver = { [voice, questions] question in
+        let approve: Hands.Approver = { [voice, questions, notes] question in
             questions.open += 1
             defer { questions.open -= 1 }
             var question = question
             question.who = questions.who
             voice.say("I need your OK to \(question.what).")
-            return await ask(question)
+            let card = notes.asking(question, isSecond: questions.open > 1)
+            let yes = await ask(question)
+            notes.answered(card, yes)
+            return yes
         }
         hands = Hands(log: log, approve: approve)
         memory = MemoryTools(skills: SkillStore(folder.appending(path: "skills")), teacher: teacher, log: log, approve: approve)
@@ -76,10 +83,19 @@ final class Agent {
         hands.onStop = { [weak self] in
             guard let self else { return }
             let id = hands.request
-            halt()
+            halt(.stopped)
             if let id { onIsland(.ended(id: id, .stopped, speech: nil)) }
         }
-        hands.onStep = { [weak self] in self?.onIsland(.step(id: $0, $1, isOver: $2)) }
+        hands.onStep = { [weak self] in
+            notes.step($0, $1, isOver: $2)
+            self?.onIsland(.step(id: $0, $1, isOver: $2))
+        }
+        hands.onRefusal = { notes.refused($0, $1, app: $2, why: $3) }
+        notes.session = { [brain = self.brain] in (brain as? ClaudeCode)?.latestSession.flatMap(UUID.init(uuidString:)) }
+        memory.onSkill = { notes.skill($0) }
+        notes.isApp = { [apps = quick.apps] name in
+            apps.all.contains { $0.name == name } || NSWorkspace.shared.runningApplications.contains { $0.localizedName == name }
+        }
         tools.onCall = { [weak self] in self?.onIsland(.tool(id: $0, $1)) }
         questions.onChange = { [weak self] in
             // Nothing that is said may seem to answer the card.
@@ -116,6 +132,29 @@ final class Agent {
         return rule
     }
 
+    /// Puts Claude Code's copies of the conversations away. Only the app's own journal brings one.
+    var sessions: SessionFiles? {
+        get { (brain as? ClaudeCode)?.sessions }
+        set { (brain as? ClaudeCode)?.sessions = newValue }
+    }
+
+    /// The next request, if it comes soon, goes on with this conversation, which was just given back.
+    /// False while a request runs.
+    func resume(_ id: UUID) -> Bool {
+        guard current == nil else { return false }
+        session = (id.uuidString.lowercased(), .now)
+        // It may have seen the history, so the gate treats it like one that did.
+        hands.knowsHistory = true
+        asked = nil
+        return true
+    }
+
+    /// Forgets a conversation that was cleared or removed, and with it what Claude asked there.
+    func forgetRemoved() async {
+        guard let id = session?.id, await sessions?.isRemoved(id) == true, session?.id == id else { return }
+        (session, asked) = (nil, nil)
+    }
+
     /// Seconds in which a request counts as the answer to Claude's question.
     static let answerTime = 120.0
 
@@ -123,13 +162,17 @@ final class Agent {
     func listenUp() { quick.apps.refresh() }
 
     /// The person's own new request also lifts a Stop. One that is still running is replaced.
-    /// `front`: the app that was in front when they began to speak or type.
-    func ask(_ request: String, speaking: Bool = true, typed: Bool = false, front: NSRunningApplication? = nil) {
+    /// `front`: the app that was in front when they began to speak or type. `origin`: for the journal, if `typed` does not say it.
+    func ask(
+        _ request: String, speaking: Bool = true, typed: Bool = false, front: NSRunningApplication? = nil, origin: Journal.Entry.Origin? = nil
+    ) {
+        let origin = origin ?? (typed ? .typed : .spoken)
         let rule = reads(request)
         if rule == .stop { return stop() }
         // This touches nothing, so what runs goes on. While Claude listens, it would hear skymac.
         if let rule, let answer = QuickRules.answer(rule), current != nil, !conversation.isOpen, !voice.isMuted {
             voice.say(answer)
+            notes.answeredAtOnce(request, origin: origin, rule: rule)
             return
         }
         let interrupted = rule == nil || place != brain.place ? nil : current
@@ -137,6 +180,9 @@ final class Agent {
         if let interrupted { note("they broke off “\(interrupted.prefix(200))” before it was done.") }
         let id = hands.begin()
         conversation.begin(isTyped: typed)
+        // Nor may this request's entry take the last one's conversation.
+        (brain as? ClaudeCode)?.latestSession = nil
+        notes.began(request, id: id, origin: origin, rule: rule, model: model)
         begin(request, id, on: rule == nil ? brain.place : QuickWork.place)
         voice.isMuted = !speaking
         if rule.flatMap({ QuickRules.answer($0) }) == nil { voice.chime() }
@@ -146,6 +192,7 @@ final class Agent {
                 guard hands.request == id else { return }
                 if let outcome { return finish(request, id, outcome) }
                 // There was nothing to act on, and nothing was done: as if there were no rule.
+                notes.passedOn(id, model: model)
                 begin(request, id, on: brain.place)
             }
             asked = nil
@@ -157,12 +204,14 @@ final class Agent {
                     if !tool.hasPrefix("mcp__skymac__") { self?.onIsland(.tool(id: id, Island.Tool(tool, [:]))) }
                 }
                 text = answer.text
+                notes.tokens(id, answer.tokens)
                 ending = answer.isError ? .failed(.other) : .done(isSilent: ClaudeCode.isSilent(text))
             } catch {
                 text = "That didn’t work. \(error.localizedDescription)"
                 ending = .failed(Island.Failure(error))
             }
             guard hands.request == id else { return }
+            notes.end(RequestNotes.ending(ending))
             end()
             current = nil
             if case .done = ending, text.contains("?") { asked = .now }
@@ -178,8 +227,12 @@ final class Agent {
         current = request
     }
 
+    /// For the journal.
+    private var model: String? { brain is ClaudeCode ? ClaudeCode.model : nil }
+
     /// Done here, or not. Claude is not asked to try again: something may have been done already.
     private func finish(_ request: String, _ id: String, _ outcome: QuickWork.Outcome) {
+        notes.end(outcome.isDone ? .done : .failed)
         end()
         current = nil
         // The time is no news.
@@ -201,6 +254,7 @@ final class Agent {
     }
 
     private func answer(_ request: String, _ id: String, _ onTool: @escaping @MainActor (String) -> Void) async throws -> Answer {
+        await forgetRemoved()
         // It may have been replaced before it began.
         try hands.check(id)
         // A request soon after the last one goes on with the same conversation.
@@ -247,7 +301,8 @@ final class Agent {
     func quiet() { voice.quiet() }
 
     func close() {
-        halt()
+        halt(.quit)
+        notes.flush()
         socket?.stop()
         socket = nil
     }
@@ -260,7 +315,9 @@ final class Agent {
         pointer.hide()
     }
 
-    private func halt() {
+    private func halt(_ ending: Journal.Entry.Ending = .replaced) {
+        // Before its card goes, so that the card counts as taken away.
+        notes.end(ending)
         end()
         work?.cancel()
         work = nil

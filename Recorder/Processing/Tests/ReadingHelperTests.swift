@@ -122,9 +122,12 @@ final class ReadingHelperTests: XCTestCase {
         XCTAssertFalse(ends(app, within: 0.5))
         try input.fileHandleForWriting.close()
         XCTAssertTrue(ends(app, within: 3))
+        // By itself. A crash ends it too.
+        XCTAssertEqual(app.terminationReason, .exit)
 
         let (idle, open) = try start("1")
         XCTAssertTrue(ends(idle, within: 5))
+        XCTAssertEqual(idle.terminationReason, .exit)
         try open.fileHandleForWriting.close()
     }
 

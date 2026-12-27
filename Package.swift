@@ -96,12 +96,14 @@ let recorderModules: [Target] =
         ],
         testsNeed: ["RecorderShared", "RecorderDatabase"])
     + [
+        // The colours, cells, cursor and cards that the app and the recorder's windows share.
+        .target(name: "SkymacLook", path: "Sources/SkymacLook"),
         // The timeline, the dashboard and the settings.
         .target(
             name: "Recorder",
             dependencies: [
                 "RecorderShared", "RecorderCore", "RecorderDatabase", "RecorderStorage", "RecorderCapture",
-                "RecorderProcessing", "RecorderSearch", "RecorderMigration", "RecorderRestart", "ScreenImage",
+                "RecorderProcessing", "RecorderSearch", "RecorderMigration", "RecorderRestart", "ScreenImage", "SkymacLook",
                 .product(name: "SwiftyChrono", package: "SwiftyChrono"),
             ],
             path: "Recorder/UI",
@@ -115,7 +117,7 @@ let recorderModules: [Target] =
             name: "RecorderTests",
             dependencies: [
                 "Recorder", "RecorderRestart", "RecorderShared", "RecorderCore", "RecorderDatabase",
-                "RecorderCapture", "RecorderProcessing", "RecorderSearch", "RecorderStorage",
+                "RecorderCapture", "RecorderProcessing", "RecorderSearch", "RecorderStorage", "SkymacLook",
             ],
             path: "Recorder/UI/Tests", swiftSettings: swift5, linkerSettings: nativeLibrariesInPlace),
         // Starts skymac again after a crash, so that the history has no long gap.
@@ -176,6 +178,7 @@ let package = Package(
             name: "SkymacApp",
             dependencies: [
                 "SkymacCore", "SkymacControl", "SkymacMemory", "SkymacSenses", "SkymacMCP", "SkymacSpawn", "Recorder",
+                "SkymacLook",
             ],
             linkerSettings: nativeLibrariesInApp),
         // A window with buttons that only count, for the tests.
@@ -187,7 +190,7 @@ let package = Package(
         .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture"]),
         .testTarget(
             name: "SkymacAppTests",
-            dependencies: ["SkymacApp", "SkymacControl", "SkymacMemory", "SkymacSenses", "Recorder", "skymac-mcp"],
+            dependencies: ["SkymacApp", "SkymacControl", "SkymacMemory", "SkymacSenses", "SkymacLook", "Recorder", "skymac-mcp"],
             linkerSettings: nativeLibrariesInPlace),
     ] + recorderModules
 )

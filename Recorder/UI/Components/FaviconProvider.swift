@@ -86,13 +86,6 @@ public class FaviconProvider {
         }
     }
 
-    public func fetchFaviconIfNeeded(
-        for domain: String,
-        completion: @escaping (NSImage?) -> Void
-    ) {
-        loadFaviconIfNeeded(for: domain, completion: completion)
-    }
-
     static func cacheDirectoryURL(storageRoot: String = AppPaths.expandedStorageRoot) -> URL {
         let recorderDir = URL(fileURLWithPath: storageRoot)
         try? FileManager.default.createDirectory(at: recorderDir, withIntermediateDirectories: true)

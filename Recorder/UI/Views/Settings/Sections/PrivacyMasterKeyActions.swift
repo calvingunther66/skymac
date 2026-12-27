@@ -445,50 +445,46 @@ extension SettingsView {
         return customHistoryLocation != launchedWithRecorderDBPath
     }
 
+    /// What a shorter length removes and what it leaves.
     var retentionConfirmationMessage: String {
-        guard let pendingDays = pendingRetentionDays else {
-            return ""
-        }
-        if pendingDays == 0 {
-            return "Are you sure you want to change the retention policy to Forever? All data will be kept indefinitely."
-        } else {
-            let cutoffDate = Date().addingTimeInterval(-TimeInterval(pendingDays) * 86400)
-            let formatter = DateFormatter()
-            formatter.dateFormat = "MMM d, yyyy 'at' h:mm a"
-
-            var exclusions: [String] = []
-            if !retentionExcludedApps.isEmpty {
-                let appNames = retentionExcludedApps.compactMap { bundleID in
-                    installedAppsForRetention.first(where: { $0.bundleID == bundleID })?.name
-                        ?? otherAppsForRetention.first(where: { $0.bundleID == bundleID })?.name
-                        ?? bundleID
-                }
-                exclusions.append("Apps: \(appNames.joined(separator: ", "))")
-            }
-            if !retentionExcludedTagIds.isEmpty {
-                let tagNames = retentionExcludedTagIds.compactMap { tagId in
-                    availableTagsForRetention.first(where: { $0.id.value == tagId })?.name
-                }
-                if !tagNames.isEmpty {
-                    exclusions.append("Tags: \(tagNames.joined(separator: ", "))")
-                }
-            }
-            if retentionExcludeHidden {
-                exclusions.append("Hidden items")
-            }
-
-            var message = "All data before \(formatter.string(from: cutoffDate))"
-            if exclusions.isEmpty {
-                message += " will be deleted."
-            } else {
-                message += " that is not in your exclusions will be deleted.\n\nExclusions:\n• \(exclusions.joined(separator: "\n• "))"
-            }
-
-            return message
-        }
+        guard let pendingDays = pendingRetentionDays else { return "" }
+        let cutoff = Date().addingTimeInterval(-TimeInterval(pendingDays) * 86400)
+        return "Everything recorded before \(cutoff.formatted(date: .abbreviated, time: .shortened)) is deleted for good, with its text. "
+            + "What is newer stays, and so do tags, skills, Activity and settings. Rewind’s data is not touched."
     }
 
     var themeBaseBackground: Color {
         Color.recorderPage
+    }
+}
+
+private struct ModernButton: View {
+    let title: String
+    let icon: String?
+    let style: ButtonStyleType
+    let action: () -> Void
+
+    enum ButtonStyleType {
+        case primary, secondary, danger
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let icon = icon {
+                    RecorderSymbol(icon, size: 12.5)
+                }
+                Text(title)
+            }
+        }
+        .buttonStyle(RecorderButtonStyle(buttonKind))
+    }
+
+    private var buttonKind: RecorderButtonKind {
+        switch style {
+        case .primary: return .primary
+        case .secondary: return .secondary
+        case .danger: return .danger
+        }
     }
 }

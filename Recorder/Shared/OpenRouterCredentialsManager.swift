@@ -71,6 +71,9 @@ public enum OpenRouterCredentialsManager {
     /// Background work was refused the key, and waits for the person.
     public static var keyNeedsPerson: Bool { store.needsPerson }
 
+    /// The key that Retrace kept still waits to be copied.
+    public static var earlierKeyWaits: Bool { settings.bool(forKey: OpenRouterKeyStore.earlierKeyWaitsKey) }
+
     /// Copies the key that Retrace kept, if macOS allows it without asking. Otherwise that waits until the person needs a key.
     public static func adoptEarlierKey() { store.adoptEarlierKey() }
 

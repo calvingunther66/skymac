@@ -818,26 +818,3 @@ extension NSImage {
 }
 
 // MARK: - skymac's mark
-
-/// skymac's cursor in the colour of memory. The app draws its other states, in SkyCursor.swift.
-struct HistoryMark: View {
-    /// The side of one cell. A whole number of points, so that the cells stay sharp.
-    var cell: CGFloat = 2
-    /// The first and last filled cell of each row.
-    private static let rows = [
-        (0, 1), (0, 4), (1, 7), (1, 11), (1, 9), (2, 7), (2, 5), (2, 5), (3, 4), (3, 4), (3, 3), (3, 3),
-    ]
-
-    var body: some View {
-        Canvas { context, _ in
-            var path = Path()
-            for (y, row) in Self.rows.enumerated() {
-                path.addRect(CGRect(
-                    x: CGFloat(row.0) * cell, y: CGFloat(y) * cell, width: CGFloat(row.1 - row.0 + 1) * cell, height: cell))
-            }
-            context.fill(path, with: .color(.recorderAccent))
-        }
-        .frame(width: 12 * cell, height: 12 * cell)
-        .accessibilityHidden(true)
-    }
-}

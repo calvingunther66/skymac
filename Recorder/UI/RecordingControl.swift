@@ -120,8 +120,6 @@ public final class RecordingControl: ObservableObject {
         }
     }
 
-    public func cancelScheduledResume() { clearScheduledResume() }
-
     private func clearScheduledResume() {
         scheduledResumeTask?.cancel()
         scheduledResumeTask = nil

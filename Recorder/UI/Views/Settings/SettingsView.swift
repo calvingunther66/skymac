@@ -36,13 +36,17 @@ public struct SettingsView: View {
 
     // MARK: - Properties
 
-    /// Optional initial tab to open (passed from parent when navigating to specific section)
     let onboardingManager = OnboardingManager()
     @StateObject var shellViewModel: SettingsShellViewModel
 
     // MARK: - Initialization
 
+    /// skymac's window has the sidebar and chooses the tab. A change of these moves to it.
+    let requestedTab: SettingsTab?
+    let requestedTargetID: String?
+
     public init(initialTab: SettingsTab? = nil, initialScrollTargetID: String? = nil) {
+        (requestedTab, requestedTargetID) = (initialTab, initialScrollTargetID)
         _shellViewModel = StateObject(
             wrappedValue: SettingsShellViewModel(
                 initialTab: initialTab,
@@ -51,9 +55,15 @@ public struct SettingsView: View {
         )
     }
 
+    @State var isConfirmingPageReset = false
+    @State var isConfirmingMasterKeyReset = false
+    @State var hasLoadedTags = false
+    @State var tagsProblem: String?
+    @AppStorage(ReversibleOCRScrambler.secretScrubberEnabledDefaultsKey, store: UserDefaults(suiteName: ReversibleOCRScrambler.settingsSuiteName))
+    var scrubsSecrets = false
+
     // MARK: General Settings
     @AppStorage("launchAtLogin", store: settingsStore) var launchAtLogin = SettingsDefaults.launchAtLogin
-    @AppStorage("showDockIcon", store: settingsStore) var showDockIcon = SettingsDefaults.showDockIcon
     @AppStorage("theme", store: settingsStore) var theme: ThemePreference = SettingsDefaults.theme
     @AppStorage("timelineColoredBorders", store: settingsStore) var timelineColoredBorders: Bool = SettingsDefaults.timelineColoredBorders
     @AppStorage("scrubbingAnimationDuration", store: settingsStore) var scrubbingAnimationDuration: Double = SettingsDefaults.scrubbingAnimationDuration
@@ -63,9 +73,6 @@ public struct SettingsView: View {
 
     // Font style - tracked as @State to trigger view refresh on change
     @State var fontStyle: RecorderFontStyle = RecorderFont.currentStyle
-
-    // Refresh ID to force view recreation when font or color theme changes
-    @State var appearanceRefreshID = UUID()
 
     // Keyboard shortcuts
     @State var timelineShortcut = SettingsShortcutKey(from: .defaultTimeline)
@@ -84,9 +91,6 @@ public struct SettingsView: View {
     // MARK: Capture Settings
     @AppStorage("pauseReminderDelayMinutes", store: settingsStore) var pauseReminderDelayMinutes: Double = SettingsDefaults.pauseReminderDelayMinutes
     @AppStorage("captureIntervalSeconds", store: settingsStore) var captureIntervalSeconds: Double = SettingsDefaults.captureIntervalSeconds
-    @AppStorage("captureResolution", store: settingsStore) var captureResolution: CaptureResolution = SettingsDefaults.captureResolution
-    @AppStorage("captureActiveDisplayOnly", store: settingsStore) var captureActiveDisplayOnly = SettingsDefaults.captureActiveDisplayOnly
-    @AppStorage("excludeCursor", store: settingsStore) var excludeCursor = SettingsDefaults.excludeCursor
     @AppStorage("captureMousePosition", store: settingsStore) var captureMousePosition: Bool = SettingsDefaults.captureMousePosition
     @AppStorage("videoQuality", store: settingsStore) var videoQuality: Double = SettingsDefaults.videoQuality
     @AppStorage("deleteDuplicateFrames", store: settingsStore) var deleteDuplicateFrames: Bool = SettingsDefaults.deleteDuplicateFrames
@@ -123,16 +127,6 @@ public struct SettingsView: View {
     @State var settingsToastDismissTask: Task<Void, Never>?
     @State var rewindCutoffRefreshTask: Task<Void, Never>?
 
-    // Retention exclusion settings - data from these won't be deleted during cleanup
-    @AppStorage("retentionExcludedApps", store: settingsStore) var retentionExcludedAppsString = ""
-    @AppStorage("retentionExcludedTagIds", store: settingsStore) var retentionExcludedTagIdsString = ""
-    @AppStorage("retentionExcludeHidden", store: settingsStore) var retentionExcludeHidden: Bool = false
-    @State var retentionExcludedAppsPopoverShown = false
-    @State var retentionExcludedTagsPopoverShown = false
-    @State var installedAppsForRetention: [(bundleID: String, name: String)] = []
-    @State var otherAppsForRetention: [(bundleID: String, name: String)] = []
-    @State var availableTagsForRetention: [Tag] = []
-
     // Database location settings
     @AppStorage("customHistoryLocation", store: settingsStore) var customHistoryLocation: String?
     @AppStorage("customRewindDBLocation", store: settingsStore) var customRewindDBLocation: String?
@@ -168,43 +162,15 @@ public struct SettingsView: View {
         }
     }
 
-    @AppStorage("excludeSafariPrivate", store: settingsStore) var excludeSafariPrivate = SettingsDefaults.excludeSafariPrivate
-    @AppStorage("excludeChromeIncognito", store: settingsStore) var excludeChromeIncognito = SettingsDefaults.excludeChromeIncognito
-    @AppStorage("encryptionEnabled", store: settingsStore) var encryptionEnabled = SettingsDefaults.encryptionEnabled
-
-    // Computed property to manage retention-excluded apps as a Set
-    var retentionExcludedApps: Set<String> {
-        get {
-            guard !retentionExcludedAppsString.isEmpty else { return [] }
-            return Set(retentionExcludedAppsString.split(separator: ",").map { String($0) })
-        }
-        set {
-            retentionExcludedAppsString = newValue.sorted().joined(separator: ",")
-        }
-    }
-
-    // Computed property to manage retention-excluded tag IDs as a Set
-    var retentionExcludedTagIds: Set<Int64> {
-        get {
-            guard !retentionExcludedTagIdsString.isEmpty else { return [] }
-            return Set(retentionExcludedTagIdsString.split(separator: ",").compactMap { Int64($0) })
-        }
-        set {
-            retentionExcludedTagIdsString = newValue.sorted().map { String($0) }.joined(separator: ",")
-        }
-    }
-
     // MARK: Developer Settings
     @AppStorage("showFrameIDs", store: settingsStore) var showFrameIDs = SettingsDefaults.showFrameIDs
     @AppStorage("enableFrameIDSearch", store: settingsStore) var enableFrameIDSearch = SettingsDefaults.enableFrameIDSearch
-    @AppStorage("showOCRDebugOverlay", store: settingsStore) var showOCRDebugOverlay = SettingsDefaults.showOCRDebugOverlay
     @AppStorage("showVideoControls", store: settingsStore) var showVideoControls = SettingsDefaults.showVideoControls
 
     // MARK: OCR Power Settings
     @AppStorage("ocrEnabled", store: settingsStore) var ocrEnabled = SettingsDefaults.ocrEnabled
     @AppStorage("ocrOnlyWhenPluggedIn", store: settingsStore) var ocrOnlyWhenPluggedIn = SettingsDefaults.ocrOnlyWhenPluggedIn
     @AppStorage("ocrPauseInLowPowerMode", store: settingsStore) var ocrPauseInLowPowerMode = SettingsDefaults.ocrPauseInLowPowerMode
-    @AppStorage("ocrMaxFramesPerSecond", store: settingsStore) var ocrMaxFramesPerSecond = SettingsDefaults.ocrMaxFramesPerSecond
     @AppStorage("ocrProcessingLevel", store: settingsStore) var ocrProcessingLevel = SettingsDefaults.ocrProcessingLevel
     @AppStorage("ocrAppFilterMode", store: settingsStore) var ocrAppFilterMode: OCRAppFilterMode = SettingsDefaults.ocrAppFilterMode
     @AppStorage("ocrFilteredApps", store: settingsStore) var ocrFilteredAppsString = SettingsDefaults.ocrFilteredApps
@@ -214,10 +180,8 @@ public struct SettingsView: View {
     @State var otherAppsForExcludedRedaction: [(bundleID: String, name: String)] = []
     @State var ocrFilteredAppsPopoverShown = false
     @State var installedAppsForOCR: [(bundleID: String, name: String)] = []
-    @State var otherAppsForOCR: [(bundleID: String, name: String)] = []
     @State var currentPowerSource: PowerStateMonitor.PowerSource = .unknown
     @State var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @State var pendingOCRFrameCount: Int = 0
 
     // MARK: Tag Management
     @State var tagsForSettings: [Tag] = []
@@ -229,11 +193,6 @@ public struct SettingsView: View {
     @State var newTagColor: Color = TagColorStore.suggestedColor(for: "")
     @State var isCreatingTag = false
     @State var tagCreationError: String? = nil
-
-    // Check if Rewind data folder exists
-    var rewindDataExists: Bool {
-        return FileManager.default.fileExists(atPath: AppPaths.expandedRewindStorageRoot)
-    }
 
     // Check if skymac database location is accessible
     var recorderDBAccessible: Bool {
@@ -275,7 +234,6 @@ public struct SettingsView: View {
     @State var hasListenEventAccess = false
     @State var isProgrammaticMouseClickCaptureToggleChange = false
     @State var isProgrammaticInputEventLoggingToggleChange = false
-    @State var browserExtractionPermissionStatus: PermissionStatus = .notDetermined
     @State var inPageURLTargets: [InPageURLBrowserTarget] = []
     @State var inPageURLPermissionStateByBundleID: [String: InPageURLPermissionState] = [:]
     @State var inPageURLBusyBundleIDs: Set<String> = []
@@ -315,18 +273,11 @@ public struct SettingsView: View {
 
     // MARK: - Body
 
-    /// Max width for the entire settings panel before it detaches and centers
-    let settingsMaxWidth: CGFloat = 1200
-    /// Minimum width to keep settings usable while allowing split-screen layouts.
-    let settingsMinWidth: CGFloat = 760
+    // The rows that links lead to. Their ids are also in `SettingsCatalog`.
     static let pauseReminderIntervalTargetID = "settings.pauseReminderInterval"
-    static let pauseReminderCardAnchorID = "settings.pauseReminderCard"
     static let timelineScrollOrientationTargetID = "settings.timelineScrollOrientation"
-    static let timelineScrollOrientationAnchorID = "settings.timelineScrollOrientationAnchor"
     static let powerOCRCardTargetID = "settings.powerOCRCard"
-    static let powerOCRCardAnchorID = "settings.powerOCRCardAnchor"
     static let powerOCRPriorityTargetID = "settings.powerOCRPriority"
-    static let powerOCRPriorityAnchorID = "settings.powerOCRPriorityAnchor"
     static let inPageURLPermissionProbeQueue = DispatchQueue(
         label: "skymac.recorder.settings.inPageURLPermissionProbe",
         qos: .utility,
@@ -377,39 +328,28 @@ public struct SettingsView: View {
         privateModeAXCompatibleBrowserBundleIDs
     }
 
-    var settingsBackground: some View {
-        themeBaseBackground
-            .ignoresSafeArea()
+    func persistShortcutChange(_ kind: ManagedShortcutKind) {
+        Task { await saveShortcut(kind) }
     }
 
-    var settingsShell: some View {
-        GeometryReader { geometry in
-            let windowWidth = geometry.size.width
-            let detached = windowWidth > settingsMaxWidth
-
-            HStack(spacing: 0) {
-                // Sidebar
-                sidebar
-                    .frame(width: 220)
-
-                // Divider
-                Rectangle()
-                    .fill(Color.recorderBorder)
-                    .frame(width: 1)
-
-                // Content
-                content
-                    .frame(maxWidth: .infinity)
+    public var body: some View {
+        let _ = UIDiagnostics.render("SettingsView.body")
+        SettingsScroll(
+            shellViewModel.selectedTab.pageTitle, target: shellViewModel.pendingScrollTargetID,
+            arrived: { shellViewModel.pendingScrollTargetID = nil }
+        ) {
+            page
+            if let reset = resetPrompt {
+                Button("Reset This Page…") { isConfirmingPageReset = true }
+                    .confirmationDialog("Reset \(shellViewModel.selectedTab.pageTitle) to its defaults?", isPresented: $isConfirmingPageReset) {
+                        Button("Reset", role: .destructive, action: resetPage)
+                    } message: {
+                        Text(reset)
+                    }
             }
-            .frame(maxWidth: detached ? settingsMaxWidth : .infinity)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .frame(minWidth: settingsMinWidth, minHeight: 650)
-        .background(settingsBackground)
-    }
-
-    var settingsBodyBase: some View {
-        settingsShell
+        // A new page starts at the top.
+        .id(shellViewModel.selectedTab)
         .onAppear {
             // Capture the skymac DB path the app was launched with (only once)
             if !launchedPathInitialized {
@@ -419,7 +359,7 @@ public struct SettingsView: View {
 
             initializeProtectedFeatureStateIfNeeded()
 
-            // Sync launch at login toggle with actual system state
+            // What the reminder to start at login reads, as macOS has it.
             let systemLaunchAtLoginEnabled = SMAppService.mainApp.status == .enabled
             if launchAtLogin != systemLaunchAtLoginEnabled {
                 launchAtLogin = systemLaunchAtLoginEnabled
@@ -428,16 +368,34 @@ public struct SettingsView: View {
             postSelectedTabNotification(shellViewModel.selectedTab)
         }
         .onDisappear {
-            shellViewModel.cancelTransientTasks()
+            stopRecordingShortcuts()
             settingsToastDismissTask?.cancel()
             settingsToastDismissTask = nil
             rewindCutoffRefreshTask?.cancel()
             rewindCutoffRefreshTask = nil
             cancelAllInPageURLIconLoads()
         }
-        .overlay {
-            settingsSearchOverlay
-                .animation(.easeOut(duration: 0.15), value: shellViewModel.showSettingsSearch)
+        .onChange(of: requestedTab) { _, tab in
+            if let tab { shellViewModel.selectedTab = tab }
+        }
+        .onChange(of: requestedTargetID) { _, target in
+            if let target { requestNavigation(to: target) }
+        }
+        .onChange(of: shellViewModel.selectedTab) { _, tab in postSelectedTabNotification(tab) }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPower)) { _ in shellViewModel.selectedTab = .power }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsTags)) { _ in shellViewModel.selectedTab = .tags }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsAI)) { _ in shellViewModel.selectedTab = .ai }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPauseReminderInterval)) { _ in
+            requestNavigation(to: Self.pauseReminderIntervalTargetID)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsTimelineScrollOrientation)) { _ in
+            requestNavigation(to: Self.timelineScrollOrientationTargetID)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPowerOCRCard)) { _ in
+            requestNavigation(to: Self.powerOCRCardTargetID)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPowerOCRPriority)) { _ in
+            requestNavigation(to: Self.powerOCRPriorityTargetID)
         }
         .alert(item: $pendingMasterKeyFeature) { feature in
             Alert(
@@ -457,72 +415,24 @@ public struct SettingsView: View {
         }
         .overlay(alignment: .top) {
             if let message = settingsToastMessage {
-                HStack(spacing: 10) {
-                    RecorderSymbol(settingsToastIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", size: 14, weight: .semibold)
-                        .foregroundColor(settingsToastIsError ? .recorderWarningText : .recorderGood)
-                    Text(message)
-                        .font(.recorderCaption)
-                        .foregroundColor(.recorderInk)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Capsule(style: .continuous).fill(Color.recorderSurface))
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke((settingsToastIsError ? Color.recorderWarningText : Color.recorderGood).opacity(0.4), lineWidth: 1)
-                )
-                .recorderElevation(.lg)
-                .padding(.top, 16)
-                .scaleEffect(settingsToastVisible ? 1.0 : 0.9)
-                .opacity(settingsToastVisible ? 1.0 : 0.0)
+                Label(message, systemImage: settingsToastIsError ? "exclamationmark.triangle" : "checkmark")
+                    .font(.callout)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color(nsColor: .separatorColor)))
+                    .padding(.top, 12)
+                    .opacity(settingsToastVisible ? 1 : 0)
             }
-        }
-        .background {
-            // Hidden button for Cmd+K shortcut
-            Button("") {
-                openSettingsSearch(source: "keyboard_cmd_k")
-            }
-            .keyboardShortcut("k", modifiers: .command)
-            .frame(width: 0, height: 0)
-            .opacity(0)
         }
     }
 
-    func persistShortcutChange(_ kind: ManagedShortcutKind) {
-        Task { await saveShortcut(kind) }
+    func requestNavigation(to targetID: String) {
+        shellViewModel.go(to: targetID)
     }
 
-    public var body: some View {
-        let _ = UIDiagnostics.render("SettingsView.body")
-        settingsBodyBase
-            .onChange(of: shellViewModel.selectedTab) { newTab in
-        let _ = UIDiagnostics.render("SettingsView.body")
-                postSelectedTabNotification(newTab)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openSettingsPower)) { _ in
-                shellViewModel.selectedTab = .power
-                shellViewModel.pendingScrollTargetID = nil
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openSettingsTags)) { _ in
-                shellViewModel.selectedTab = .tags
-                shellViewModel.pendingScrollTargetID = nil
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openSettingsAI)) { _ in
-                shellViewModel.selectedTab = .ai
-                shellViewModel.pendingScrollTargetID = nil
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openSettingsPauseReminderInterval)) { _ in
-                requestNavigation(to: Self.pauseReminderIntervalTargetID)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openSettingsTimelineScrollOrientation)) { _ in
-                requestNavigation(to: Self.timelineScrollOrientationTargetID)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openSettingsPowerOCRCard)) { _ in
-                requestNavigation(to: Self.powerOCRCardTargetID)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openSettingsPowerOCRPriority)) { _ in
-                requestNavigation(to: Self.powerOCRPriorityTargetID)
-            }
+    func postSelectedTabNotification(_ tab: SettingsTab) {
+        NotificationCenter.default.post(name: .settingsSelectedTabDidChange, object: nil, userInfo: ["tab": tab.rawValue])
     }
 
     var privateWindowRedactionBinding: Binding<Bool> {

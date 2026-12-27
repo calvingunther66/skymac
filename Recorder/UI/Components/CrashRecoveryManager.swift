@@ -824,13 +824,6 @@ final class CrashRecoveryManager: ObservableObject {
         }
     }
 
-    func refreshUserFacingStatus() {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.userFacingStatus = await self.worker.refreshStatus()
-        }
-    }
-
     func prepareForExpectedExit() async {
         userFacingStatus = await worker.prepareForExpectedExit()
     }

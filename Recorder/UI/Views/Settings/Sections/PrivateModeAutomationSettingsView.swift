@@ -1,185 +1,61 @@
 import SwiftUI
-import RecorderShared
-import AppKit
-import RecorderCore
-import RecorderDatabase
-import Carbon.HIToolbox
-import ScreenCaptureKit
-import SQLCipher
-import ServiceManagement
-import Darwin
-import Carbon
-import UniformTypeIdentifiers
+
+// What private windows of some browsers need besides, shown under its switch.
 
 extension SettingsView {
-    @ViewBuilder
     var privateModeAutomationSetupSection: some View {
-        let hasDeniedTargets = privateModeAutomationTargets.contains {
-            privateModeAutomationPermissionStateByBundleID[$0.bundleID] == .denied
-        }
-        let hasNeedsConsentTargets = privateModeAutomationTargets.contains {
-            privateModeAutomationPermissionStateByBundleID[$0.bundleID] == .needsConsent
-        }
-        let accessibilityState: InPageURLPermissionState = hasAccessibilityPermission ? .granted : .needsConsent
-
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Step 1: Compatible browsers")
-                .font(.recorderCaption2Bold)
-                .foregroundColor(.recorderPrimary)
-
-            if privateModeAXCompatibleTargets.isEmpty {
-                Text("No compatible browsers detected.")
-                    .font(.recorderMeta)
-                    .foregroundColor(.recorderMuted)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(privateModeAXCompatibleTargets.enumerated()), id: \.element.bundleID) { index, target in
-                        privateModeAXCompatibleBrowserRow(
-                            target: target,
-                            accessibilityState: accessibilityState
-                        )
-                        if index < privateModeAXCompatibleTargets.count - 1 {
-                            Divider().overlay(Color.recorderBorder)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("1. Browsers that work with Accessibility").font(.callout.weight(.semibold))
+            if privateModeAXCompatibleTargets.isEmpty { SettingNote("No compatible browsers found.") }
+            ForEach(privateModeAXCompatibleTargets, id: \.bundleID) { target in
+                HStack(spacing: 8) {
+                    browserIcon(target.bundleID, appURL: target.appURL)
+                    Text(target.displayName)
+                    Spacer(minLength: 12)
+                    SettingNote(hasAccessibilityPermission ? "Ready" : "Needs Accessibility")
                 }
             }
-
-            Divider().overlay(Color.recorderBorder)
-
-            Text("Step 2: Grant Additional Permissions for these browsers")
-                .font(.recorderCaption2Bold)
-                .foregroundColor(.recorderPrimary)
-
+            Text("2. Browsers that also need automation").font(.callout.weight(.semibold))
             if privateModeAutomationTargets.isEmpty {
-                if isRefreshingPrivateModeAutomationTargets {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Scanning for browsers that require mode-based private detection...")
-                            .font(.recorderMeta)
-                            .foregroundColor(.recorderMuted)
-                    }
-                } else {
-                    Text("No installed browsers currently require `mode`-based private detection.")
-                        .font(.recorderMeta)
-                        .foregroundColor(.recorderMuted)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(privateModeAutomationTargets.enumerated()), id: \.element.bundleID) { index, target in
-                        privateModeAutomationPermissionRow(target: target)
-                        if index < privateModeAutomationTargets.count - 1 {
-                            Divider().overlay(Color.recorderBorder)
-                        }
-                    }
-                }
+                SettingNote(isRefreshingPrivateModeAutomationTargets ? "Looking for browsers…" : "None of the installed browsers needs it.")
             }
-
-            HStack {
-                Spacer()
-                Button(action: {
-                    Task { await refreshPrivateModeAutomationTargets(force: true) }
-                }) {
-                    HStack(spacing: 6) {
-                        if isRefreshingPrivateModeAutomationTargets {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            RecorderSymbol("arrow.clockwise", size: 10)
-                        }
-                        Text(isRefreshingPrivateModeAutomationTargets ? "Refreshing..." : "Refresh Browser List")
-                            .font(.recorderCaption2)
-                    }
-                    .foregroundColor(.recorderInk2)
-                }
-                .buttonStyle(.plain)
-                .disabled(isRefreshingPrivateModeAutomationTargets)
+            ForEach(privateModeAutomationTargets, id: \.bundleID) { privateModeAutomationPermissionRow(target: $0) }
+            if privateModeAutomationTargets.contains(where: { privateModeAutomationPermissionStateByBundleID[$0.bundleID] == .denied }) {
+                Label("One or more browsers are denied.", systemImage: "exclamationmark.triangle").font(.callout)
+            } else if privateModeAutomationTargets.contains(where: { privateModeAutomationPermissionStateByBundleID[$0.bundleID] == .needsConsent }) {
+                Label("At least one browser still needs Allow.", systemImage: "exclamationmark.triangle").font(.callout)
             }
-
-            if hasDeniedTargets || hasNeedsConsentTargets {
-                Text(hasDeniedTargets ? "One or more browsers are currently denied." : "At least one browser still needs Allow.")
-                    .font(.recorderCaption2)
-                    .foregroundColor(hasDeniedTargets ? .recorderDanger : .recorderWarning)
+            Button(isRefreshingPrivateModeAutomationTargets ? "Refreshing…" : "Refresh Browser List") {
+                Task { await refreshPrivateModeAutomationTargets(force: true) }
             }
+            .disabled(isRefreshingPrivateModeAutomationTargets)
+        }
+        .task {
+            await checkPermissions()
+            await refreshPrivateModeAutomationTargets()
         }
     }
 
-    @ViewBuilder
-    func privateModeAXCompatibleBrowserRow(
-        target: PrivateModeAutomationTarget,
-        accessibilityState: InPageURLPermissionState
-    ) -> some View {
-        HStack(spacing: 12) {
-            Group {
-                if let icon = inPageURLIconByBundleID[target.bundleID] {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 20, height: 20)
-                } else {
-                    RecorderSymbol("globe", size: 12)
-                        .foregroundColor(.recorderSecondary)
-                        .frame(width: 20, height: 20)
-                }
-            }
-
-            Text(target.displayName)
-                .font(.recorderCalloutMedium)
-                .foregroundColor(.recorderPrimary)
-
-            Spacer()
-
-            inPageURLPermissionBadge(for: accessibilityState)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .onAppear {
-            scheduleInPageURLIconLoad(bundleID: target.bundleID, appURL: target.appURL)
-        }
-    }
-
-    @ViewBuilder
     func privateModeAutomationPermissionRow(target: PrivateModeAutomationTarget) -> some View {
-        let permissionState = privateModeAutomationPermissionStateByBundleID[target.bundleID]
+        let state = privateModeAutomationPermissionStateByBundleID[target.bundleID]
         let isRunning = privateModeAutomationRunningBundleIDs.contains(target.bundleID)
-        let isGranted = permissionState == .granted
-        let buttonTitle = isGranted ? "Change" : (isRunning ? "Allow" : "Launch")
-        let buttonBusyTitle = isRunning ? "Allowing..." : "Launching..."
+        let isGranted = state == .granted
+        let isBusy = privateModeAutomationBusyBundleIDs.contains(target.bundleID)
+        let title = isBusy ? (isRunning ? "Allowing…" : "Launching…") : isGranted ? "Change" : isRunning ? "Allow" : "Launch"
 
-        HStack(spacing: 12) {
-            Group {
-                if let icon = inPageURLIconByBundleID[target.bundleID] {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 20, height: 20)
-                } else {
-                    RecorderSymbol("globe", size: 12)
-                        .foregroundColor(.recorderSecondary)
-                        .frame(width: 20, height: 20)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(target.displayName)
-                    .font(.recorderCalloutMedium)
-                    .foregroundColor(.recorderPrimary)
-            }
-
-            Spacer()
-
-            inPageURLPermissionBadge(for: permissionState)
-
-            Button(action: {
-                if isGranted || permissionState == .denied {
+        return HStack(spacing: 8) {
+            browserIcon(target.bundleID, appURL: target.appURL)
+            Text(target.displayName)
+            Spacer(minLength: 12)
+            SettingNote(inPageURLPermissionDescription(for: state))
+            Button(title) {
+                if isGranted || state == .denied {
                     openAutomationSettings()
                     recordPrivateWindowRedactionMetric(
                         action: isGranted ? "change_permission_open_settings" : "denied_permission_open_settings",
-                        browserBundleID: target.bundleID,
-                        permissionState: permissionState
-                    )
+                        browserBundleID: target.bundleID, permissionState: state)
                     return
                 }
-
                 Task {
                     if isRunning {
                         await requestPrivateModeAutomationPermission(for: target)
@@ -187,24 +63,9 @@ extension SettingsView {
                         await launchPrivateModeAutomationTarget(target)
                     }
                 }
-            }) {
-                if privateModeAutomationBusyBundleIDs.contains(target.bundleID) {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(buttonBusyTitle)
-                    }
-                } else {
-                    Text(buttonTitle)
-                }
             }
-            .buttonStyle(RecorderButtonStyle(.primary, size: .sm))
-            .disabled(privateModeAutomationBusyBundleIDs.contains(target.bundleID))
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .onAppear {
-            scheduleInPageURLIconLoad(bundleID: target.bundleID, appURL: target.appURL)
+            .disabled(isBusy)
+            .accessibilityLabel("\(title) \(target.displayName)")
         }
     }
 }

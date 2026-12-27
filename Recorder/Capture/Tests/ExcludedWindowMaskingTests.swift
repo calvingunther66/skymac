@@ -93,6 +93,50 @@ final class ExcludedWindowMaskingTests: XCTestCase {
         XCTAssertNil(frame.metadata.windowName)
     }
 
+    // MARK: - skymac's own private window (the details of Activity)
+
+    /// Made-up windows only. This process stands for skymac, and there is no rule of the person's.
+    func testOwnWindowThatIsNotSharedIsMasked() async throws {
+        let details = CGRect(x: 10, y: 5, width: 40, height: 30)
+        let capture = try await startedCapture(
+            readings: [[window(2, "skymac", details, own: true, sharing: 0), window(1, "Editor", Self.displayBounds)]], titlePatterns: [])
+
+        let captured = await capture.captureFrame(displayID: 1)
+        let frame = try XCTUnwrap(captured)
+        try assertHidden([details], in: frame)
+        XCTAssertEqual(frame.metadata.redactionReason, "Private details in skymac")
+        XCTAssertNil(frame.metadata.windowName)
+    }
+
+    func testOnlyOwnWindowsThatAreNotSharedAreMasked() async throws {
+        let bounds = CGRect(x: 10, y: 5, width: 40, height: 30)
+        for other in [window(2, "skymac", bounds, own: true, sharing: 1), window(2, "Another app", bounds, sharing: 0)] {
+            let capture = try await startedCapture(readings: [[other, window(1, "Editor", Self.displayBounds)]], titlePatterns: [])
+            let captured = await capture.captureFrame(displayID: 1)
+            let frame = try XCTUnwrap(captured)
+            try assertHidden([], in: frame)
+            XCTAssertNil(frame.metadata.redactionReason)
+        }
+    }
+
+    func testFrameIsDroppedWhenThePrivateWindowAppearsWhileThePictureIsTaken() async throws {
+        let editor = window(1, "Editor", Self.displayBounds)
+        let details = window(2, "skymac", CGRect(x: 10, y: 5, width: 40, height: 30), own: true, sharing: 0)
+        let capture = try await startedCapture(readings: [[editor], [details, editor]], titlePatterns: [])
+
+        let frame = await capture.captureFrame(displayID: 1)
+        XCTAssertNil(frame)
+    }
+
+    func testUnreadableWindowListDropsFramesWhileAPrivateWindowShows() async throws {
+        PrivateWindow.isShowing = true
+        defer { PrivateWindow.isShowing = false }
+        let capture = try await startedCapture(readings: [nil], titlePatterns: [])
+
+        let frame = await capture.captureFrame(displayID: 1)
+        XCTAssertNil(frame)
+    }
+
     func testMaskerReturnsNoImageWhenAnyStepFails() throws {
         let image = try makeScreenshot()
         let regions = [CGRect(x: 0, y: 0, width: 40, height: 40)]
@@ -133,13 +177,16 @@ final class ExcludedWindowMaskingTests: XCTestCase {
         _ id: CGWindowID,
         _ title: String,
         _ bounds: CGRect,
-        alpha: Double = 1
+        alpha: Double = 1,
+        own: Bool = false,
+        sharing: Int = 1
     ) -> [String: Any] {
         [
+            kCGWindowSharingState as String: sharing,
             kCGWindowNumber as String: id,
             kCGWindowName as String: title,
             kCGWindowOwnerName as String: "Test App",
-            kCGWindowOwnerPID as String: Self.foregroundPID,
+            kCGWindowOwnerPID as String: own ? ProcessInfo.processInfo.processIdentifier : Self.foregroundPID,
             kCGWindowBounds as String: bounds.dictionaryRepresentation,
             kCGWindowLayer as String: 0,
             kCGWindowAlpha as String: alpha,

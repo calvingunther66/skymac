@@ -14,31 +14,19 @@ final class SettingsShellViewModelTests: XCTestCase {
     }
 
     func testSearchResultsMatchKeywordsAndTitles() {
-        let ocrResults = SettingsShellViewModel.searchResults(for: "ocr")
-        let shortcutResults = SettingsShellViewModel.searchResults(for: "shortcut")
+        let ocrResults = SettingsCatalog.rows(matching: "ocr")
+        let shortcutResults = SettingsCatalog.rows(matching: "shortcut")
 
-        XCTAssertTrue(ocrResults.contains(where: { $0.id == "power.ocrProcessing" }))
-        XCTAssertTrue(shortcutResults.contains(where: { $0.id == "general.shortcuts" }))
+        XCTAssertTrue(ocrResults.contains(where: { $0.id == "settings.powerOCRCard" }))
+        XCTAssertTrue(shortcutResults.contains(where: { $0.id == "general.shortcut.timeline" }))
+        XCTAssertTrue(SettingsCatalog.rows(matching: "").isEmpty)
     }
 
-    func testScheduleSettingsSearchResetClearsQueryAfterDelay() async {
+    func testGoingToARowOpensItsTab() {
         let viewModel = SettingsShellViewModel()
-        viewModel.settingsSearchQuery = "privacy"
+        viewModel.go(to: "storage.retention")
 
-        viewModel.scheduleSettingsSearchReset()
-        try? await Task.sleep(for: .nanoseconds(Int64(250_000_000)), clock: .continuous)
-
-        XCTAssertEqual(viewModel.settingsSearchQuery, "")
-    }
-
-    func testCancelSettingsSearchResetKeepsQuery() async {
-        let viewModel = SettingsShellViewModel()
-        viewModel.settingsSearchQuery = "power"
-
-        viewModel.scheduleSettingsSearchReset()
-        viewModel.cancelSettingsSearchReset()
-        try? await Task.sleep(for: .nanoseconds(Int64(250_000_000)), clock: .continuous)
-
-        XCTAssertEqual(viewModel.settingsSearchQuery, "power")
+        XCTAssertEqual(viewModel.selectedTab, .storage)
+        XCTAssertEqual(viewModel.pendingScrollTargetID, "storage.retention")
     }
 }

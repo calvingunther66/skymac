@@ -28,6 +28,12 @@ final class CrashReportSupportTests: XCTestCase {
             modifiedAt: Date(timeIntervalSince1970: 1_773_098_000),
             in: diagnosticDirectoryURL
         )
+        // A helper, which skymac starts again by itself.
+        _ = try createCrashReport(
+            named: "skymac-read-2026-03-09-130500.ips",
+            modifiedAt: Date(timeIntervalSince1970: 1_773_098_300),
+            in: diagnosticDirectoryURL
+        )
 
         let result = DashboardViewModel.loadRecentCrashReport(
             fileManager: fileManager,

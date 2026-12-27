@@ -12,21 +12,6 @@ import Carbon
 import UniformTypeIdentifiers
 
 extension SettingsView {
-    func retentionDisplayTextFor(_ days: Int) -> String {
-        switch days {
-        case 0: return "Forever"
-        case 3: return "3 days"
-        case 7: return "1 week"
-        case 14: return "2 weeks"
-        case 30: return "1 month"
-        case 60: return "2 months"
-        case 90: return "3 months"
-        case 180: return "6 months"
-        case 365: return "1 year"
-        default: return "\(days) days"
-        }
-    }
-
     // MARK: - Retention Change Notification Timer
 
     func startRetentionChangeTimer() {
@@ -59,86 +44,6 @@ extension SettingsView {
         retentionChangeProgress = 0
         retentionChangeTimer?.invalidate()
         retentionChangeTimer = nil
-    }
-
-    // MARK: - Retention Exclusion Data Loading
-
-    func loadRetentionExclusionData() {
-        Task {
-            let installed = await Task.detached(priority: .utility) {
-                AppNameResolver.shared.getInstalledApps()
-            }.value
-            let installedBundleIDs = Set(installed.map { $0.bundleID })
-
-            await MainActor.run {
-                installedAppsForRetention = installed.map { (bundleID: $0.bundleID, name: $0.name) }
-            }
-
-            // Load other apps from database (apps that were recorded but aren't currently installed)
-            do {
-                let historyBundleIDs = try await coordinatorWrapper.coordinator.getDistinctAppBundleIDs()
-                let otherBundleIDs = historyBundleIDs.filter { !installedBundleIDs.contains($0) }
-                let other = await Task.detached(priority: .utility) {
-                    AppNameResolver.shared.resolveAll(bundleIDs: otherBundleIDs).map { appInfo in
-                        (bundleID: appInfo.bundleID, name: appInfo.name)
-                    }
-                }.value
-
-                await MainActor.run {
-                    otherAppsForRetention = other
-                }
-            } catch {
-                Log.error("[Settings] Failed to load history apps for retention: \(error)", category: .ui)
-            }
-
-            // Load tags
-            do {
-                let tags = try await coordinatorWrapper.coordinator.getAllTags()
-                await MainActor.run {
-                    availableTagsForRetention = tags
-                }
-            } catch {
-                Log.error("[Settings] Failed to load tags for retention: \(error)", category: .ui)
-            }
-        }
-    }
-
-    /// Toggle an app in/out of retention exclusions
-    func toggleRetentionExcludedApp(_ bundleID: String?) {
-        if let bundleID = bundleID {
-            var current = retentionExcludedApps
-            if current.contains(bundleID) {
-                current.remove(bundleID)
-            } else {
-                current.insert(bundleID)
-            }
-            retentionExcludedAppsString = current.sorted().joined(separator: ",")
-        } else {
-            // nil passed - clear exclusions
-            retentionExcludedAppsString = ""
-        }
-    }
-
-    /// Toggle a tag in/out of retention exclusions
-    func toggleRetentionExcludedTag(_ tagID: TagID?) {
-        if let tagID = tagID {
-            var current = retentionExcludedTagIds
-            if current.contains(tagID.value) {
-                current.remove(tagID.value)
-            } else {
-                current.insert(tagID.value)
-            }
-            retentionExcludedTagIdsString = current.sorted().map { String($0) }.joined(separator: ",")
-        } else {
-            // nil passed - clear exclusions
-            retentionExcludedTagIdsString = ""
-        }
-    }
-
-    /// Clear all retention exclusions
-    func clearRetentionExclusions() {
-        retentionExcludedAppsString = ""
-        retentionExcludedTagIdsString = ""
     }
 
     // MARK: - Advanced Settings Actions
@@ -565,17 +470,27 @@ extension SettingsView {
     }
 
     func resetAllSettings() {
+        // Not a setting: without it a saved key would look missing, and only the keychain could tell.
+        let hasKey = settingsStore.bool(forKey: OpenRouterCredentialsManager.hasKeyDefaultsKey)
+
         // Reset all UserDefaults to their default values
         let domain = "io.github.calvingunther66.skymac"
         settingsStore.removePersistentDomain(forName: domain)
         settingsStore.synchronize()
+        if hasKey { settingsStore.set(true, forKey: OpenRouterCredentialsManager.hasKeyDefaultsKey) }
+
+        // Its row is with the control side's pages, so no page reset has it.
+        setLaunchAtLogin(enabled: SettingsDefaults.launchAtLogin)
 
         // Reset all pages using SettingsDefaults as source of truth
         resetGeneralSettings()
         resetCaptureSettings()
         resetStorageSettings()
         resetPrivacySettings()
+        // It also tells the running queue, which holds its own copy.
+        resetPowerSettings()
         resetAdvancedSettings()
+        NotificationCenter.default.post(name: .skymacSettingsWereReset, object: nil)
     }
 
     func deleteAllData() {
@@ -586,6 +501,7 @@ extension SettingsView {
             // Delete the entire storage directory (respects custom location)
             let storagePath = AppPaths.expandedStorageRoot
             try? FileManager.default.removeItem(atPath: storagePath)
+            await AppData.delete?()
 
             // Quit the app - user will need to restart
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

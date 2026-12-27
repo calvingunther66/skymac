@@ -73,42 +73,6 @@ extension SettingsView {
         )
     }
 
-    var dashboardAppUsageViewModeSelection: DashboardAppUsageViewModeSetting {
-        DashboardAppUsageViewModeSetting(rawValue: dashboardAppUsageViewMode) ?? .list
-    }
-
-    var dashboardAppUsageViewModeBinding: Binding<DashboardAppUsageViewModeSetting> {
-        Binding(
-            get: {
-                dashboardAppUsageViewModeSelection
-            },
-            set: { newValue in
-                dashboardAppUsageViewMode = newValue.rawValue
-                DashboardViewModel.recordDeveloperSettingToggle(
-                    coordinator: coordinatorWrapper.coordinator,
-                    source: "settings.appearance",
-                    settingKey: "dashboardAppUsageViewMode",
-                    isEnabled: newValue == .hardDrive
-                )
-            }
-        )
-    }
-
-    var pauseReminderDisplayText: String {
-        if pauseReminderDelayMinutes == 0 {
-            return "Never"
-        } else if pauseReminderDelayMinutes < 60 {
-            return "\(Int(pauseReminderDelayMinutes)) min"
-        } else {
-            let hours = Int(pauseReminderDelayMinutes / 60)
-            return "\(hours) hr"
-        }
-    }
-
-    var captureIntervalDisplayText: String {
-        Self.captureIntervalDisplayText(for: captureIntervalSeconds)
-    }
-
     static func captureIntervalDisplayText(for captureIntervalSeconds: Double) -> String {
         if captureIntervalSeconds <= 0 {
             return "None"
@@ -536,7 +500,72 @@ extension SettingsView {
         }
     }
 
-    var retentionDisplayText: String {
-        retentionDisplayTextFor(retentionDays)
+    /// Listens for new keys for ten seconds. Only one shortcut at a time does.
+    func startRecordingShortcut(_ isRecording: Binding<Bool>) {
+        stopRecordingShortcuts()
+        shortcutError = nil
+        isRecording.wrappedValue = true
+        recordingTimeoutTask = Task {
+            try? await Task.sleep(for: .seconds(10))
+            if !Task.isCancelled {
+                await MainActor.run { isRecording.wrappedValue = false }
+            }
+        }
+    }
+
+    func stopRecordingShortcuts() {
+        isRecordingTimelineShortcut = false
+        isRecordingDashboardShortcut = false
+        isRecordingRecordingShortcut = false
+        isRecordingSystemMonitorShortcut = false
+        isRecordingCommentShortcut = false
+        recordingTimeoutTask?.cancel()
+    }
+
+    func loadSavedShortcuts() async {
+        let timeline = await onboardingManager.timelineShortcut
+        let dashboard = await onboardingManager.dashboardShortcut
+        let recording = await onboardingManager.recordingShortcut
+        let systemMonitor = await onboardingManager.systemMonitorShortcut
+        let comment = await onboardingManager.commentShortcut
+
+        let timelineValue = SettingsShortcutKey(from: timeline)
+        let dashboardValue = SettingsShortcutKey(from: dashboard)
+        let recordingValue = SettingsShortcutKey(from: recording)
+        let systemMonitorValue = SettingsShortcutKey(from: systemMonitor)
+        let commentValue = SettingsShortcutKey(from: comment)
+
+        timelineShortcut = timelineValue
+        dashboardShortcut = dashboardValue
+        recordingShortcut = recordingValue
+        systemMonitorShortcut = systemMonitorValue
+        commentShortcut = commentValue
+    }
+
+    func saveShortcut(_ kind: ManagedShortcutKind) async {
+        switch kind {
+        case .timeline:
+            await onboardingManager.setTimelineShortcut(timelineShortcut.toConfig)
+        case .dashboard:
+            await onboardingManager.setDashboardShortcut(dashboardShortcut.toConfig)
+        case .recording:
+            await onboardingManager.setRecordingShortcut(recordingShortcut.toConfig)
+        case .systemMonitor:
+            await onboardingManager.setSystemMonitorShortcut(systemMonitorShortcut.toConfig)
+        case .comment:
+            await onboardingManager.setCommentShortcut(commentShortcut.toConfig)
+        }
+
+        recordShortcutDefaultStateMetric(for: kind)
+        RecordingControl.shared?.reloadShortcuts()
+    }
+
+    func saveAllShortcuts() async {
+        await onboardingManager.setTimelineShortcut(timelineShortcut.toConfig)
+        await onboardingManager.setDashboardShortcut(dashboardShortcut.toConfig)
+        await onboardingManager.setRecordingShortcut(recordingShortcut.toConfig)
+        await onboardingManager.setSystemMonitorShortcut(systemMonitorShortcut.toConfig)
+        await onboardingManager.setCommentShortcut(commentShortcut.toConfig)
+        RecordingControl.shared?.reloadShortcuts()
     }
 }

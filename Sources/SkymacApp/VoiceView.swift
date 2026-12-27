@@ -1,13 +1,7 @@
 // From DeskDive (macos/DeskDive/VoiceView.swift), copyright (c) 2026 DeskDive contributors,
 // MIT OR Apache-2.0. Changed for skymac. See THIRD_PARTY_NOTICES.md.
+import SkymacLook
 import SwiftUI
-
-extension Color {
-    /// What skymac draws on the screen uses the same orange.
-    static let agent = Color(.sRGB, red: 1, green: 107 / 255, blue: 44 / 255)
-    /// Dark enough for white text.
-    static let agentFill = Color(.sRGB, red: 201 / 255, green: 68 / 255, blue: 30 / 255)
-}
 
 extension View {
     /// Glass with a fill, so the words stay readable over any window.
@@ -262,6 +256,10 @@ private struct SettingsMenu: View {
         .fixedSize()
         .help("Voice settings")
         // Reading the menu should not race the countdown.
-        .simultaneousGesture(TapGesture().onEnded { model.cancelCountdown() })
+        .simultaneousGesture(TapGesture().onEnded {
+            model.cancelCountdown()
+            settings.readOpensAtLogin()
+        })
+        .onAppear { settings.readOpensAtLogin() }
     }
 }

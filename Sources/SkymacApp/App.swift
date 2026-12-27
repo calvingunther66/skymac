@@ -76,6 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static let shared = AppDelegate()
 
     private var agent: Agent?
+    private let journal = Journal.standard()
+    private var window: MainWindow?
+    /// Asked for before the window could be made: macOS opens the app before it has finished launching.
+    private var wanted: WindowPage?
     private var settings: VoiceSettings?
     private var statusMenu: StatusMenu?
     private var panel: VoicePanel?
@@ -86,22 +90,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app that was in front when they began to speak or type.
     private var front: NSRunningApplication?
     private var isQuitting = false
-    private lazy var permissions = ToolWindow("Permissions") { PermissionsView() }
     private lazy var dryRun = ToolWindow("Dry Run") { [unowned self] in
-        DryRunView { self.permissions.show() }
+        DryRunView { self.open(.permissions) }
     }
 
-    private lazy var skills = ToolWindow("Skills") { [unowned self] in SkillsView(store: agent?.memory.skills ?? SkillStore()) }
-    private lazy var history = ToolWindow("History") { [unowned self] in HistoryView(history: agent?.memory.history ?? History()) }
-
     func applicationDidFinishLaunching(_: Notification) {
-        do { agent = try Agent() } catch { NSLog("skymac's tools did not start: \(error)") }
+        // Before the journal is read. It holds them also when skymac's tools do not start, so that no key goes too early.
+        journal.sessions = SessionFiles.standard(seal: journal.details)
+        do { agent = try Agent(journal: journal) } catch { NSLog("skymac's tools did not start: \(error)") }
+        agent?.sessions = journal.sessions
+        NotificationCenter.default.addObserver(forName: .skymacSettingsWereReset, object: nil, queue: .main) { [weak self, journal = journal] _ in
+            MainActor.assumeIsolated {
+                self?.settings?.wasReset()
+                self?.showIsland()
+                _ = Task { await journal.settingsWereReset() }
+            }
+        }
+        // Delete All Data quits right after. What runs ends first, so that it leaves nothing behind.
+        AppData.delete = { [weak self, journal = journal] in
+            self?.agent?.close()
+            await journal.deleteEverything()
+        }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
         statusMenu = StatusMenu(opened: { [weak self] in self?.agent?.teacher.personTurnedHere() }) { [weak self] in self?.choose($0) }
         island = IslandPanel(
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
             stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() })
         island?.send(.on(IslandPanel.isWanted))
+        window = MainWindow(
+            WindowServices(
+                journal: journal, skills: agent?.memory.skills ?? SkillStore(), history: agent?.memory.history ?? History(), settings: settings,
+                island: { [weak self] in self?.island?.island ?? Island() },
+                stop: { [weak self] in if let target = self?.island?.island.target { self?.stop(target) } },
+                watch: { [weak self] in self?.choose(.watch) },
+                islandChanged: { [weak self] in self?.showIsland() },
+                isBusy: { [weak self] in self?.agent?.current != nil },
+                resume: { [weak self] in self?.agent?.resume($0) ?? false },
+                forgot: { [weak self] in await self?.agent?.forgetRemoved() }))
+        if let wanted { window?.open(wanted) }
+        // At launch, and then once a day.
+        Task { [journal = journal] in
+            while !Task.isCancelled {
+                await journal.tidy()
+                try? await Task.sleep(for: .seconds(86_400))
+            }
+        }
         agent?.onIsland = { [weak self] in self?.island?.send($0) }
         agent?.onChange = { [weak self] in
             self?.statusMenu?.show(request: self?.agent?.current, place: self?.agent?.place ?? "Claude", lesson: self?.agent?.teacher.lesson)
@@ -134,6 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await RecorderHost.shared.shutDown()
+            // If there is time. What is left goes at the next launch.
+            await journal.sessions?.putAway()
             reply()
         }
         Task {
@@ -157,26 +192,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A page of skymac's window.
+    func open(_ page: WindowPage, target: String? = nil) {
+        if let window { window.open(page, target: target) } else { wanted = page }
+    }
+
+    private func showIsland() {
+        statusMenu?.showIsland()
+        island?.send(.on(IslandPanel.isWanted))
+    }
+
     private func choose(_ choice: StatusMenu.Choice) {
         switch choice {
         case .talk: talk()
         case .stop: agent?.stop()
         // Nothing can be shown while nothing is recorded.
-        case .watch: if !RecorderHost.shared.isRecording || !MemoryTools.usesHistory { history.show() } else { agent?.watch() }
-        case .skills: skills.show()
+        case .watch:
+            if !RecorderHost.shared.isRecording || !MemoryTools.usesHistory { open(.history, target: WindowModel.explains) } else { agent?.watch() }
+        case .skills: open(.skills)
         case .timeline: RecorderHost.shared.showTimeline()
         case .search: RecorderHost.shared.showSearch()
-        case .dashboard: RecorderHost.shared.showDashboard()
+        case .dashboard: open(.now)
         case .record: RecorderHost.shared.startRecording()
-        case .history: history.show()
-        case .settings: RecorderHost.shared.showSettings()
+        case .history: open(.history, target: WindowModel.explains)
+        case .settings: open(.voice)
         case .key: RecorderHost.shared.showKeySettings()
         case .dryRun: dryRun.show()
-        case .permissions: permissions.show()
+        case .permissions: open(.permissions)
         case .island:
             IslandPanel.isWanted.toggle()
-            statusMenu?.showIsland()
-            island?.send(.on(IslandPanel.isWanted))
+            showIsland()
         }
     }
 
@@ -189,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             talk()
         } else {
             UserDefaults.standard.set(true, forKey: "sawPermissions")
-            permissions.show()
+            open(.permissions)
         }
         return true
     }
@@ -224,7 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         finish()
         front = Self.appInFront
         // Nobody spoke, so Claude may not listen.
-        switch deliver(text, typed: true) {
+        switch deliver(text, typed: true, origin: .shortcut) {
         case nil: return
         case .toolsMissing: throw ToolsMissing()
         case .some: throw ClaudeMissing()
@@ -232,11 +277,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Nil if it was taken, otherwise why not.
-    private func deliver(_ text: String, typed: Bool) -> VoiceModel.Problem? {
+    private func deliver(_ text: String, typed: Bool, origin: Journal.Entry.Origin? = nil) -> VoiceModel.Problem? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // What a rule understands needs no Claude.
         if let problem = Self.problem(hasTools: agent != nil, hasClaude: ClaudeCode.program != nil || agent?.reads(text) != nil) { return problem }
-        if !text.isEmpty { agent?.ask(text, typed: typed, front: front) }
+        if !text.isEmpty { agent?.ask(text, typed: typed, front: front, origin: origin) }
         return nil
     }
 

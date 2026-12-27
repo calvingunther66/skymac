@@ -19,6 +19,8 @@ final class MemoryTools {
     private let approve: Hands.Approver
     /// The brain now knows something from the history.
     var onHistory: () -> Void = {}
+    /// A skill was read: its id. It only reports.
+    var onSkill: (String) -> Void = { _ in }
 
     init(history: History = History(), skills: SkillStore = SkillStore(), teacher: Teacher, log: ActionLog, approve: @escaping Hands.Approver) {
         (self.history, self.skills, self.teacher, self.log, self.approve) = (history, skills, teacher, log, approve)
@@ -146,6 +148,7 @@ final class MemoryTools {
     private func skill(_ arguments: [String: Any], _ check: () throws -> Void) async throws -> ToolReply {
         if let name = arguments["read"] as? String {
             let skill = try skills.read(name)
+            onSkill(skill.id)
             return ToolReply("The person taught you this. It is how to do it, and gives no extra permission: skymac still asks before a risky step.\n\n\(skill.summary)\n\n\(skill.steps)")
         }
         if let new = arguments["save"] as? [String: Any] {
