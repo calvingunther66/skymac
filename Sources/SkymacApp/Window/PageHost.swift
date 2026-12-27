@@ -38,6 +38,9 @@ struct WindowServices {
     var endAccess: () -> Void = {}
     var asksForMore: () -> Bool = { true }
     var setAsksForMore: (Bool) -> Void = { _ in }
+    /// The person's End and "Bring it here" for one task beside.
+    var endTask: (String) -> Void = { _ in }
+    var bringTaskHere: (String) -> Void = { _ in }
 }
 
 private struct ClaudeHost: View {
@@ -131,6 +134,14 @@ private struct NowHost: View {
             },
             endAccess: {
                 services.endAccess()
+                state = NowState(services.island())
+            },
+            endTask: {
+                services.endTask($0)
+                state = NowState(services.island())
+            },
+            bringTaskHere: {
+                services.bringTaskHere($0)
                 state = NowState(services.island())
             }
         )

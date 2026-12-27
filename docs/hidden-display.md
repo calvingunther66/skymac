@@ -24,13 +24,34 @@ DisplayLiveTests`. Run that only while you are at the Mac. What it showed is at 
 - A sheet left open at the end is still drawn by macOS. The display then stays until the sheet is gone, the app has quit or you turn to it.
 - If TextEdit begins with a document or a draft of yours, it is left alone and nothing is done.
 
-It ends with the request, **Stop**, Escape twice, a locked screen, sleep, another user, a changed screen setup, critically short memory and quitting skymac.
+It ends with the request or task, **Stop**, Escape twice, a locked screen, sleep, another user, a changed screen setup, critically short memory and quitting skymac.
 The recorder leaves the display out.
+
+## Several at once
+
+One request is in the front, as ever. Beside it up to four tasks can work out of sight, each with a display of its own, an app of its own and
+its own Claude Code process. No two share an app, and what one task sees or says is not given to another. A task cannot start tasks.
+
+- **Who starts them.** You, in words ("do these at the same time"): Claude then has the tools `task` and `tasks`. From outside, an `ask` that
+  would have been refused as busy runs beside, if there is a place. Both only while working out of sight is switched on. Apple's and your own
+  model do not run tasks beside.
+- **How many.** **Settings → Safety → Tasks at once**. Automatic is 1 under 16 GB of memory, 2 from 16 GB, 3 from 24 GB and 4 from 32 GB.
+  You can choose 1 to 4. It counts every hidden display in use, also the one of the request in the front.
+- **Memory.** A task starts only while macOS reports normal pressure and `kern.memorystatus_level` is at least 25 plus 10 for every task that
+  is up. When memory is critically short the newest ends first, and the next only if it is still short a few seconds later.
+- **One step at a time.** Tasks think and look beside each other, but presses and typing go through one queue, the request in the front first.
+- **Cards** come one at a time and say which task asks, such as "Task 2, Calculator". A card's time counts from when it is shown. The card of a
+  task that ended while it waited is never shown.
+- **What you see.** The island has one line per task with its own **End**, and it is never larger than its largest form without tasks. The Now page
+  lists them with **End** and **Bring it here**. Each has its own entry under Activity. **Stop**, Escape twice, a locked screen and sleep end all.
+- **Clipboard.** A task beside can paste only what it has just copied itself. What you had there is put back after the paste or 10 seconds,
+  unless it changed meanwhile. If you paste in that time, you get the task's text.
+- Only Calculator and TextEdit are on the list, so two tasks at once is the real case today.
 
 ## Limits
 
 - Only Calculator and TextEdit, and only when the app is not open yet.
-- One app at a time. It does not start while macOS warns that memory is short, which a Mac with 8 GB does often.
+- One app for the request in the front, and one for each task beside it. It does not start while macOS warns that memory is short, which a Mac with 8 GB does often.
 - TextEdit keeps an untitled text as `Untitled.rtf` in its iCloud folder, as it always does.
 - A button that opens a window of its own could still show it for a moment before it is moved. None is known in these two apps.
 - Sound and the clipboard are shared with what you do.
@@ -40,6 +61,18 @@ The recorder leaves the display out.
   first. If the helper itself is killed, the window shows until skymac has hidden it: between 0.01 and 0.2 seconds when it was tried.
 
 ## What was tried
+
+**Several at once.** On 2026-12-27, on a MacBook with A18 Pro and 8 GB, with scratch code and empty displays, no app on them: 2, 3 and 4 at once
+worked, one helper process each. Each took 1 to 2 s to come and 0.2 to 1.2 s to go. The main display, the front app and all windows stayed as
+they were. `kern.memorystatus_level` moved by a few points (28 to 36 in all runs). When one display goes, macOS moves those that are left, so a
+window belongs to its display by its id and not by its place.
+
+Not tried: real apps and windows on two displays, what two Claude tasks cost in memory, and whether it is faster than one after the other. The
+rules for several tasks are tested against the pretended Mac only. `ParallelLiveTests` is written for the real one and has not been run. **No Mac
+with more than 8 GB was tried**, so the numbers for those are a rule and not a measurement. On this Mac, with the levels seen, a task beside a
+request that is at work may often be refused.
+
+**One display.**
 
 On 2026-12-26, on macOS 27.4, with throwaway programs and not with the code above:
 

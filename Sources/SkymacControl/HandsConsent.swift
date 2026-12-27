@@ -28,7 +28,8 @@ extension Hands {
 
     private func asking(_ why: String, _ wishes: [Consent.Wish], for request: String?) async throws(HandsError) -> StepResult {
         try check(request)
-        guard let session, mayAskConsent(isOutside) else { return .failed("asking for more is not offered here. Do not try another way.") }
+        // What is allowed belongs to the foreground request alone.
+        guard request == self.request, let session, mayAskConsent(isOutside) else { return .failed("asking for more is not offered here. Do not try another way.") }
         let why = why.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !why.isEmpty, why.count <= 200, Self.shows(why) else { return .failed("why must be one short sentence.") }
         guard (1...Consent.mostItems).contains(wishes.count) else { return .failed("ask for 1 to \(Consent.mostItems) items.") }
@@ -127,7 +128,7 @@ extension Hands {
 
     /// The items for the running request. Nothing without one, or for another session or another one who asks.
     func allowed(for request: String?) -> [Consent.Item] {
-        guard let session, (try? check(request)) != nil else { return [] }
+        guard request == self.request, let session, (try? check(request)) != nil else { return [] }
         return consent.items(session: session, isOutside: isOutside, now: now())
     }
 
@@ -171,8 +172,9 @@ extension Hands {
 
     /// Why the running request may not look at that app. A grant for it, for the app as it is signed now, lifts that.
     func offLimits(_ app: NSRunningApplication, for request: String?) -> String? {
+        if let why = taken(app, for: request) { return why }
         let context = Self.context(app)
-        guard let why = offLimits(context) else { return nil }
+        guard let why = offLimits(context, for: request) else { return nil }
         guard Gate.neverOpened(context) == nil else { return why }
         if access(to: app, opening: nil, for: request)?.sees == true { return nil }
         return offers(context, for: request) ? "\(why). \(Self.offer.dropLast())" : why
@@ -180,7 +182,7 @@ extension Hands {
 
     /// Whether to say that the person could allow it.
     func offers(_ app: AppContext, for request: String?) -> Bool {
-        session != nil && (try? check(request)) != nil && mayAskConsent(isOutside) && Gate.isClosed(app, outside: isOutside)
+        request == self.request && session != nil && (try? check(request)) != nil && mayAskConsent(isOutside) && Gate.isClosed(app, outside: isOutside)
     }
 
     // MARK: Ending
@@ -253,7 +255,12 @@ extension Hands {
             (everywhere, Notification.Name("com.apple.screenIsLocked")), (everywhere, Notification.Name("com.apple.screensaver.didstart")),
         ]
         ends = names.map { center, name in
-            (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.endConsent(.locked) } })
+            (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.endConsent(.locked)
+                    self?.lockedOut()
+                }
+            })
         }
     }
 }

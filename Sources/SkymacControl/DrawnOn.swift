@@ -42,6 +42,7 @@ extension Hands {
             switch spot {
             case .control(_, let frame):
                 // The picture of a control has a little more in it than the control.
+                let reader = reader(for: request)
                 let others = asInLook && reader.latest.pid == app.processIdentifier ? reader.latest.controls.filter(\.isActionable).map(\.frame) : []
                 return Seen(Drawn.share(found, among: [frame] + others.filter { !Self.isSame($0, frame) })[0] ?? "")
             case .place(let point): return Seen(Drawn.line(found.map(\.text).joined(separator: " ")), here: Drawn.at(point, in: found))
@@ -53,8 +54,9 @@ extension Hands {
     /// Gives the unnamed controls of a reading the words that the picture shows on them. Without any there is no picture.
     public func readUnnamed(in reading: Reading, of app: NSRunningApplication, for request: String?) async -> Reading {
         let pid = app.processIdentifier
+        let reader = reader(for: request)
         let unnamed = reading.controls.filter(\.isUnnamed).prefix(Self.mostUnnamed).compactMap { control in reader.element(control.id).map { (control, $0.node) } }
-        guard !unnamed.isEmpty, !unread.contains(pid), (try? mayPhotograph(app, request)) != nil else { return reading }
+        guard !unnamed.isEmpty, task(request)?.unread.contains(pid) != true, (try? mayPhotograph(app, request)) != nil else { return reading }
         let found = await within(Self.readingSeconds, for: request) { [self] () async -> [String: String]? in
             // A label beside it or a picture inside can name it. The gate counts those names, so this has to do the same.
             let names = await away { unnamed.map { control, node in ScreenReader.names(of: node).first { Gate.hasName(ActionTarget(role: control.role, names: [$0])) } } }
@@ -70,7 +72,7 @@ extension Hands {
         }
         guard let found else {
             // While macOS still gets Vision ready, a later look may have more luck.
-            if words.isWarm, (try? check(request)) != nil { unread.insert(pid) }
+            if words.isWarm, (try? check(request)) != nil { task(request)?.unread.insert(pid) }
             return reading
         }
         var reading = reading
@@ -81,6 +83,7 @@ extension Hands {
     /// Reads a picture and shares its words among the controls of the last look that take a press, by id. What speaks of a risk is kept for the
     /// question before that control is pressed. Which names it has is only looked at then. Nil if it could not be read.
     func readControls(of app: NSRunningApplication, for request: String?, _ picture: @escaping @MainActor () async throws -> MaskedPicture) async -> [String: String]? {
+        let reader = reader(for: request)
         guard reader.latest.pid == app.processIdentifier else { return nil }
         // A text in a button is not one of its own.
         let controls = reader.latest.controls.filter(\.isActionable)

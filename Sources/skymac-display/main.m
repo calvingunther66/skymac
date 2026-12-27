@@ -1,3 +1,4 @@
+// Its argument is the display's serial, 1 to 4: several of them stand side by side, one program each.
 // Makes one virtual display for skymac, puts it at the bottom right corner of the main one, prints its id and keeps it
 // until its input closes or its parent is gone. A line with a process id on its input names the app on the display: that one
 // is hidden before the display goes, or macOS would put its windows on the person's screen. 0 names none. It is a program of its own, because whoever moves a display keeps a stale
@@ -28,7 +29,7 @@
 @end
 
 // HiddenDisplay.swift knows the display by these.
-static const unsigned int vendor = 0x5359, product = 0x4D41, serial = 1;
+static const unsigned int vendor = 0x5359, product = 0x4D41;
 
 static int fail(const char *why) {
     printf("error: %s\n", why);
@@ -72,8 +73,10 @@ static void leave(void) {
     exit(0);
 }
 
-int main(void) {
+int main(int argc, const char **argv) {
     @autoreleasepool {
+        int serial = argc > 1 ? atoi(argv[1]) : 1;
+        if (serial < 1 || serial > 4) return fail("that is not one of skymac's displays");
         pid_t parent = getppid();
         if (parent == 1) return fail("skymac is gone");
         dispatch_source_t gone = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, parent, DISPATCH_PROC_EXIT, dispatch_get_global_queue(0, 0));
@@ -101,7 +104,7 @@ int main(void) {
         uint32_t count = 0;
         if (CGGetOnlineDisplayList(32, online, &count) != kCGErrorSuccess) return fail("the displays could not be listed");
         for (uint32_t i = 0; i < count; i++) {
-            if (CGDisplayVendorNumber(online[i]) == vendor && CGDisplayModelNumber(online[i]) == product && CGDisplaySerialNumber(online[i]) == serial)
+            if (CGDisplayVendorNumber(online[i]) == vendor && CGDisplayModelNumber(online[i]) == product && CGDisplaySerialNumber(online[i]) == (uint32_t)serial)
                 return fail("a hidden display is there already");
         }
 
@@ -133,7 +136,7 @@ int main(void) {
         CGRect bounds = CGDisplayBounds(main);
         CGDisplayConfigRef change;
         if (CGBeginDisplayConfiguration(&change) != kCGErrorSuccess) return fail("the display could not be placed");
-        CGConfigureDisplayOrigin(change, made, (int32_t)CGRectGetMaxX(bounds), (int32_t)CGRectGetMaxY(bounds));
+        CGConfigureDisplayOrigin(change, made, (int32_t)CGRectGetMaxX(bounds) + (serial - 1) * 1280, (int32_t)CGRectGetMaxY(bounds));
         // For this program only, so that nothing is kept.
         if (CGCompleteDisplayConfiguration(change, kCGConfigureForAppOnly) != kCGErrorSuccess) return fail("the display could not be placed");
 

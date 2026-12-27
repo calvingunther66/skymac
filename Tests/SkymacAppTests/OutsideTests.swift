@@ -576,6 +576,8 @@ final class Desk {
     let journal: Journal
     let file: URL
     private(set) var cards: [Question] = []
+    /// What a card does while it is up. Without it the answer is no.
+    var answer: (@MainActor (Question) async -> Bool)?
     private(set) var agent: Agent!
     private var clients: [Command] = []
 
@@ -593,7 +595,7 @@ final class Desk {
             name: "mcp", folder: folder,
             ask: { [weak self] question in
                 self?.cards.append(question)
-                return false
+                return await self?.answer?(question) ?? false
             },
             dismiss: {}, brain: { [brain] _, _ in made?() ?? brain }, voice: voice, ears: PretendEars().ears, journal: journal, defaults: defaults)
         // No test listens to real keys.
@@ -767,6 +769,10 @@ private final class Raw: @unchecked Sendable {
 final class PlayedBrain: Brain {
     let place = "Test"
     var isForOutside = false
+    var isTask = false {
+        didSet { if isTask { isTaskRun = true } }
+    }
+    private(set) var isTaskRun = false
     var latestSession: String?
     private(set) var ids: [String] = []
     private(set) var requests: [String] = []

@@ -36,7 +36,7 @@ extension Agent {
         // On is the standard, but they turned it off, and a reset opens nothing.
         if !mayAskForMore { defaults.set(false, forKey: Self.asksKey) }
         // Its switch went with the settings.
-        hands.hidden.switchedOff()
+        stopWorkingOutOfSight()
     }
 
     /// While it is off there is no socket.
@@ -56,6 +56,7 @@ extension Agent {
         door = nil
         hands.endConsent(.off) { $0.isOutside }
         giveUpWaiting()
+        hands.endTasks(why: "letting other programs use skymac was turned off") { $0 }
         if let outside { endOutsideAndTell(outside.isAsk ? .stopped : .done) }
         stretches = [:]
     }
@@ -149,7 +150,10 @@ extension Agent {
     func askFromOutside(_ words: String, continuing: String?, from connection: OutsideSocket.Connection) async -> OutsideAnswer {
         let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return OutsideAnswer(text: "There is nothing to do.", ending: "refused") }
-        if let refusal = refusal(for: connection) { return OutsideAnswer(text: refusal.why, ending: refusal.ending) }
+        if let refusal = refusal(for: connection) {
+            if refusal.ending == "busy", continuing == nil, let answer = await askBeside(words, from: connection) { return answer }
+            return OutsideAnswer(text: refusal.why, ending: refusal.ending)
+        }
         // Its own look and act end first.
         if outside != nil { endOutsideAndTell(.done) }
         var session: String?
@@ -266,11 +270,13 @@ extension Agent {
     /// The program took its `ask` back. That is no Stop: nothing is held.
     func outsideCancelled(_ connection: OutsideSocket.Connection) {
         if outsideWaits === connection { giveUpWaiting() }
+        endTasks(of: connection)
         if let outside, outside.connection === connection, outside.isAsk { endOutsideAndTell(.stopped) }
     }
 
     func outsideClosed(_ connection: OutsideSocket.Connection) {
         if outsideWaits === connection { giveUpWaiting() }
+        endTasks(of: connection)
         if let outside, outside.connection === connection { endOutsideAndTell(outside.isAsk ? .stopped : .done) }
         stretches[connection.id] = nil
         hands.endConsent(session: connection.id, isOutside: true, .connection)
@@ -309,7 +315,8 @@ extension Agent {
     // MARK: status and activity
 
     func statusFromOutside() -> ToolReply {
-        let running = outside != nil || outsideWaits != nil ? "a request from outside" : current != nil ? "the person's request" : "nothing"
+        let isOutside = outside != nil || outsideWaits != nil || current == nil && side.running.contains(where: \.isOutside)
+        let running = isOutside ? "a request from outside" : current != nil || !side.running.isEmpty ? "the person's request" : "nothing"
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
         let object: [String: Any] = ["running": running, "recording": isRecording(), "held": hands.isStopped, "version": version]
         var text = "Running: \(running)\nRecording: \(isRecording() ? "on" : "off")\nVersion: \(version)"
@@ -407,7 +414,7 @@ final class OutsideDoor: ToolHost {
             return await agent.askFromOutside(text, continuing: arguments["conversation"] as? String, from: connection).reply
         case "status": return agent.statusFromOutside()
         case "stop":
-            let ran = agent.current != nil || agent.outsideWaits != nil
+            let ran = agent.current != nil || agent.outsideWaits != nil || !agent.side.running.isEmpty
             agent.stop()
             return ToolReply(ran ? "Stopped." : "Nothing was running.")
         // For the command, and not offered as a tool.

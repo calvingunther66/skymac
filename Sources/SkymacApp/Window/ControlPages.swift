@@ -153,12 +153,17 @@ struct ClaudePage: View {
 
 struct SafetyPage: View {
     static let outOfSightLabel = "Let skymac work in small apps out of sight"
+    static let tasksLabel = "Tasks at once"
 
     var target: String?
     /// They turned work out of sight off here.
     var turnedOff: () -> Void = {}
     @AppStorage(HiddenDisplay.key) private var worksOutOfSight = false
     @AppStorage(HiddenDisplay.offBecauseKey) private var offBecause = ""
+    /// 0 is Automatic.
+    @AppStorage(Hands.tasksKey) private var tasks = 0
+    /// What fits this Mac.
+    var automatic = Hands.automaticTasks()
 
     var body: some View {
         SettingsScroll("Safety", target: target) {
@@ -190,7 +195,10 @@ struct SafetyPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .id("safety.card")
-            PageSection(title: "Experimental") { outOfSight }
+            PageSection(title: "Experimental") {
+                outOfSight
+                tasksAtOnce
+            }
         }
     }
 
@@ -209,6 +217,19 @@ struct SafetyPage: View {
         }
         SettingNote("It takes memory. It uses a part of macOS that Apple does not document, so an update of macOS can break it. Sound and the clipboard are shared with what you do.")
         if !worksOutOfSight, !offBecause.isEmpty { SettingNote("skymac turned it off, since a check failed twice in a row: \(offBecause).") }
+    }
+
+    /// Work out of sight beside the request in the front. It opens nothing, so any click sets it.
+    @ViewBuilder private var tasksAtOnce: some View {
+        SettingRow(Self.tasksLabel, help: "How many apps skymac may work in out of sight at the same time, each on a display of its own.", id: "safety.tasks") {
+            Picker(Self.tasksLabel, selection: $tasks) {
+                Text("Automatic (\(automatic))").tag(0)
+                ForEach(1...Hands.mostTasks, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .labelsHidden().fixedSize()
+        }
+        if tasks > automatic { SettingNote("More than \(automatic) may be slow or end early on this Mac.") }
+        SettingNote("A task starts only while memory allows it, and the newest ends first when memory is critically short.")
     }
 
     private func lines(_ lines: String...) -> some View {

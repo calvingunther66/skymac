@@ -67,15 +67,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func showIsland() { entries[.island]?.state = IslandPanel.isWanted ? .on : .off }
 
     /// What is being worked on and where, and what the person is showing.
-    func show(request: String?, place: String = "Claude", lesson: Teacher.Lesson?) {
-        let isBusy = request != nil || lesson != nil
+    func show(request: String?, place: String = "Claude", lesson: Teacher.Lesson?, tasks: Int = 0) {
+        let isBusy = request != nil || lesson != nil || tasks > 0
         let image = SkyGlyph.image(working: isBusy)
         if request == nil, lesson != nil { image.accessibilityDescription = "skymac, watching what you do" }
         item.button?.image = image
         item.button?.contentTintColor = isBusy ? .systemOrange : nil
         doing.isHidden = !isBusy
-        doing.title = request.map { "\(place): \($0.prefix(60))" } ?? "Watching: \(lesson?.name?.prefix(60) ?? "show me")"
-        entries[.stop]?.isEnabled = request != nil
+        let beside = tasks == 1 ? "1 task out of sight" : "\(tasks) tasks out of sight"
+        doing.title = request.map { "\(place): \($0.prefix(60))" } ?? (lesson == nil ? beside : "Watching: \(lesson?.name?.prefix(60) ?? "show me")")
+        // It ends the tasks too.
+        entries[.stop]?.isEnabled = request != nil || tasks > 0
         entries[.watch]?.title = lesson == nil ? "Watch Me" : "Finish Watching"
     }
 

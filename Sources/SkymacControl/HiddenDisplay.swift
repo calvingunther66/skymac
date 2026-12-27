@@ -8,8 +8,8 @@ public struct HiddenWork: Equatable, Sendable {
     public let bundleID: String
     public let pid: pid_t
     public let display: CGDirectDisplayID
-    /// Of the hidden display, in global points.
-    public let bounds: CGRect
+    /// Of the hidden display, in global points. macOS moves it when another hidden display goes.
+    public var bounds: CGRect
 }
 
 struct HiddenRefusal: Error { let why: String }
@@ -18,6 +18,8 @@ struct HiddenScreen: Equatable {
     let id: CGDirectDisplayID
     let bounds: CGRect
     var isMirrored = false
+    /// One of skymac's hidden displays.
+    var isOurs = false
 }
 
 struct HiddenWindow {
@@ -26,6 +28,8 @@ struct HiddenWindow {
     var frame: CGRect
     var isFullScreen = false
     var isMinimized = false
+    /// Whose it is, for a window of another app.
+    var pid: pid_t = 0
 }
 
 enum HiddenEvent: Equatable {
@@ -34,6 +38,8 @@ enum HiddenEvent: Equatable {
     case activated(pid_t)
     /// Nobody can see the screen, memory is short or the display's helper ended: why.
     case gone(String)
+    /// macOS says that memory is critically short.
+    case short
     /// Time to see where the pointer is.
     case pointer
 }
@@ -47,7 +53,11 @@ protocol HiddenSystem: AnyObject {
     var mainDisplay: CGDirectDisplayID { get }
     /// The online ones.
     func screens() -> [HiddenScreen]
-    /// A display with the helper's identity is there.
+    /// Which of skymac's displays this one makes, from 1.
+    var serial: UInt32 { get set }
+    /// The display with that serial is there, whoever holds it.
+    func isThere(_ serial: UInt32) -> Bool
+    /// A display with the helper's identity and this serial is there.
     func isHiddenDisplayThere() -> Bool
     func startDisplay() async throws -> CGDirectDisplayID
     var isDisplayHeld: Bool { get }
@@ -90,6 +100,12 @@ protocol HiddenSystem: AnyObject {
     func warp(to point: CGPoint)
 }
 
+/// A pretended Mac with one display needs neither.
+extension HiddenSystem {
+    var serial: UInt32 { get { 1 } set {} }
+    func isThere(_: UInt32) -> Bool { false }
+}
+
 /// One app, worked in on a display that nobody sees. The rule above all others: none of its windows may show on a
 /// display that the person sees, not for a moment. It is unhidden only once its windows are confirmed on the hidden
 /// display, and hidden before they go back.
@@ -112,6 +128,25 @@ public final class HiddenDisplay {
     /// The checks failed twice in a row, so it is to be switched off.
     public var onGivenUp: (String) -> Void = { _ in }
     public private(set) var work: HiddenWork?
+    // With several tasks, `Hands.prepare` sets these. See `Tasks.swift`.
+    /// The serial for the next display. Nil if there is no free place.
+    var seat: () -> UInt32? = { 1 }
+    /// The least `freeLevel` to start.
+    var needs: () -> Int = { 25 }
+    /// Apps that other tasks work in. Their windows are not moved.
+    var spared: () -> Set<pid_t> = { [] }
+    /// Whether this one is to go now that memory is critically short.
+    var yields: () -> Bool = { true }
+    /// A display of this one came or went, or was moved.
+    var onScreens: () -> Void = {}
+    /// The serial that was just let go of, and whether it was left to its helper.
+    var onReleased: (UInt32, Bool) -> Void = { _, _ in }
+    /// Where failed checks are counted, if not here: one count for all displays.
+    weak var tally: HiddenDisplay?
+    /// The order in which they started.
+    var order = 0
+    /// Of the display, while there is a run.
+    var serial: UInt32? { run?.serial }
     /// What was worked in and ended before the request did, and why. All of them, as each is still running hidden.
     private(set) var ended: [pid_t: String] = [:]
     /// A step in the hidden app is under way. An app that comes forward then, or soon after, is taken to do so because of it.
@@ -123,6 +158,8 @@ public final class HiddenDisplay {
         let name: String
         let bundleID: String
         let main: CGDirectDisplayID
+        let serial: UInt32
+        /// The person's screens, without skymac's hidden ones.
         let screens: [HiddenScreen]
         var display: CGDirectDisplayID?
         var bounds = CGRect.null
@@ -131,8 +168,8 @@ public final class HiddenDisplay {
         /// Where each window was first.
         var homes: [(handle: AnyObject, frame: CGRect)] = []
         var isPlaced = false
-        init(_ name: String, _ bundleID: String, main: CGDirectDisplayID, screens: [HiddenScreen]) {
-            (self.name, self.bundleID, self.main, self.screens) = (name, bundleID, main, screens)
+        init(_ name: String, _ bundleID: String, main: CGDirectDisplayID, serial: UInt32, screens: [HiddenScreen]) {
+            (self.name, self.bundleID, self.main, self.serial, self.screens) = (name, bundleID, main, serial, screens)
         }
     }
 
@@ -164,16 +201,25 @@ public final class HiddenDisplay {
         let isFixture = bundleID == Self.fixtureID && url == fixture
         guard Self.apps.contains(bundleID) || isFixture else { throw refuse("only Calculator and TextEdit can be worked in out of sight") }
         guard run == nil else { throw refuse("an app is already worked in out of sight, and there is only one such display") }
-        guard system.pressure == 1, system.freeLevel >= 25 else { throw refuse("this Mac is short of memory") }
+        guard system.pressure == 1, system.freeLevel >= needs() else { throw refuse("this Mac is short of memory") }
         // One that just ended takes a moment to go.
-        for _ in 0..<20 where system.isHiddenDisplayThere() { await system.wait(0.05) }
+        for _ in 0..<20 {
+            if let serial = seat() {
+                system.serial = serial
+                if !system.isHiddenDisplayThere() { break }
+            }
+            await system.wait(0.05)
+        }
+        // Nothing waits from here until the run is set, so that no other task takes the same place.
+        guard let serial = seat() else { throw refuse("there is no free place for another hidden display") }
+        system.serial = serial
         guard !system.isHiddenDisplayThere() else { throw refuse("a hidden display is there already") }
         guard !system.isRunning(bundleID) else { throw refuse("\(name) is running already, and skymac does not move the person's windows") }
         let screens = system.screens()
         guard !screens.contains(where: \.isMirrored) else { throw refuse("the screens are mirrored") }
         guard run == nil, goesOn() else { throw refuse("this request is over") }
 
-        let run = Run(name, bundleID, main: system.mainDisplay, screens: screens)
+        let run = Run(name, bundleID, main: system.mainDisplay, serial: serial, screens: screens.filter { !$0.isOurs })
         self.run = run
         pointer = system.pointer
         system.watch { [weak self] in self?.handle($0) }
@@ -189,7 +235,9 @@ public final class HiddenDisplay {
         func still() throws {
             guard self.run === run, goesOn() else { throw HiddenRefusal(why: run.pid.flatMap { ended[$0] } ?? "it was ended before it began") }
         }
+        onScreens()
         let display = try await system.startDisplay()
+        onScreens()
         try still()
         run.display = display
         for _ in 0..<100 where !isAsBefore(run) {
@@ -259,7 +307,7 @@ public final class HiddenDisplay {
         guard !system.shown(pid).isEmpty else { throw failCheck("the window did not show on the hidden display") }
         // One that started hidden has none, and then no field of it can take the cursor.
         system.giveMain(pid)
-        failures = 0
+        (tally ?? self).failures = 0
         let work = HiddenWork(app: run.name, bundleID: run.bundleID, pid: pid, display: display, bounds: bounds)
         self.work = work
         stepped = .now
@@ -268,21 +316,22 @@ public final class HiddenDisplay {
     }
 
     private func failCheck(_ why: String) -> HiddenRefusal {
-        failures += 1
-        if failures >= 2 {
-            failures = 0
-            onGivenUp(why)
+        let tally = tally ?? self
+        tally.failures += 1
+        if tally.failures >= 2 {
+            tally.failures = 0
+            tally.onGivenUp(why)
         }
         return HiddenRefusal(why: why)
     }
 
     // MARK: While it is up
 
-    /// The person's screens are what they were, and the hidden one is there beside them.
+    /// The person's screens are what they were, and the hidden one is there beside them. Other hidden ones may come and go.
     private func isAsBefore(_ run: Run) -> Bool {
         let now = system.screens()
-        let others = now.filter { $0.id != run.display }
-        return system.mainDisplay == run.main && now.count == others.count + 1 && !now.contains(where: \.isMirrored)
+        let others = now.filter { $0.id != run.display && !$0.isOurs }
+        return system.mainDisplay == run.main && now.contains { $0.id == run.display } && !now.contains(where: \.isMirrored)
             && others.sorted { $0.id < $1.id }.map(\.bounds) == run.screens.sorted { $0.id < $1.id }.map(\.bounds)
     }
 
@@ -332,10 +381,12 @@ public final class HiddenDisplay {
             guard pid == run.pid else { return sweep() }
             cameForward()
         case .gone(let why): end(.lost(why))
+        case .short: if yields() { end(.lost("this Mac is short of memory")) }
         case .pointer:
             guard !run.bounds.isNull else { return }
             let now = system.pointer
-            if run.bounds.contains(now) { system.warp(to: pointer) } else { pointer = now }
+            // A place on another hidden display is not one to send it back to.
+            if run.bounds.contains(now) { system.warp(to: pointer) } else if run.screens.contains(where: { $0.bounds.contains(now) }) { pointer = now }
         }
     }
 
@@ -350,8 +401,14 @@ public final class HiddenDisplay {
         guard let run, run.display != nil, !run.bounds.isNull else { return }
         guard system.isDisplayHeld else { return end(.lost("the hidden display went away")) }
         guard isAsBefore(run) else { return end(.lost("the screens changed")) }
+        // macOS moves a hidden display when another one goes. Its windows go by where it is now.
+        if let bounds = system.screens().first(where: { $0.id == run.display })?.bounds, bounds != run.bounds {
+            run.bounds = bounds
+            work?.bounds = bounds
+            onScreens()
+        }
         // Short of memory: 1 is normal, 2 a warning and 4 critical. A small Mac is at 2 often, which only keeps new work from starting.
-        guard system.pressure < 4 else { return end(.lost("this Mac is short of memory")) }
+        guard system.pressure < 4 || !yields() else { return end(.lost("this Mac is short of memory")) }
         guard let pid = run.pid else { return }
         guard system.startTime(pid) == run.started else { return end(.lost("the app quit")) }
         if work != nil {
@@ -366,7 +423,7 @@ public final class HiddenDisplay {
         }
         guard self.run === run else { return }
         // macOS may open another app's window there.
-        for window in system.strays(on: run.bounds, except: pid) { system.move(window, to: onMain(run, window.frame).origin) }
+        for window in system.strays(on: run.bounds, except: pid) where !spared().contains(window.pid) { system.move(window, to: onMain(run, window.frame).origin) }
         handle(.pointer)
     }
 
@@ -427,7 +484,9 @@ public final class HiddenDisplay {
             }
         }
         if stays { system.leaveDisplay() } else { system.stopDisplay() }
-        if let noteURL { try? FileManager.default.removeItem(at: noteURL) }
+        onReleased(run.serial, stays)
+        onScreens()
+        if let noteURL = noteFile(run.serial) { try? FileManager.default.removeItem(at: noteURL) }
         let why =
             switch how {
             case .over, .failed: "it ended"
@@ -454,8 +513,14 @@ public final class HiddenDisplay {
 
     // MARK: After a crash
 
+    /// Each display has a note of its own.
+    private func noteFile(_ serial: UInt32) -> URL? {
+        guard let noteURL, serial > 1 else { return noteURL }
+        return noteURL.deletingPathExtension().appendingPathExtension("\(serial).json")
+    }
+
     private func writeNote(_ run: Run) {
-        guard let noteURL, let pid = run.pid else { return }
+        guard let noteURL = noteFile(run.serial), let pid = run.pid else { return }
         let note = Note(bundleID: run.bundleID, pid: pid, started: run.started, frames: run.homes.map(\.frame))
         try? JSONEncoder().encode(note).write(to: noteURL, options: .atomic)
     }
@@ -463,12 +528,14 @@ public final class HiddenDisplay {
     /// At the start of skymac: the display is gone with the last one, and macOS put the windows where it liked.
     /// Only the same process gets them back where they were. It is neither shown nor hidden.
     public func bringHomeAfterCrash() {
-        // After a crash the display is gone. While it is there, the skymac that wrote the note still works in that app.
-        guard !system.isHiddenDisplayThere() else { return }
-        guard let noteURL, let data = try? Data(contentsOf: noteURL) else { return }
-        defer { try? FileManager.default.removeItem(at: noteURL) }
-        guard let note = try? JSONDecoder().decode(Note.self, from: data), system.startTime(note.pid) == note.started else { return }
-        for (window, frame) in zip(system.windows(note.pid), note.frames) { system.move(window, to: frame.origin) }
+        for serial in 1...UInt32(Hands.mostTasks) {
+            system.serial = serial
+            // After a crash the display is gone. While it is there, the skymac that wrote the note still works in that app.
+            guard !system.isHiddenDisplayThere(), let noteURL = noteFile(serial), let data = try? Data(contentsOf: noteURL) else { continue }
+            defer { try? FileManager.default.removeItem(at: noteURL) }
+            guard let note = try? JSONDecoder().decode(Note.self, from: data), system.startTime(note.pid) == note.started else { continue }
+            for (window, frame) in zip(system.windows(note.pid), note.frames) { system.move(window, to: frame.origin) }
+        }
     }
 }
 
@@ -504,10 +571,12 @@ class MacScreens {
     }
 
     func screens() -> [HiddenScreen] {
-        online.map { HiddenScreen(id: $0, bounds: CGDisplayBounds($0), isMirrored: CGDisplayIsInMirrorSet($0) != 0) }
+        online.map { HiddenScreen(id: $0, bounds: CGDisplayBounds($0), isMirrored: CGDisplayIsInMirrorSet($0) != 0, isOurs: SeenScreens.isHidden($0)) }
     }
 
-    func isHiddenDisplayThere() -> Bool { online.contains(where: SeenScreens.isHidden) }
+    var serial: UInt32 = 1
+    func isThere(_ serial: UInt32) -> Bool { online.contains { SeenScreens.isHidden($0) && CGDisplaySerialNumber($0) == serial } }
+    func isHiddenDisplayThere() -> Bool { isThere(serial) }
 
     var isDisplayHeld: Bool { helper?.isRunning == true }
 
@@ -515,6 +584,7 @@ class MacScreens {
         let helper = Process()
         let (input, output) = (Pipe(), Pipe())
         helper.executableURL = program
+        helper.arguments = ["\(serial)"]
         helper.standardInput = input
         helper.standardOutput = output
         helper.standardError = FileHandle.nullDevice
@@ -627,7 +697,13 @@ class MacScreens {
         list([.optionOnScreenOnly, .excludeDesktopElements])
             .filter { $0.pid != pid && $0.pid != getpid() && ($0.layer == 0 || $0.layer == 8) && area.contains($0.frame.origin) }
             .filter { !Self.isTheApps(NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier, $0.frame, windows(pid).map(\.frame)) }
-            .compactMap { stray in windows(stray.pid).first { Hands.isSame($0.frame, stray.frame) } }
+            .compactMap { stray in
+                windows(stray.pid).first { Hands.isSame($0.frame, stray.frame) }.map {
+                    var window = $0
+                    window.pid = stray.pid
+                    return window
+                }
+            }
     }
 
     /// A window that another process draws for the worked app, such as its Open panel. It stays there.
@@ -664,7 +740,7 @@ class MacScreens {
         // Also the lid, and a screen that is plugged in or out.
         on(.default, NSApplication.didChangeScreenParametersNotification) { _ in .changed }
         let memory = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .main)
-        memory.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.then?(.gone("this Mac is short of memory")) } }
+        memory.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.then?(.short) } }
         memory.resume()
         self.memory = memory
         for (seconds, event) in [(0.5, HiddenEvent.changed), (0.03, .pointer)] {

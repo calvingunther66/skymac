@@ -32,6 +32,10 @@ public struct Question: Equatable, Sendable {
     public var who = "Claude"
     /// The owner's own model, if it is the one that wants it.
     public var model: String?
+    /// The id of the task beside the others that asks. Nil for the foreground one.
+    public var task: String?
+    /// Which task asks, such as "Task 2, Calculator". Nil while only one runs.
+    public var from: String?
     /// It is on the hidden display, so the person cannot see what is asked about.
     public var isOutOfSight = false
     /// What it says can hold a secret, so it is not said aloud.
@@ -111,22 +115,57 @@ public final class Hands {
     public lazy var hidden = HiddenDisplay(system: MacSystem())
     private let approve: Approver
     let log: ActionLog
-    private let tap = UserInputTap(clock: SessionClock())
+    let tap = UserInputTap(clock: SessionClock())
     private var tapping = false
     /// Without the permission macOS would ask for another one here. A test puts its own in this place.
     lazy var startTap: @MainActor () -> Bool = { [tap] in AXPermission.trusted && tap.start() }
 
-    /// The one request that may look and act. Nil between requests, and then nothing may.
-    public private(set) var request: String?
+    /// The task in the foreground. Nil between requests.
+    var work: Work?
+    public var request: String? { work?.id }
+    /// The tasks beside it, by id. See `Tasks.swift`.
+    var beside: [String: Work] = [:]
+    /// The apps of tasks beside that ended, and why they are still left alone.
+    var gone: [pid_t: String] = [:]
+    /// Settings, "Tasks at once".
+    public var tasksAtOnce: () -> Int = { Hands.automaticTasks() }
+    /// A task beside the others ended, however it did: its id and why.
+    public var onTaskEnd: (String, String) -> Void = { _, _ in }
+    /// The hidden display of a new task beside. A test puts its own in this place.
+    lazy var makeDisplay: @MainActor () -> HiddenDisplay = { HiddenDisplay(system: MacSystem()) }
+    /// The pressure and the free level, before a task beside. A test puts its own in this place.
+    lazy var memory: @MainActor () -> (pressure: Int, level: Int) = { [unowned self] in (hidden.system.pressure, hidden.system.freeLevel) }
+    let turns = Turns()
+    var startCount = 0
+    var shed: ContinuousClock.Instant?
+    var shedAgain = Duration.seconds(3)
+    var screensChanged: ContinuousClock.Instant?
+    /// The requests whose question is with the person, in the order asked.
+    var askingFor: [String] = []
+    /// Whether that task's question still waits for its turn, so that no card of its is up. See `Questions`.
+    public var isQueued: @MainActor (String) -> Bool = { _ in false }
+    /// The clipboard while a task beside the others has it.
+    var clipboard: Clipboard?
+    /// Serials of displays that skymac stopped, until macOS has taken them off. They take no place.
+    var going: Set<UInt32> = []
+    /// A test puts its own in this place.
+    var board = NSPasteboard.general
+    /// Where the app of that name is. A test puts its own in this place.
+    lazy var appURL: @MainActor (String) -> URL? = { [weak self] name in
+        guard let self else { return nil }
+        if let fixture = hidden.fixture, name == "SkymacFixture" { return fixture }
+        if case .app(let path) = executor.resolveOpen(name) { return URL(filePath: path) }
+        return nil
+    }
     /// The app that is worked in out of sight.
     public var hiddenApp: NSRunningApplication? { hidden.pid.flatMap { NSRunningApplication(processIdentifier: $0) } }
     /// Set by Stop, and only cleared by the person: a new request of theirs, or letting outside go on.
     public private(set) var isStopped = false
     /// The request that runs came from outside skymac.
-    public private(set) var isOutside = false
+    public var isOutside: Bool { work?.isOutside ?? false }
     public var onStop: () -> Void = {}
-    /// Where the running request belongs: skymac's conversation, or the connection from outside. Nil for what a rule does.
-    public private(set) var session: String?
+    /// Where the running request belongs. See `Work.session`.
+    public var session: String? { work?.session }
     /// What the person allowed beyond the gate. Only `HandsConsent.swift` and what is here change it.
     public internal(set) var consent = Consent()
     /// The card. Until there is one, nobody answers, which is no.
@@ -174,8 +213,10 @@ public final class Hands {
     public var onStep: @MainActor (String, StepNote, Bool) -> Void = { _, _, _ in }
     /// A step that may not be taken: request, kind, app or what was to be opened, and why. It only reports.
     public var onRefusal: @MainActor (String, StepNote.Kind, String, String) -> Void = { _, _, _, _ in }
-    /// The brain has read the screen history in this conversation. See `Gate.judge`.
-    public var knowsHistory = false
+    /// The brain has read the screen history in the person's conversation, which outlasts a request. A request from outside does not take it up.
+    public var knowsHistory = false {
+        didSet { if !isOutside { work?.knowsHistory = knowsHistory } }
+    }
     /// Whether the person is using that app now. A test puts its own in this place.
     lazy var isInUse: @MainActor (NSRunningApplication) -> Bool = {
         Apps.frontmost?.processIdentifier == $0.processIdentifier
@@ -192,14 +233,6 @@ public final class Hands {
     }
     /// Asked before Vision is loaded for one. A test puts its own in this place, too.
     lazy var mayPhotograph: @MainActor (NSRunningApplication, String?) throws -> Void = { [weak self] in try self?.allowPicture(of: $0, for: $1) }
-    /// Apps where a look could not read a picture in time, or none was allowed. The next one would only wait again, so this request tries no more.
-    var unread: Set<pid_t> = []
-
-    /// The apps that were asked for their web page in this request. Once is enough.
-    private var asked: Set<pid_t> = []
-    /// Those of them where skymac turned the setting on, and no one else can count on it. The recorder also needs it, in an
-    /// app that the person uses, and asks each app only once. So an app that comes to the front is taken out and keeps it.
-    private var woken: [NSRunningApplication] = []
     private var fronts: (any NSObjectProtocol)?
     /// Where it was turned off, and when. The app may take a moment.
     private var putBack: [pid_t: ContinuousClock.Instant] = [:]
@@ -215,11 +248,14 @@ public final class Hands {
             guard decision == .killAll, let self else { return }
             tap.resetKillSwitch()
             // With nothing at work, what was allowed still ends.
-            if request != nil { stop() } else if !consent.grants.isEmpty { endConsent(.stopped) }
+            if request != nil || !beside.isEmpty { stop() } else if !consent.grants.isEmpty { endConsent(.stopped) }
         }
         fronts = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
-            MainActor.assumeIsolated { self?.woken.removeAll { $0.processIdentifier == pid } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for task in [self.work].compactMap(\.self) + Array(self.beside.values) { task.woken.removeAll { $0.processIdentifier == pid } }
+            }
         }
         watchEnds(NSWorkspace.shared.notificationCenter, DistributedNotificationCenter.default())
     }
@@ -238,9 +274,13 @@ public final class Hands {
     /// every step has to bring. A request that was still running may do nothing more.
     public func begin(session: String? = nil) -> String {
         hidden.end()
-        letPagesGo()
+        letPagesGo(work)
+        gone = [:]
+        // Their own tasks beside go on. Those from outside give way if no place is free.
+        if !beside.isEmpty, placesUsed(except: nil) >= tasksAllowed { endTasks(why: "the person asked for something, and there was no free place") { $0 } }
         let id = UUID().uuidString
-        (request, isStopped, isOutside, self.session) = (id, false, false, session)
+        isStopped = false
+        work = Work(id: id, isOutside: false, session: session, knowsHistory: knowsHistory)
         // An Escape from before does not count as the first of two.
         tap.resetKillSwitch()
         listen()
@@ -251,29 +291,35 @@ public final class Hands {
     public func beginOutside(session: String? = nil) -> String? {
         guard request == nil, !isStopped else { return nil }
         hidden.end()
-        letPagesGo()
+        letPagesGo(work)
+        gone = [:]
         let id = UUID().uuidString
-        (request, isOutside, self.session) = (id, true, session)
+        work = Work(id: id, isOutside: true, session: session)
         tap.resetKillSwitch()
         listen()
         return id
     }
 
     /// The running request is part of that conversation or connection: it may use what was allowed there.
-    public func join(_ session: String) { if request != nil { self.session = session } }
+    public func join(_ session: String) { work?.session = session }
 
     /// The person lets outside go on after a Stop. Nothing while a request runs.
     public func liftStop() { if request == nil { isStopped = false } }
 
     /// The request is done or given up. What it still has under way may do nothing more.
     public func end() {
-        (request, isOutside, session) = (nil, false, nil)
+        let done = work
+        work = nil
         hidden.end()
-        letPagesGo()
+        letPagesGo(done)
     }
 
     /// Throws if this request may not go on. To be asked again after every wait.
     public func check(_ request: String?) throws(HandsError) {
+        if let request, beside[request] != nil {
+            if isStopped { throw .stopped }
+            return
+        }
         // An old request learns that it is over, also while a Stop holds.
         if let current = self.request, current != request { throw .over }
         if isStopped { throw .stopped }
@@ -291,8 +337,9 @@ public final class Hands {
     public func stop() {
         isStopped = true
         executor.releaseAll()
+        endTasks(why: "the person pressed Stop")
         hidden.end()
-        letPagesGo()
+        letPagesGo(work)
         endConsent(.stopped)
         onStop()
     }
@@ -324,6 +371,7 @@ public final class Hands {
         let last = ContinuousClock.now + .seconds(Self.quickly)
         let hides = Gate.holdsSecrets(app.bundleIdentifier ?? "")
         func read() async -> Reading {
+            let reader = reader(for: request)
             guard quickly else { return await reader.read(app, limit: limit, hidesSecrets: hides) }
             return await reader.read(app, limit: limit, seconds: max(ContinuousClock.now.duration(to: last) / .seconds(1), 0), inFront: true, hidesSecrets: hides)
         }
@@ -416,6 +464,7 @@ public final class Hands {
     private func hasPage(_ app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
         // What is off limits is refused by the gate, and is not looked at here.
         guard Gate.offLimits(Self.context(app)) == nil, await engine(of: app) != nil else { return true }
+
         return try await look(at: app, for: request).hasPage
     }
 
@@ -426,8 +475,8 @@ public final class Hands {
     /// True if it asked just now.
     private func askForPage(_ app: NSRunningApplication, for request: String?) async -> Bool {
         let pid = app.processIdentifier
-        guard (try? check(request)) != nil, Gate.offLimits(Self.context(app)) == nil, !asked.contains(pid), let engine = await engine(of: app),
-            (try? check(request)) != nil, asked.insert(pid).inserted
+        guard (try? check(request)) != nil, Gate.offLimits(Self.context(app)) == nil, task(request)?.asked.contains(pid) == false, let engine = await engine(of: app),
+            (try? check(request)) != nil, task(request)?.asked.insert(pid).inserted == true
         else { return false }
         // Google Chrome needs only this: a question about the app itself, not about its windows. It changes no setting,
         // so there is nothing to put back. `AXEnhancedUserInterface` would do it too, but changes how windows move.
@@ -437,7 +486,7 @@ public final class Hands {
         // If someone else turned it on, they count on it. If the app does not say, that may be so too.
         let was = await away { AXNode.application(pid: pid).attr(Self.pageSetting) as? Bool }
         guard was != true, (try? check(request)) != nil else { return true }
-        if was == false, Apps.frontmost?.processIdentifier != pid { woken.append(app) }
+        if was == false, Apps.frontmost?.processIdentifier != pid { task(request)?.woken.append(app) }
         await setPage(true, [app], for: request).value
         return true
     }
@@ -453,7 +502,7 @@ public final class Hands {
                     let app = AXNode.application(pid: pid)
                     return app.set(Self.pageSetting, isOn ? kCFBooleanTrue : kCFBooleanFalse) || app.attr(Self.pageSetting) as? Bool == isOn
                 }
-                if isOn, !isSet { woken.removeAll { $0.processIdentifier == pid } }
+                if isOn, !isSet { task(request)?.woken.removeAll { $0.processIdentifier == pid } }
             }
         }
         waking = task
@@ -461,13 +510,15 @@ public final class Hands {
     }
 
     /// A page's description costs its app memory. What was read in pictures goes too.
-    private func letPagesGo() {
-        reader.forgetDrawn()
-        (asked, unread) = ([], [])
+    func letPagesGo(_ task: Work?) {
+        (task?.reader ?? reader).forgetDrawn()
+        let woken = task?.woken ?? []
+        task?.asked = []
+        task?.woken = []
+        task?.unread = []
         guard !woken.isEmpty else { return }
         _ = setPage(false, woken)
         for app in woken { putBack[app.processIdentifier] = .now }
-        woken = []
     }
 
     public func windowTitles(of app: NSRunningApplication) async -> [String] {
@@ -533,12 +584,16 @@ public final class Hands {
             }
             return .done("waited")
         }
+        if case .open = step, isBeside(request) {
+            return .failed("a task beside the others works only out of sight. Open its app with hidden, or leave this for the person's own request.")
+        }
         guard AXPermission.trusted else { throw .needsAccessibility }
         listen()
         if case .open(let what, let show) = step { return try await open(what, show: show, doubt: doubt, for: request) }
         if case .openHidden(let what) = step { return try await openHidden(what, doubt: doubt, for: request) }
         guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
-        let away = try stillAway(app)
+        if let why = taken(app, for: request) { throw .offLimits(why) }
+        let away = try stillAway(app, for: request)
 
         // In a page that sleeps, nothing says what has the cursor or what is at a place.
         let isBlind =
@@ -552,7 +607,7 @@ public final class Hands {
         if away, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
         let context = Self.context(app)
         // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
-        var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
+        var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader(for: request).drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
         var wasAsked = false
         // In a password manager, a name can be the secret itself. The card shows it to the person, and nothing else gets it.
         let hides = Gate.holdsSecrets(context.bundleID ?? "")
@@ -582,12 +637,17 @@ public final class Hands {
         if wasAsked, let before = drawn {
             let here = try await resolve(step, in: app, isBlind: isBlind, for: request)
             if let spot = here.spot, let seen = await read(spot, in: app, asInLook: Gate.hasName(here.target), for: request), seen.isChange(from: before, at: spot, here.target) {
-                if case .control(let node, _) = spot { reader.keep(seen.text, on: node, role: here.target?.role ?? "") }
+                if case .control(let node, _) = spot { reader(for: request).keep(seen.text, on: node, role: here.target?.role ?? "") }
                 return .failed("what is drawn there has changed. Look again.")
             }
             if let busy = try await waitForPerson(in: app, for: request) { return busy }
         }
 
+        // One task at a time acts, from here until its step is made.
+        await takeTurn(for: request)
+        defer { turns.give() }
+        // With other tasks the turn can take a while, and they may have turned to this app meanwhile.
+        if !beside.isEmpty, isInUse(app) { return .failed("the person is using that app. Wait a little, then look again.") }
         // The person took time to answer, or typed: it must still be the same thing.
         if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
         let now = try await resolve(step, in: app, isBlind: isBlind, for: request)
@@ -601,15 +661,19 @@ public final class Hands {
         }
         // Nothing may wait between this and the step.
         try check(request)
+        let display = display(for: request)
         if away {
-            _ = try stillAway(app)
+            _ = try stillAway(app, for: request)
             if Self.canLeaveWindow(step, now.spot) { return .failed(Self.staysInWindow) }
-            hidden.isStepping = true
         }
-        defer { if away { hidden.isStepping = false } }
         // Here, so that nothing that stops the step costs them one of its times.
         guard spend(pass, in: app, context, at: now.within) else { return .failed(Self.accessGone) }
+        let use = Self.clipboardUse(step, now.spot)
+        if let use, let why = takeClipboard(use, hidden: away, for: request) { return .failed(why) }
+        if away { display.isStepping = true }
+        defer { if away { display.isStepping = false } }
         let outcome = try await now.perform()
+        if let use { await usedClipboard(use, for: request) }
         return finish(outcome, told, context)
     }
 
@@ -669,7 +733,8 @@ public final class Hands {
             if consents, !allowed(for: request).isEmpty { opening = opened(what) }
         }
         let access = consents ? access(to: running, opening: opening, at: spot, for: request) : nil
-        let decision = Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: drawn, outside: isOutside, opens: opens, access: access)
+        let isOutside = isOutside(request)
+        let decision = Gate.decide(action, on: target, in: app, knowsHistory: task(request)?.knowsHistory ?? knowsHistory, drawn: drawn, outside: isOutside, opens: opens, access: access)
         var verdict = decision.verdict
         if let doubt { verdict = doubt.added(to: verdict) }
         let told = told ?? says
@@ -700,6 +765,7 @@ public final class Hands {
             try check(request)
             var question = Question(app: app.name, what: says, why: why, drawn: shown)
             question.model = doubt?.who
+            question.task = isBeside(request) ? request : nil
             question.isPrivate = Gate.holdsSecrets(app.bundleID ?? "")
             if let outOfSight {
                 question.isOutOfSight = true
@@ -707,7 +773,9 @@ public final class Hands {
                 question.picture = picture.flatMap { NSBitmapImageRep(cgImage: $0.image).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) }
                 try check(request)
             }
+            askingFor.append(request ?? "")
             let yes = await approve(question)
+            if let index = askingFor.firstIndex(of: request ?? "") { askingFor.remove(at: index) }
             log.write(app: app.name, step: told, verdict: yes ? "approved" : "declined", detail: logged(why) + by)
             // A yes is for the request that asked, and does not outlive it.
             try check(request)
@@ -717,7 +785,7 @@ public final class Hands {
     }
 
     /// Why the running request may not look at that app.
-    func offLimits(_ app: AppContext) -> String? { Gate.offLimits(app) ?? (isOutside ? Gate.startsAutomation(app) : nil) }
+    func offLimits(_ app: AppContext, for request: String? = nil) -> String? { Gate.offLimits(app) ?? (isOutside(request) ? Gate.startsAutomation(app) : nil) }
 
     /// What is opened, looked up as the executor will, since it may not be running yet.
     private func openedContext(_ what: String) -> AppContext {
@@ -792,7 +860,7 @@ public final class Hands {
         let pid = app.processIdentifier
         switch step {
         case .press(let id):
-            let item = try find(id, in: app)
+            let item = try find(id, in: app, for: request)
             return press(item.node, item.snapshot)
         case .click(let point):
             // What is pressed is what was judged: the control under the point, not the point.
@@ -807,7 +875,7 @@ public final class Hands {
         case .type(let text, let id, let replacing):
             let app = AXNode.application(pid: app.processIdentifier)
             let node: AXNode
-            if let id { node = try find(id, in: app.pid).node } else if let focused = app.focused { node = focused } else { throw .noFocus }
+            if let id { node = try find(id, in: app.pid, for: request).node } else if let focused = app.focused { node = focused } else { throw .noFocus }
             guard node.isText || node.isSecure || id == nil else { throw .notAField }
             guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
             let target = Self.target(node, isBlind: isBlind)
@@ -840,7 +908,7 @@ public final class Hands {
             }
         case .scroll(let id, let down, let right):
             var frame: CGRect?
-            if let id { frame = try find(id, in: app).node.frame } else {
+            if let id { frame = try find(id, in: app, for: request).node.frame } else {
                 let node = AXNode.application(pid: app.processIdentifier)
                 frame = node.windows.first?.frame
             }
@@ -916,12 +984,12 @@ public final class Hands {
         return false
     }
 
-    private func find(_ id: String, in app: NSRunningApplication) throws(HandsError) -> ScreenReader.Known {
-        try find(id, in: app.processIdentifier)
+    private func find(_ id: String, in app: NSRunningApplication, for request: String?) throws(HandsError) -> ScreenReader.Known {
+        try find(id, in: app.processIdentifier, for: request)
     }
 
-    private func find(_ id: String, in pid: pid_t) throws(HandsError) -> ScreenReader.Known {
-        guard let item = reader.element(id), item.node.pid == pid else { throw .unknown(id) }
+    private func find(_ id: String, in pid: pid_t, for request: String?) throws(HandsError) -> ScreenReader.Known {
+        guard let item = reader(for: request).element(id), item.node.pid == pid else { throw .unknown(id) }
         if ElementCheck.changed(item.snapshot, ElementReader.snapshot(item.node)) != nil { throw .gone }
         return item
     }
@@ -1019,11 +1087,16 @@ public final class Hands {
         let context = AppContext(name: what, bundleID: nil)
         let pass = Pass()
         if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", doubt: doubt, pass: pass, for: request) { return refusal }
+        await takeTurn(for: request)
+        defer { turns.give() }
         executor.targetApp = nil
         // A visible open would bring what is worked in out of sight onto the person's screen.
         var found = shownByOpening(what)
         if case .app(let path) = executor.resolveOpen(what.trimmingCharacters(in: .whitespacesAndNewlines)), let id = Bundle(url: URL(filePath: path))?.bundleIdentifier {
             found = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: isHiddenApp) ?? found
+        }
+        if let url = appURL(what.trimmingCharacters(in: .whitespacesAndNewlines)), let id = Bundle(url: url)?.bundleIdentifier, beside.values.contains(where: { $0.bundleID == id }) {
+            return .failed("that app is taken by another task.")
         }
         if let found, isHiddenApp(found) {
             return .failed("that app is being worked in out of sight, or was until just now. Only the person brings it into view. Tell them.")
@@ -1047,12 +1120,9 @@ public final class Hands {
 
     // MARK: Out of sight
 
-    private func isHiddenApp(_ app: NSRunningApplication) -> Bool {
-        hidden.pid == app.processIdentifier || hidden.ended[app.processIdentifier] != nil
-    }
-
     /// Before each step: true if the app is on the hidden display and all there is as it has to be. Throws once that has ended.
-    func stillAway(_ app: NSRunningApplication) throws(HandsError) -> Bool {
+    func stillAway(_ app: NSRunningApplication, for request: String? = nil) throws(HandsError) -> Bool {
+        let hidden = display(for: request)
         let pid = app.processIdentifier
         let was = hidden.pid == pid
         if was { hidden.sweep() }
@@ -1074,18 +1144,27 @@ public final class Hands {
         guard let url, let id = Bundle(url: url)?.bundleIdentifier else { return .failed("that is not an app on this Mac that can be worked in out of sight.") }
         let title = url.deletingPathExtension().lastPathComponent
         let context = AppContext(name: title, bundleID: id)
-        if let why = offLimits(context) {
+        if let why = offLimits(context, for: request) {
             refuse(.open(what), context, why, for: request)
             return .failed("not allowed: \(why).")
         }
+        guard let task = task(request) else { throw .over }
+        if isBeside(request), let own = task.bundleID, own != id { return .failed("this task works in one app, and that is another.") }
+        guard !isTaken(id, except: request) else { return .failed("that app is taken by another task.") }
+        // Reserved from here, so that no other task starts it meanwhile.
+        let had = task.bundleID
+        (task.bundleID, task.appName) = (id, title)
+        let display = display(for: request)
+        prepare(display, for: request)
         var note = StepNote(kind: .open, name: nil, app: title)
         note.isOutOfSight = true
         onStep(request ?? "", note, false)
         defer { onStep(request ?? "", note, true) }
         try check(request)
         do {
-            _ = try await hidden.start(name: title, app: url, bundleID: id) { [weak self] in (try? self?.check(request)) != nil }
+            task.pid = try await display.start(name: title, app: url, bundleID: id) { [weak self] in (try? self?.check(request)) != nil }
         } catch {
+            task.bundleID = had
             try check(request)
             let why = (error as? HiddenRefusal)?.why ?? error.localizedDescription
             log.write(app: title, step: says, verdict: "failed", detail: why)
@@ -1113,6 +1192,110 @@ public final class Hands {
         case .folder(let path): URL(filePath: path).lastPathComponent
         case .link, nil: "something"
         }
+    }
+
+    // MARK: The clipboard
+
+    enum ClipboardUse { case copy, paste }
+
+    /// The clipboard is one for all. What a task beside the others has put aside of the person's, and what it left there.
+    struct Clipboard {
+        let holder: String
+        let saved: [[NSPasteboard.PasteboardType: Data]]
+        /// The count when its copy was asked for, and once that copied something, with it there.
+        var count: Int
+        /// A copy of the task's own came, so there is something of its own to paste.
+        var hasCopy = false
+        /// Its copy is under way, so what is there now is the task's.
+        var isCopying = false
+        var until: Task<Void, Never>?
+    }
+
+    /// How long a copy waits for its paste.
+    nonisolated static let clipboardSeconds = 10.0
+
+    /// Whether this step copies or pastes, by its keys or by the shortcut or name of what is pressed.
+    private static func clipboardUse(_ step: Step, _ spot: Spot?) -> ClipboardUse? {
+        if case .keys(let keys) = step { return clipboardUse(keys: keys) }
+        guard case .control(let node, _) = spot, ["AXMenuItem", "AXButton"].contains(node.role) else { return nil }
+        return clipboardUse(shortcut: node.string("AXMenuItemCmdChar"), name: node.title)
+    }
+
+    nonisolated static func clipboardUse(keys: [String]) -> ClipboardUse? {
+        let pressed = keys.compactMap(Keys.parseCombo).flatMap(\.self)
+        guard pressed.contains(where: { $0.hasSuffix("cmd") }) else { return nil }
+        return pressed.contains("v") ? .paste : pressed.contains("c") || pressed.contains("x") ? .copy : nil
+    }
+
+    nonisolated static func clipboardUse(shortcut: String?, name: String) -> ClipboardUse? {
+        switch (shortcut?.lowercased(), name.split(separator: " ").first?.lowercased()) {
+        case ("v", _), (_, "paste"): .paste
+        case ("c", _), ("x", _), (_, "copy"), (_, "cut"): .copy
+        default: nil
+        }
+    }
+
+    /// Nil if the step may use it. A task beside the others pastes only what it copied itself, and so never reads the person's.
+    func takeClipboard(_ use: ClipboardUse, hidden: Bool, for request: String?) -> String? {
+        if let held = clipboard, held.holder != request { return "another task is using the clipboard. Try again in a moment." }
+        guard hidden, let request, isBeside(request) else { return nil }
+        // What was put there since is the person's: it stays, and nothing lent counts any more.
+        if let held = clipboard, board.changeCount != held.count {
+            held.until?.cancel()
+            clipboard = nil
+        }
+        if use == .paste { return clipboard?.hasCopy == true ? nil : "out of sight, only what this task has just copied can be pasted." }
+        if clipboard == nil {
+            let saved = (board.pasteboardItems ?? []).map { item in
+                Dictionary(item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }) { first, _ in first }
+            }
+            clipboard = Clipboard(holder: request, saved: saved, count: board.changeCount)
+        }
+        if use == .copy { clipboard?.isCopying = true }
+        // Also if the step fails.
+        giveBackLater(request)
+        return nil
+    }
+
+    private func giveBackLater(_ request: String) {
+        clipboard?.until?.cancel()
+        clipboard?.until = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.clipboardSeconds))
+            if !Task.isCancelled { self?.giveBackClipboard(of: request) }
+        }
+    }
+
+    /// After the step. A copy is kept a short while for its paste. After a paste the person's goes back.
+    func usedClipboard(_ use: ClipboardUse, for request: String?) async {
+        guard let request, clipboard?.holder == request else { return }
+        // The app does it a moment after it was told to.
+        try? await Task.sleep(for: .milliseconds(300))
+        if use == .paste { return giveBackClipboard(of: request) }
+        clipboard?.isCopying = false
+        if board.changeCount != clipboard?.count {
+            clipboard?.count = board.changeCount
+            clipboard?.hasCopy = true
+        } else if clipboard?.hasCopy != true {
+            // Nothing was copied, so the person's is still there: nothing to paste, and nothing to put back.
+            clipboard?.until?.cancel()
+            clipboard = nil
+            return
+        }
+        giveBackLater(request)
+    }
+
+    /// What was there is put back, unless it has changed since: then the person, or their app, put something new there.
+    func giveBackClipboard(of request: String) {
+        guard let held = clipboard, held.holder == request else { return }
+        held.until?.cancel()
+        clipboard = nil
+        guard held.isCopying || board.changeCount == held.count else { return }
+        board.clearContents()
+        board.writeObjects(held.saved.map { types in
+            let item = NSPasteboardItem()
+            for (type, data) in types { item.setData(data, forType: type) }
+            return item
+        })
     }
 
     // MARK: The person comes first

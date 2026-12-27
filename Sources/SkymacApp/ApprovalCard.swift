@@ -92,6 +92,7 @@ struct CardView: View {
             HStack(alignment: .top, spacing: 14) {
                 SkyCursor(state: .waiting, cell: 3).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
+                    if let from = question.from { Text(verbatim: from).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.7)) }
                     Text("Let \(question.who) \(question.what)?").font(.system(size: 17, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text(Self.place(question))
