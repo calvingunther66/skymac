@@ -31,7 +31,8 @@ actor SessionFiles {
     /// Ids and times, and nothing else.
     private struct List: Codable {
         /// `removed`: the person removed it while its originals could not be. They are never put away again, only removed.
-        struct Session: Codable { var id: String; var used: Date; var earlier: Bool; var removed: Bool? }
+        /// `outside`: asked for from outside skymac, so it may be gone on with for a while.
+        struct Session: Codable { var id: String; var used: Date; var earlier: Bool; var removed: Bool?; var outside: Bool? }
         var sessions: [Session] = []
     }
 
@@ -55,6 +56,10 @@ actor SessionFiles {
 
     /// Larger than this stays where it is: it is all held in memory.
     private static let most = 200_000_000
+    /// Seconds after its last use in which one from outside stays where Claude Code can use it.
+    static let outsideRest = 3600.0
+    /// Waits for one from outside to be too old.
+    private var later: (due: Date, wait: Task<Void, Never>)?
 
     private let claude: URL
     private let work: URL
@@ -103,13 +108,17 @@ actor SessionFiles {
     // MARK: Runs
 
     /// A run of this session is alive, so it stays. Written down at once, so a stopped or failed run is covered too.
-    func began(_ session: String) {
+    func began(_ session: String, isOutside: Bool = false) {
         guard let id = Self.plain(session) else { return }
         load()
         alive[id, default: 0] += 1
         // A new run of it is a new use.
         if let index = list?.sessions.firstIndex(where: { $0.id == id }) { list?.sessions[index].removed = nil }
         touch(id)
+        if isOutside, let index = list?.sessions.firstIndex(where: { $0.id == id }) {
+            list?.sessions[index].outside = true
+            save()
+        }
     }
 
     func ended(_ session: String) {
@@ -120,15 +129,45 @@ actor SessionFiles {
 
     // MARK: Putting away
 
+    /// Whether one from outside can still just go on.
+    func isFresh(_ session: UUID) -> Bool {
+        let id = session.uuidString.lowercased()
+        load()
+        guard let found = list?.sessions.first(where: { $0.id == id }), found.removed != true, now().timeIntervalSince(found.used) < Self.outsideRest else { return false }
+        return place(transcriptPath(id), id).map { kind($0) == S_IFREG } == true
+    }
+
     /// Puts away what is not in use: all but `keeping`, or only what was not used for `idle` seconds.
-    /// What fails stays where it is, for the next time.
-    func putAway(keeping: String? = nil, idle: TimeInterval = 0) async {
+    /// One from outside stays for its hour, unless `all`. What fails stays where it is, for the next time.
+    func putAway(keeping: String? = nil, idle: TimeInterval = 0, all: Bool = false) async {
         load()
         let keeping = keeping.flatMap(Self.plain)
         for session in list?.sessions ?? [] {
-            guard let id = Self.plain(session.id), id != keeping, alive[id] == nil, now().timeIntervalSince(session.used) >= idle else { continue }
+            guard let id = Self.plain(session.id), id != keeping, alive[id] == nil else { continue }
+            let left = Self.outsideRest - now().timeIntervalSince(session.used)
+            if session.outside == true, session.removed != true, !all, left > 0 {
+                comeBack(in: left + 1)
+                continue
+            }
+            guard now().timeIntervalSince(session.used) >= idle else { continue }
             await putAway(id, used: session.used)
         }
+    }
+
+    private func comeBack(in seconds: TimeInterval) {
+        let due = now().addingTimeInterval(seconds)
+        // The soonest one counts.
+        if let later, later.due <= due { return }
+        later?.wait.cancel()
+        later = (due, Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { await self?.cameBack() }
+        })
+    }
+
+    private func cameBack() async {
+        later = nil
+        await putAway(idle: 600)
     }
 
     private func putAway(_ id: String, used: Date) async {

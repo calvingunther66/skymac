@@ -23,6 +23,8 @@ import Testing
 
 @MainActor
 @Suite struct ControlPagePictureTests {
+    private static let command = "/Applications/Skymac.app/Contents/MacOS/skymac-cli"
+
     /// Only with SKYMAC_WINDOW_PICTURES. The pages get an own store, so that nothing of the person's is read.
     @Test func drawsVoiceClaudeAndSafety() throws {
         guard let path = ProcessInfo.processInfo.environment["SKYMAC_WINDOW_PICTURES"] else { return }
@@ -36,7 +38,9 @@ import Testing
         let pages: [(String, AnyView)] = [
             ("voice", AnyView(VoiceRows(
                 shortcut: .constant(.optionShiftSpace), sendsOnPause: .constant(true), showsIsland: .constant(true), opensAtLogin: .constant(false)))),
-            ("claude", AnyView(ClaudePage(program: "/usr/local/bin/claude").defaultAppStorage(defaults))),
+            ("claude", AnyView(ClaudePage(program: "/usr/local/bin/claude", command: Self.command).defaultAppStorage(defaults))),
+            ("claude-outside", AnyView(ClaudePage(program: "/usr/local/bin/claude", letsOutside: true, command: Self.command).defaultAppStorage(defaults))),
+            ("claude-outside-was-on", AnyView(ClaudePage(program: "/usr/local/bin/claude", outsideWasOn: true, command: Self.command).defaultAppStorage(defaults))),
             ("safety", AnyView(SafetyPage())),
         ]
         for (window, width) in [(760, 545.0), (1040, 825.0)] {

@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
 
-/// Listens on a socket file that only this user can open, and answers each line.
+/// Listens on a socket file that only this user can open, and answers each line. It answers only this program and what it started,
+/// since the id of a request is no secret: anyone can read it in the list of processes.
 public final class SocketServer: @unchecked Sendable {
     /// The line, and the id of the request that the connection belongs to.
     public typealias Handler = @Sendable (Data, String?) async -> Data?
@@ -11,7 +12,8 @@ public final class SocketServer: @unchecked Sendable {
     private let descriptor: Int32
     private let path: String
 
-    public init(path: String, handler: @escaping Handler) throws {
+    /// A socket file at `path` that only this user can open, listening. Its folder is made the same way.
+    static func listening(at path: String) throws -> Int32 {
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -33,22 +35,66 @@ public final class SocketServer: @unchecked Sendable {
             Darwin.close(descriptor)
             throw Failure.system(error)
         }
+        return descriptor
+    }
+
+    /// The next connection from a program of this user. Nil when the socket is closed.
+    static func accepted(_ descriptor: Int32) -> Int32? {
+        while true {
+            let client = accept(descriptor, nil, nil)
+            if client < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            var (user, group) = (uid_t.max, gid_t.max)
+            guard getpeereid(client, &user, &group) == 0, user == getuid() else {
+                Darwin.close(client)
+                continue
+            }
+            var on: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            return client
+        }
+    }
+
+    /// Whether the other end is this process or comes from it, such as the helper that Claude Code starts.
+    static func isOurs(_ client: Int32) -> Bool {
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 else { return false }
+        for _ in 0..<16 where pid > 1 {
+            if pid == getpid() { return true }
+            var info = proc_bsdinfo()
+            let length = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, length) == length else { return false }
+            pid = pid_t(info.pbi_ppid)
+        }
+        return false
+    }
+
+    /// False if not all of it went out.
+    static func send(_ data: Data, to client: Int32) -> Bool {
+        data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = write(client, bytes.baseAddress! + offset, bytes.count - offset)
+                if count <= 0 { return false }
+                offset += count
+            }
+            return true
+        }
+    }
+
+    public init(path: String, handler: @escaping Handler) throws {
+        let descriptor = try Self.listening(at: path)
         self.descriptor = descriptor
         self.path = path
         Thread.detachNewThread {
-            while true {
-                let client = accept(descriptor, nil, nil)
-                if client < 0 {
-                    if errno == EINTR { continue }
-                    return
-                }
-                var (user, group) = (uid_t.max, gid_t.max)
-                guard getpeereid(client, &user, &group) == 0, user == getuid() else {
+            while let client = Self.accepted(descriptor) {
+                guard Self.isOurs(client) else {
                     Darwin.close(client)
                     continue
                 }
-                var on: Int32 = 1
-                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
                 Thread.detachNewThread { Self.serve(client, handler) }
             }
         }
@@ -91,15 +137,7 @@ public final class SocketServer: @unchecked Sendable {
                 }
                 done.wait()
                 guard let answer else { continue }
-                let sent = answer.withUnsafeBytes { bytes in
-                    var offset = 0
-                    while offset < bytes.count {
-                        let count = write(client, bytes.baseAddress! + offset, bytes.count - offset)
-                        if count <= 0 { return false }
-                        offset += count
-                    }
-                    return true
-                }
+                let sent = send(answer, to: client)
                 guard sent else { return }
             }
         }

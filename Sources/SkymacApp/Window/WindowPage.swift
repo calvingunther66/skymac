@@ -65,7 +65,8 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .activity: "keep activity for show details without unlocking touch id unlock clear activity"
         case .voice:
             "keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
-        case .claude: "claude code model installed let claude look in the history what it may use tools"
+        case .claude:
+            "claude code model installed let claude look in the history what it may use tools let claude code and the command line use skymac other programs outside terminal mcp copy"
         case .models: "apple's model apple intelligence offline without internet this mac your own model add python connect compare choose plan agree remove key claude"
         case .safety: "what asks first what is never done the card ask approve approval password gate"
         case .permissions: "microphone accessibility screen recording input monitoring allow grant permission"
@@ -101,6 +102,7 @@ enum SettingsSearch {
         (Hit(page: .voice, id: "voice.openAtLogin", label: "Open at login"), "launch at login startup start automatically"),
         (Hit(page: .claude, id: "claude.program", label: "Claude Code"), "installed model"),
         (Hit(page: .claude, id: "claude.history", label: "Let Claude look in the history"), "what it may use tools"),
+        (Hit(page: .claude, id: "claude.outside", label: "Let Claude Code and the command line use skymac"), "other programs outside terminal mcp"),
         (Hit(page: .models, id: "models.apple", label: "Apple's model"), "apple intelligence offline without internet this mac"),
         (Hit(page: .models, id: "models.own", label: "Your own model"), "add python connect compare use"),
         (Hit(page: .safety, id: "safety.asks", label: "What asks first"), "approve"),

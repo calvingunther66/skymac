@@ -11,7 +11,7 @@ import SkymacCore
 @MainActor @Observable
 final class Journal {
     struct Entry: Codable, Identifiable, Sendable, Equatable {
-        enum Origin: String, Codable, Sendable { case spoken, typed, shortcut }
+        enum Origin: String, Codable, Sendable { case spoken, typed, shortcut, outside }
         enum Maker: String, Codable, Sendable { case claude, rule }
         enum Ending: String, Codable, Sendable { case done, stopped, replaced, quit, claudeMissing, noStart, noAnswer, failed }
         struct Sealed: Codable, Sendable, Equatable {
@@ -49,6 +49,21 @@ final class Journal {
         var tokens: Int?
         /// Claude Code's conversation, if there is one to go on with.
         var session: UUID?
+        /// Only in the file. A skymac that does not know an origin would drop the whole line, so "outside"
+        /// is written here, and the origin as "typed".
+        var from: String? = nil
+
+        var written: Entry {
+            var entry = self
+            if origin == .outside { (entry.origin, entry.from) = (.typed, "outside") }
+            return entry
+        }
+
+        var read: Entry {
+            var entry = self
+            if from == "outside" { (entry.origin, entry.from) = (.outside, nil) }
+            return entry
+        }
     }
 
     /// "Keep activity for", in days. 0 is forever.
@@ -278,7 +293,7 @@ final class Journal {
         let decoder = JSONDecoder()
         let lines = data.split(separator: UInt8(ascii: "\n"))
         // A broken line is skipped.
-        let entries = lines.compactMap { try? decoder.decode(Entry.self, from: Data($0)) }
+        let entries = lines.compactMap { (try? decoder.decode(Entry.self, from: Data($0)))?.read }
         return (entries, entries.count == lines.count)
     }
 
@@ -290,7 +305,7 @@ final class Journal {
             let encoder = JSONEncoder()
             var data = Data()
             for entry in entries.reversed() {
-                guard let line = try? encoder.encode(entry) else { continue }
+                guard let line = try? encoder.encode(entry.written) else { continue }
                 data += line
                 data.append(UInt8(ascii: "\n"))
             }
@@ -411,6 +426,8 @@ final class RequestNotes {
         let id: String
         var entry: Journal.Entry
         var details: Details
+        /// False for look and act from outside, which have no conversation here.
+        var keepsSession = true
         /// Cards that wait for an answer.
         var cards: [Int: (app: String?, kind: String, asked: Date, limit: Double, isSecond: Bool)] = [:]
     }
@@ -427,13 +444,20 @@ final class RequestNotes {
     init(_ journal: Journal?) { self.journal = journal }
 
     /// `rule` nil: it is for `model`.
-    func began(_ words: String, id: String, origin: Journal.Entry.Origin, rule: QuickRequest?, model: String?) {
+    func began(_ words: String, id: String, origin: Journal.Entry.Origin, rule: QuickRequest?, model: String?, keepsSession: Bool = true) {
         guard journal != nil else { return }
         let entry = Journal.Entry(
             id: UUID(uuidString: id) ?? UUID(), started: now(), ended: now(), origin: origin, by: rule == nil ? .claude : .rule,
             rule: rule.map(Self.name), model: rule == nil ? model : nil, ending: .done, sealed: nil, steps: [:], apps: [],
             refusals: [], approvals: [], skills: [], tokens: nil)
-        running = Running(id: id, entry: entry, details: Details(words: Journal.line(words), steps: []))
+        running = Running(id: id, entry: entry, details: Details(words: Journal.line(words), steps: []), keepsSession: keepsSession)
+    }
+
+    /// The same entry again, for a connection that goes on. False if it is no longer kept.
+    func goOn(_ kept: (entry: Journal.Entry, details: Details), id: String) -> Bool {
+        guard journal?.entries.contains(where: { $0.id == kept.entry.id }) == true else { return false }
+        running = Running(id: id, entry: kept.entry, details: kept.details, keepsSession: false)
+        return true
     }
 
     /// A rule found nothing to do, and the same request goes to the model.
@@ -504,8 +528,8 @@ final class RequestNotes {
     }
 
     /// Once for each request: what comes after the first end finds nothing.
-    func end(_ ending: Journal.Entry.Ending) {
-        guard var running, let journal else { return }
+    @discardableResult func end(_ ending: Journal.Entry.Ending) -> (entry: Journal.Entry, details: Details)? {
+        guard var running, let journal else { return nil }
         self.running = nil
         // Stop, and a new request, take the card away.
         for (_, card) in running.cards.sorted(by: { $0.key < $1.key }) {
@@ -516,8 +540,9 @@ final class RequestNotes {
         }
         running.entry.ended = now()
         running.entry.ending = ending
-        if running.entry.by == .claude { running.entry.session = session() }
+        if running.entry.by == .claude, running.keepsSession { running.entry.session = session() }
         journal.add(running.entry, details: running.details)
+        return (running.entry, running.details)
     }
 
     func flush() { journal?.flush() }

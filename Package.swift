@@ -172,6 +172,8 @@ let package = Package(
         .target(name: "SkymacMCP"),
         // The small program Claude starts, which talks to the app.
         .executableTarget(name: "skymac-mcp"),
+        // The command for a terminal and Claude Code, which talks to the app over a socket of its own.
+        .executableTarget(name: "skymac-cli"),
         // The owner's own models: their messages, what they may do and their socket. It knows nothing about the screen or the gate.
         .target(name: "SkymacModel"),
         // Asks Apple's model the tasks in bench/. scripts/build-app.sh does not put it in the app.
@@ -195,7 +197,7 @@ let package = Package(
         .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture"]),
         .testTarget(
             name: "SkymacAppTests",
-            dependencies: ["SkymacApp", "SkymacControl", "SkymacModel", "SkymacMemory", "SkymacSenses", "SkymacLook", "Recorder", "skymac-mcp"],
+            dependencies: ["SkymacApp", "SkymacControl", "SkymacModel", "SkymacMemory", "SkymacSenses", "SkymacLook", "Recorder", "skymac-mcp", "skymac-cli"],
             linkerSettings: nativeLibrariesInPlace),
     ] + recorderModules
 )

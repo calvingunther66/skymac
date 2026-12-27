@@ -23,6 +23,43 @@ struct WindowServices {
     var forgot: () async -> Void = {}
     var models: ModelHub?
     var apple: AppleModel?
+    /// Whether outside use is on, and whether it was on before skymac last started.
+    var letsOutside: () -> Bool = { false }
+    var remindsOfOutside: () -> Bool = { false }
+    /// Turns outside use on or off. False if it could not be turned on.
+    var setLetsOutside: (Bool) -> Bool = { _ in false }
+    /// Whether a Stop holds back what comes from outside, and the person's "Let it go on".
+    var isOutsideHeld: () -> Bool = { false }
+    var letOutsideGoOn: () -> Void = {}
+}
+
+private struct ClaudeHost: View {
+    let services: WindowServices
+    var target: String?
+    @State private var isOn = false
+    @State private var wasOn = false
+
+    var body: some View {
+        ClaudePage(
+            lastAnswer: services.journal.entries.first { $0.by == .claude && $0.ending == .done }?.ended, target: target,
+            letsOutside: isOn, outsideWasOn: wasOn,
+            setOutside: {
+                defer { refresh() }
+                return services.setLetsOutside($0)
+            }
+        )
+        .task {
+            await services.journal.load()
+            // Reset All turns it off too.
+            while !Task.isCancelled {
+                refresh()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        .onAppear { refresh() }
+    }
+
+    private func refresh() { (isOn, wasOn) = (services.letsOutside(), services.remindsOfOutside()) }
 }
 
 /// The page that is shown, and only that one, so that nothing runs for the others.
@@ -39,8 +76,7 @@ struct PageHost: View {
         case .health: RecorderScreen(content: .health)
         case .voice:
             if let settings = services.settings { VoicePage(settings: settings, target: model.target, islandChanged: services.islandChanged) }
-        case .claude: ClaudePage(lastAnswer: services.journal.entries.first { $0.by == .claude && $0.ending == .done }?.ended, target: model.target)
-            .task { await services.journal.load() }
+        case .claude: ClaudeHost(services: services, target: model.target)
         case .models:
             if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }
         case .safety: SafetyPage(target: model.target)
@@ -59,6 +95,7 @@ private struct NowHost: View {
     @State private var facts = Need.Facts()
     @State private var history = HistoryLine()
     @State private var reports = CrashReports()
+    @State private var isHeld = false
 
     var body: some View {
         NowPage(
@@ -70,7 +107,11 @@ private struct NowHost: View {
                 model.openRows = [entry.id]
             },
             pause: { RecorderHost.shared.pauseRecording(for: $0) }, record: { RecorderHost.shared.startRecording() },
-            timeline: { RecorderHost.shared.showTimeline() }
+            timeline: { RecorderHost.shared.showTimeline() }, isHeld: isHeld,
+            letGoOn: {
+                services.letOutsideGoOn()
+                isHeld = services.isOutsideHeld()
+            }
         )
         .task {
             await services.journal.load()
@@ -138,6 +179,7 @@ private struct NowHost: View {
     private func refresh(checksDisk: Bool) {
         let recorder = RecorderHost.shared
         state = NowState(services.island())
+        isHeld = services.isOutsideHeld()
         if case .failed = recorder.state { facts.historyFailed = true } else { facts.historyFailed = false }
         facts.hasAccessibility = Permission.accessibility.isGranted
         facts.hasScreenRecording = Permission.screenRecording.isGranted
@@ -145,6 +187,7 @@ private struct NowHost: View {
         facts.hasInputMonitoring = Permission.inputMonitoring.isGranted
         facts.recordsClicks = recorder.recordsClicks
         facts.hasClaude = ClaudeCode.program != nil
+        facts.outsideWaits = services.remindsOfOutside()
         facts.recordingInterrupted = recorder.isInterrupted
         let restart = recorder.restartAfterCrash
         (facts.restartNotAllowed, facts.restartOff) = (restart == .needsApproval, restart == .failed)
@@ -226,7 +269,8 @@ private struct ActivityHost: View {
         for entry in services.journal.entries where model.openRows.contains(entry.id) {
             if let id = entry.session, await sessions.isThere(id) { there.insert(id) }
         }
-        continuable = there
+        // One from outside is not gone on with here.
+        continuable = there.subtracting(services.journal.entries.filter { $0.origin == .outside }.compactMap(\.session))
     }
 
     /// Unlocks as Show Details does, puts the files back and makes the next request go on there.
@@ -234,6 +278,10 @@ private struct ActivityHost: View {
         // The row says that it is sealing.
         guard !services.journal.isTurning else { return }
         let busy = "Continue when the running request is done."
+        guard !services.journal.entries.contains(where: { $0.origin == .outside && $0.session == id }) else {
+            message = "That conversation began outside skymac. Your requests are kept apart from it."
+            return
+        }
         guard !services.isBusy() else {
             message = busy
             return

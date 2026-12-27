@@ -19,6 +19,9 @@ struct NowPage: View {
     var pause: (TimeInterval?) -> Void = { _ in }
     var record: () -> Void = {}
     var timeline: () -> Void = {}
+    /// A Stop holds back what comes from outside skymac.
+    var isHeld = false
+    var letGoOn: () -> Void = {}
 
     var body: some View {
         PageScroll("Now") {
@@ -27,6 +30,13 @@ struct NowPage: View {
                 Text(state.sentence).font(.title3).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
                 if state.canStop { Button("Stop", action: stop) }
+            }
+            if isHeld {
+                HStack(spacing: 12) {
+                    Text("Since the Stop, Claude Code and the command line wait for you.").fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 12)
+                    Button("Let it go on", action: letGoOn)
+                }
             }
             if !needs.isEmpty {
                 PageSection(title: "Needs you") {

@@ -143,7 +143,7 @@ private func approval(_ answer: Journal.Entry.Approval.Answer) -> Journal.Entry.
         #expect(Need.needs(Need.Facts()).isEmpty)
         var facts = Need.Facts(
             historyFailed: true, hasAccessibility: false, hasScreenRecording: false, hasMicrophone: false, hasInputMonitoring: false,
-            recordsClicks: true, hasClaude: false, recordingInterrupted: true, recordingEnded: true, storageFull: true, textStopped: true,
+            recordsClicks: true, hasClaude: false, recordingInterrupted: true, recordingEnded: true, storageFull: true, textStopped: true, outsideWaits: true,
             crashed: true, recoveryFailed: true, restartNotAllowed: true, restartOff: true, remindsOfLogin: true)
         #expect(Need.needs(facts) == Need.allCases)
         facts.recordsClicks = false
@@ -196,6 +196,7 @@ struct WindowPictureTests {
 
         let pages: [(String, AnyView)] = [
             ("now-quiet", AnyView(NowPage(history: HistoryLine(recording: .off, bytes: 0)))),
+            ("now-held", AnyView(NowPage(history: HistoryLine(recording: .off, bytes: 0), isHeld: true))),
             (
                 "now-trouble",
                 AnyView(NowPage(needs: Need.allCases, today: DaySummary(entries, on: noon), history: HistoryLine(recording: .interrupted)))

@@ -46,7 +46,7 @@ extension Hands {
     func allowPicture(of app: NSRunningApplication, for request: String?) throws {
         try check(request)
         guard AXPermission.trusted else { throw HandsError.needsAccessibility }
-        if let why = Gate.offLimits(Self.context(app)) { throw HandsError.offLimits(why) }
+        if let why = offLimits(Self.context(app)) { throw HandsError.offLimits(why) }
         guard CGPreflightScreenCaptureAccess() else { throw PictureError.needsPermission }
     }
 
