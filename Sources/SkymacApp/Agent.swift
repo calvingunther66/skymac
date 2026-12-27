@@ -28,7 +28,7 @@ final class Agent {
     private let pointer = WorkPointer()
     let memory: MemoryTools
     let teacher = Teacher()
-    /// The owner's own models. Nil where there are none to ask, as in a check from a script.
+    /// The owner's own models and Apple's. Nil where there are none to ask, as in a check from a script.
     let models: Models?
     private var work: Task<Void, Never>?
     private var session: (id: String, used: Date)?
@@ -54,9 +54,10 @@ final class Agent {
     init(
         name: String = "mcp", folder: URL = Agent.support, ask: @escaping Hands.Approver = ApprovalCard.ask,
         dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude,
-        voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone, journal: Journal? = nil, models: ModelHub? = nil
+        voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone, journal: Journal? = nil, models: ModelHub? = nil,
+        apple: AppleModel? = nil
     ) throws {
-        self.models = models.map { Models($0) }
+        self.models = models.map { Models($0, apple: apple) }
         self.voice = voice
         let notes = RequestNotes(journal)
         self.notes = notes

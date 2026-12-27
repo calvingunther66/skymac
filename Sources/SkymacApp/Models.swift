@@ -3,7 +3,7 @@ import SkymacControl
 import SkymacCore
 import SkymacModel
 
-/// What the owner's own models are shown and asked, beside the rules and Claude. A model never acts: what it picks goes to `Hands`
+/// What the models on this side are shown and asked, the owner's own and Apple's, beside the rules and Claude. A model never acts: what it picks goes to `Hands`
 /// like any step, and everything that is sent to one is made here, from a `Reading` that `Hands` gave out.
 @MainActor
 final class Models {
@@ -20,7 +20,12 @@ final class Models {
     /// Those that had a session open while the screen history was read. For as long as skymac runs, since it cannot know what they remember.
     private var sawHistory: Set<String> = []
 
-    init(_ hub: ModelHub) { self.hub = hub }
+    /// Nil where it is not to be asked, as in most tests.
+    private let apple: AppleModel?
+    /// The question that Apple's model has.
+    private var appleAsked: Task<ModelAnswer, Never>?
+
+    init(_ hub: ModelHub, apple: AppleModel? = nil) { (self.hub, self.apple) = (hub, apple) }
 
     // MARK: What is sent
 
@@ -51,16 +56,37 @@ final class Models {
 
     // MARK: Choose
 
-    /// What the model that is set to Use takes to be meant. Nil if there is none, or no answer: then the request is Claude's.
-    func pick(_ goal: String, in reading: Reading, app: String, _ hands: Hands) async -> (model: String, control: Reading.Control)? {
+    /// What a model takes to be meant: the one of theirs that is set to Use, or else Apple's. Nil if there is none, or no answer: then
+    /// the request is Claude's. `model` is nil for Apple's. `named` is what they called the control, and `kind` whether they called it a button or a link.
+    func pick(_ goal: String, named: String? = nil, _ kind: QuickRequest.Kind? = nil, in reading: Reading, app: String, _ hands: Hands) async -> (model: String?, control: Reading.Control)? {
         // With more controls than a screen holds, the one that was meant could be among those left out.
-        guard reading.isWhole, reading.controls.count(where: { $0.line != nil }) <= Self.mostElements, let id = hub.model(using: .choose), let screen = Self.screen(reading, app: app, options: true), screen.options?.isEmpty == false
+        guard reading.isWhole, reading.controls.count(where: { $0.line != nil }) <= Self.mostElements, let screen = Self.screen(reading, app: app, options: true),
+            screen.options?.isEmpty == false
         else { return nil }
-        guard case .pick(let element) = await ask(id, goal, screen, hands), let control = reading.controls.first(where: { $0.id == element && $0.isPressable })
-        else { return nil }
+        let id: String?
+        let answer: ModelAnswer
+        // Theirs comes first, also while it is not connected.
+        if hub.models().contains(where: { $0.settings[.choose] == .use }) {
+            guard let own = hub.model(using: .choose) else { return nil }
+            (id, answer) = (own, await ask(own, goal, screen, hands))
+        } else {
+            // Which of two with the name they said is Claude's to tell: Apple's model is poor at it.
+            guard let apple, apple.isWanted, let named else { return nil }
+            // The rules take a last word "link" or "button" for the kind, and it can be part of the name, as in "Copy Link".
+            let said = [named] + (kind.map { ["\(named) \($0)"] } ?? [])
+            guard !said.contains(where: { Hands.isName($0, in: reading) }) else { return nil }
+            (id, answer) = (nil, await ask(apple, goal, screen))
+        }
+        guard case .pick(let element) = answer, let control = reading.controls.first(where: { $0.id == element && $0.isPressable }) else { return nil }
         // Its steps are judged as those of a brain that has read the history.
-        if sawHistory.contains(id) { hands.knowsHistory = true }
+        if let id, sawHistory.contains(id) { hands.knowsHistory = true }
         return (id, control)
+    }
+
+    private func ask(_ apple: AppleModel, _ goal: String, _ screen: ModelScreen) async -> ModelAnswer {
+        let task = Task { [chooser = apple.chooser] in await chooser.choose(goal: goal, screen: screen) }
+        appleAsked = task
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     /// Asks beside a press that a rule found. Nothing waits for the answer, and nothing is done with it but to compare.
@@ -165,6 +191,7 @@ final class Models {
     func halt(_ reason: ModelHub.CloseReason) {
         // First, so that each close says why. No answer is read before this returns.
         hub.closeSessions(reason)
+        appleAsked?.cancel()
         shadows.values.forEach { $0.cancel() }
         (plans, goal) = ([], nil)
     }

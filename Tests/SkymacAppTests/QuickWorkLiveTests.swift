@@ -81,8 +81,51 @@ struct QuickWorkLiveTests {
         #expect(fixture.printed.components(separatedBy: "Pressed count-button").count == 2)
     }
 
-    private func stage(models: ModelHub? = nil) throws -> Stage {
-        let stage = try Stage(models: models)
+    /// The same with Apple's model, pretended. A No stays, and one that has no answer or is stopped presses nothing.
+    @Test func whatApplePicksIsAlwaysAskedAbout() async throws {
+        let name = "sk-\(UUID().uuidString.prefix(8))"
+        let folder = FileManager.default.temporaryDirectory.appending(path: name)
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let hub = ModelHub(folder: folder)
+        defer {
+            hub.stop()
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let chooser = AppleChooser(problem: { nil }) { goal, screen in
+            if goal.contains("slow ") { try await Task.sleep(for: .seconds(20)) }
+            return goal.contains("counting") ? screen.elements.first { $0.name == "Count" }?.id : "none"
+        }
+        let apple = AppleModel(defaults: defaults, chooser: chooser) { false }
+        apple.use = .use
+        let (stage, fixture) = (try stage(models: hub, apple: apple), try await TestApp())
+        let app = try fixture.app
+        for isAllowed in [false, true] {
+            stage.agent.ask("Press the counting button", front: app)
+            try await stage.until { !stage.cards.isEmpty }
+            let card = stage.cards.removeFirst()
+            #expect(card.question.who == "Apple's model on this Mac" && card.question.why == "no rule could tell which control you meant")
+            #expect(!fixture.printed.contains("count-button"))
+            card.answer.resume(returning: isAllowed)
+            try await stage.until { stage.agent.current == nil }
+        }
+        #expect(stage.ending?.how == .done(isSilent: true, says: "Pressed what Apple's model picked in SkymacFixture."))
+        try await stage.until { fixture.printed.contains("Pressed count-button") }
+        #expect(stage.brain.ids.isEmpty)
+
+        stage.agent.ask("Press the slow counting button", front: app)
+        try await Task.sleep(for: .milliseconds(700))
+        stage.agent.stop()
+        try await stage.until { stage.agent.current == nil }
+        #expect(stage.ending?.how == .stopped && stage.cards.isEmpty && stage.brain.ids.isEmpty)
+
+        stage.agent.ask("Press the dancing button", front: app)
+        try await stage.until { stage.brain.requests.last?.hasSuffix("Press the dancing button") == true }
+        #expect(stage.cards.isEmpty && fixture.printed.components(separatedBy: "Pressed count-button").count == 2)
+    }
+
+    private func stage(models: ModelHub? = nil, apple: AppleModel? = nil) throws -> Stage {
+        let stage = try Stage(models: models, apple: apple)
         stage.agent.hands.words = WordReader { _ in [] }
         stage.agent.hands.mayPhotograph = { _, _ in }
         stage.agent.hands.photograph = { _, _, _ in throw PictureError.noWindow }

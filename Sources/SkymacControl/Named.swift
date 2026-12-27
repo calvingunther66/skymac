@@ -24,6 +24,11 @@ extension Hands {
         return (Self.only(name, kind, in: reading), reading)
     }
 
+    /// Whether any control has exactly this name, whatever it is and whether or not it can be pressed.
+    public static func isName(_ name: String, in reading: Reading) -> Bool {
+        reading.controls.contains { $0.names.contains { flat($0) == flat(name) } }
+    }
+
     /// Whether that control is still as it was: the same role and names, moved by a point at most.
     static func isSame(_ seen: Reading.Control, in now: Reading) -> Bool {
         guard let control = now.controls.first(where: { $0.id == seen.id }) else { return false }

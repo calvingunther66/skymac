@@ -223,6 +223,7 @@ struct WindowPictureTests {
             ("skills", AnyView(SkillsPage(skills: [skill], uses: SkillUse.uses(entries)))),
             ("settings-models", AnyView(ModelsPage(models: Self.models, tallies: ["mine": [.choose: Tally(same: 29, of: 34), .plan: Tally(same: 4, of: 11)]]))),
             ("settings-models-empty", AnyView(ModelsPage(models: []))),
+            ("settings-models-no-apple", AnyView(ModelsPage(models: [], appleUse: .use, appleProblem: .intelligenceOff))),
         ]
         for (name, page) in pages {
             for width in [760.0, 1040] {

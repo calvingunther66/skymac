@@ -4,12 +4,15 @@ import SkymacLook
 import SkymacModel
 import SwiftUI
 
-// Who plans and does the work, and the owner's own models. Only this page adds, lets in and sets them: there is no tool, intent or
+// Who plans and does the work, Apple's model and the owner's own. Only this page adds, lets in and sets them: there is no tool, intent or
 // address for it, and skymac's window is off limits to every brain.
 
 struct ModelsHost: View {
     let hub: ModelHub
+    var apple: AppleModel?
     var target: String?
+    @State private var appleUse = AppleModel.Use.offline
+    @State private var appleProblem: AppleChooser.Problem?
     @State private var models: [ModelHub.Info] = []
     @State private var tallies: [String: [ModelJob: Tally]] = [:]
     @State private var problem: String?
@@ -17,6 +20,11 @@ struct ModelsHost: View {
     var body: some View {
         ModelsPage(
             models: models, tallies: tallies, problem: problem, target: target,
+            appleUse: appleUse, appleProblem: appleProblem,
+            setApple: { use in
+                apple?.use = use
+                appleUse = apple?.use ?? use
+            },
             add: { id in attempt { try hub.add(id) } },
             agree: { id, card in attempt { try hub.agree(id, to: card) } },
             set: { setting, job, id in attempt { try hub.set(setting, for: job, of: id) } },
@@ -25,6 +33,8 @@ struct ModelsHost: View {
         .task {
             while !Task.isCancelled {
                 models = hub.models()
+                // Read while the page is open: it can change in System Settings, and by Reset All.
+                if let apple { (appleUse, appleProblem) = (apple.use, apple.chooser.problem()) }
                 // The first time, and after the file starts anew, this reads it. Not on the main thread.
                 tallies = await Task.detached { [hub] in hub.comparisons() }.value
                 try? await Task.sleep(for: .seconds(1))
@@ -64,6 +74,10 @@ struct ModelsPage: View {
     var tallies: [String: [ModelJob: Tally]] = [:]
     var problem: String?
     var target: String?
+    var appleUse = AppleModel.Use.offline
+    /// Why this Mac has no model of Apple's to ask. Nil if it has one.
+    var appleProblem: AppleChooser.Problem?
+    var setApple: (AppleModel.Use) -> Void = { _ in }
     var add: (String) -> Bool = { _ in true }
     var agree: (String, ModelCard) -> Void = { _, _ in }
     var set: (JobSetting, ModelJob, String) -> Void = { _, _, _ in }
@@ -77,6 +91,18 @@ struct ModelsPage: View {
                 Text("It plans and does the work.").fixedSize(horizontal: false, vertical: true)
             }
             .id("models.claude")
+            PageSection(title: "Apple's model") {
+                SettingNote("macOS has a model of its own. It can say which control you mean when no rule can tell. It runs on this Mac and nothing leaves it. skymac asks you before it presses.")
+                SettingRow("When to ask it") {
+                    Picker("When to ask it", selection: Binding(get: { appleUse }, set: { setApple($0) })) {
+                        ForEach(AppleModel.Use.allCases, id: \.self) { Text(Self.title($0)).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.segmented).accessibilityLabel("When to ask Apple's model")
+                }
+                if let appleProblem { Label(Self.words(appleProblem), systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
+                SettingNote("Claude gets the request if something on the screen already has exactly the name you said, or the model has no answer. Your own model, set to Use, is asked instead.")
+            }
+            .id("models.apple")
             PageSection(title: "Your own model") {
                 SettingNote("A program of your own can say which control you mean when no rule can tell. skymac then asks you before it presses.")
                 ForEach(models) { model in
@@ -165,6 +191,22 @@ struct ModelsPage: View {
     }
 
     // MARK: Words
+
+    static func title(_ use: AppleModel.Use) -> String {
+        switch use {
+        case .off: "Off"
+        case .offline: "Only without internet"
+        case .use: "Use"
+        }
+    }
+
+    static func words(_ problem: AppleChooser.Problem) -> String {
+        switch problem {
+        case .intelligenceOff: "It is not asked: Apple Intelligence is off."
+        case .cannotRun: "It is not asked: this Mac cannot run it."
+        case .notReady: "It is not asked: it is not ready yet."
+        }
+    }
 
     /// The path is quoted for the shell. It never holds the key.
     static func command(_ file: URL) -> String {

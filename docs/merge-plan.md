@@ -153,7 +153,7 @@ skymac/
     SkymacControl/    broker, approvals, takeover; wraps FreefallClient
     SkymacSenses/     element store, OCR, speech; wraps Skyfall modules
     SkymacMemory/     screen history for Claude, demonstrations, skills; only reads
-    SkymacModel/      your own model: messages, choices and the local socket. Later Apple's model, Gemma, iPhone
+    SkymacModel/      your own model: messages, choices and the local socket. Apple's model. Later Gemma, iPhone
     SkymacMCP/        server for Claude; connect and disconnect
     SkymacApp/        voice panel, cards, pointer, setup, settings
   Recorder/           records the screen and shows it: capture, text, storage, search, windows
@@ -421,6 +421,9 @@ appears in the bench beside Claude.
 Uses the contract and the bench from stage 6. Apple's on-device model first, since macOS brings it, then Gemma over the
 iPhone link, then Gemma on the Mac. Apple's model gives an answer without a probability, which the contract
 [allows for](models.md#answers-without-a-probability).
+*Built:* the first part, Apple's model for `choose`: asked without internet, or when set to Use, and you are always asked before the press
+([how it works](models.md#apples-on-device-model)). It runs the bench with `skymac-bench`: 21 of 26. *Not built:* Gemma on the iPhone and on the Mac.
+*Not tried yet:* Apple's model with the app in daily use, and with the network off. Memory use was not measured.
 **Done when** the same tasks run on Claude, Apple's model, iPhone and Mac with success, time and memory recorded, and
 the Mac stays responsive while Claude Code runs.
 
