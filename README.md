@@ -87,6 +87,8 @@ as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` p
 With Bluetooth headphones, skymac listens with the Mac's own microphone and answers through its own speakers, so
 AirPods can stay with the phone.
 The shortcut is ⌥⇧Space, or ⌃⇧Space while DeskDive is installed, since DeskDive uses the first.
+Opening skymac or clicking it in the Dock shows its window. It only listens after the shortcut, **Talk to Claude** in the menu bar or the
+Shortcuts action of that name.
 
 ## Memory and skills
 
