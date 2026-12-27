@@ -32,7 +32,7 @@ jobs:
       # SKYMAC_LIVE_TEST, SKYMAC_SPEECH_TEST and SKYMAC_CLAUDE_TEST stay unset, so the tests behind them are skipped.
       # LEFT_OUT are tests that a virtual Mac cannot pass. They run on a real one, with scripts/test.sh before each pull request.
       - name: Test
-        shell: bash # with pipefail, so that tee does not hide a failure
+        shell: bash
         env:
           LEFT_OUT: >-
             HEVCEncoderTests/testHardwareAccelerationAvailability
@@ -55,7 +55,7 @@ jobs:
             echo '### Left out here, in test.yml'
             printf -- '- %s\n' $LEFT_OUT
           } >> "$GITHUB_STEP_SUMMARY"
-          scripts/test.sh "${skip[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
+          scripts/test-twice.sh "${skip[@]}"
       - name: List what else was skipped
         if: always()
         run: |
