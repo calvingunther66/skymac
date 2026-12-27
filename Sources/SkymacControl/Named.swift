@@ -14,9 +14,21 @@ extension Hands {
     /// The one enabled control in view with exactly this name, in the window in front. Nil if there is none, if there are two, or if
     /// there could be another one that was not read.
     public func control(named name: String, _ kind: QuickRequest.Kind?, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> String? {
+        try await find(named: name, kind, in: app, for: request).id
+    }
+
+    /// The same, with what was read to find it.
+    public func find(named name: String, _ kind: QuickRequest.Kind?, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> (id: String?, reading: Reading) {
         let reading = try await read(app, limit: 1300, for: request, quickly: true)
         try check(request)
-        return Self.only(name, kind, in: reading)
+        return (Self.only(name, kind, in: reading), reading)
+    }
+
+    /// Whether that control is still as it was: the same role and names, moved by a point at most.
+    static func isSame(_ seen: Reading.Control, in now: Reading) -> Bool {
+        guard let control = now.controls.first(where: { $0.id == seen.id }) else { return false }
+        let moved = [control.frame.minX - seen.frame.minX, control.frame.minY - seen.frame.minY, control.frame.width - seen.frame.width, control.frame.height - seen.frame.height]
+        return control.role == seen.role && control.names == seen.names && control.isEnabled && moved.allSatisfy { abs($0) <= 1 }
     }
 
     /// The item in the app's menus with this key and Command alone. A web page can take the keys for itself, but not the menu.
@@ -43,7 +55,7 @@ extension Hands {
     }
 
     static func only(_ name: String, _ kind: QuickRequest.Kind?, in reading: Reading) -> String? {
-        guard !reading.isCut, !reading.isLate, !reading.isPageMissing, !reading.hasUnread else { return nil }
+        guard reading.isWhole else { return nil }
         return only(name, kind, among: reading.controls)
     }
 

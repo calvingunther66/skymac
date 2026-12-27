@@ -28,6 +28,8 @@ public struct Question: Equatable, Sendable {
     public let drawn: Drawing?
     /// Who wants to do it: skymac itself, for a request that needed no model.
     public var who = "Claude"
+    /// The owner's own model, if it is the one that wants it.
+    public var model: String?
 
     public struct Drawing: Equatable, Sendable {
         /// On one line and short.
@@ -44,6 +46,24 @@ public struct Question: Equatable, Sendable {
 
     public init(app: String, what: String, why: String, detail: String? = nil, drawn: Drawing? = nil) {
         (self.app, self.what, self.why, self.detail, self.drawn) = (app, what, why, detail, drawn)
+    }
+}
+
+/// A reason to ask that the gate cannot know: no rule could confirm what a model of the owner's picked.
+public struct Doubt: Equatable, Sendable {
+    public let why: String
+    /// Who wants to take the step, for the card and the log.
+    public let who: String
+
+    public init(why: String, who: String) { (self.why, self.who) = (why, who) }
+
+    /// It can only add a question: what is allowed is asked about, a question gets both reasons, and what is denied stays so.
+    func added(to verdict: Verdict) -> Verdict {
+        switch verdict {
+        case .allow: .ask(why)
+        case .ask(let other): .ask("\(other), and \(why)")
+        case .deny: verdict
+        }
     }
 }
 
@@ -394,11 +414,20 @@ public final class Hands {
     }
 
     /// `request`: the id from `begin`. Only the request that is running now gets anything done.
-    public func run(_ step: Step, in app: NSRunningApplication?, for request: String?) async -> StepResult {
-        do { return try await attempt(step, in: app, for: request) } catch { return .failed(error.localizedDescription) }
+    /// `doubt`: a reason to ask, whatever the gate says. A wait has nothing to ask about.
+    /// `seen`: the control of a `.press` as it was shown to whoever picked it. It has to be so still.
+    public func run(_ step: Step, in app: NSRunningApplication?, for request: String?, doubt: Doubt? = nil, seen: Reading.Control? = nil) async -> StepResult {
+        do { return try await attempt(step, in: app, for: request, doubt: doubt, seen: seen) } catch { return .failed(error.localizedDescription) }
     }
 
-    private func attempt(_ step: Step, in app: NSRunningApplication?, for request: String?) async throws(HandsError) -> StepResult {
+    /// Reads the window anew, as for a rule.
+    private func isStill(_ seen: Reading.Control, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
+        let now = try await read(app, limit: 1300, for: request, quickly: true)
+        try check(request)
+        return Self.isSame(seen, in: now)
+    }
+
+    private func attempt(_ step: Step, in app: NSRunningApplication?, for request: String?, doubt: Doubt?, seen: Reading.Control?) async throws(HandsError) -> StepResult {
         try check(request)
         if case .wait(let seconds) = step {
             let end = ContinuousClock.now + .seconds(min(max(seconds, 0), 10))
@@ -410,7 +439,7 @@ public final class Hands {
         }
         guard AXPermission.trusted else { throw .needsAccessibility }
         listen()
-        if case .open(let what, let show) = step { return try await open(what, show: show, for: request) }
+        if case .open(let what, let show) = step { return try await open(what, show: show, doubt: doubt, for: request) }
         guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
 
         // In a page that sleeps, nothing says what has the cursor or what is at a place.
@@ -419,13 +448,14 @@ public final class Hands {
             case .keys, .click, .type(_, nil, _): try await !hasPage(app, for: request)
             default: false
             }
+        if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
         let resolved = try await resolve(step, in: app, isBlind: isBlind, for: request)
         try check(request)
         let context = Self.context(app)
         // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
         var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
         var wasAsked = false
-        let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, drawn: drawn?.text, for: request) { [self] in
+        let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, drawn: drawn?.text, doubt: doubt, for: request) { [self] in
             wasAsked = true
             guard let spot = resolved.spot else { return nil }
             if resolved.action == .press || drawn != nil, !Gate.hasName(resolved.target) { drawn = await read(spot, in: app, for: request) }
@@ -454,6 +484,7 @@ public final class Hands {
         }
 
         // The person took time to answer, or typed: it must still be the same thing.
+        if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
         let now = try await resolve(step, in: app, isBlind: isBlind, for: request)
         guard now.target == resolved.target, now.says == resolved.says else {
             return .failed("what is there has changed. Look again.")
@@ -470,22 +501,28 @@ public final class Hands {
     }
 
     /// Nil when it may go ahead. `drawn`: see `Gate.judge`. `look` is only called if the person is asked, and says what to show them of the picture.
-    private func permit(
-        _ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, drawn: String? = nil, for request: String?,
+    func permit(
+        _ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, drawn: String? = nil, doubt: Doubt? = nil, for request: String?,
         look: @MainActor () async -> Question.Drawing? = { nil }
     ) async throws(HandsError) -> StepResult? {
-        switch Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory, drawn: drawn) {
+        var verdict = Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory, drawn: drawn)
+        if let doubt { verdict = doubt.added(to: verdict) }
+        // The log names a model that wanted the step.
+        let by = doubt.map { ", wanted by \($0.who)" } ?? ""
+        switch verdict {
         case .allow: return nil
         case .deny(let why):
-            log.write(app: app.name, step: says, verdict: "denied", detail: why)
+            log.write(app: app.name, step: says, verdict: "denied", detail: why + by)
             refuse(action, app, why, for: request)
             return .failed("not allowed: \(why). Do not try another way.")
         case .ask(let why):
             let shown = await look()
             // The request can end while the picture is read.
             try check(request)
-            let yes = await approve(Question(app: app.name, what: says, why: why, drawn: shown))
-            log.write(app: app.name, step: says, verdict: yes ? "approved" : "declined", detail: why)
+            var question = Question(app: app.name, what: says, why: why, drawn: shown)
+            question.model = doubt?.who
+            let yes = await approve(question)
+            log.write(app: app.name, step: says, verdict: yes ? "approved" : "declined", detail: why + by)
             // A yes is for the request that asked, and does not outlive it.
             try check(request)
             return yes ? nil : .failed("the person did not approve: \(says). Do not try another way. Tell them what is left.")
@@ -777,9 +814,9 @@ public final class Hands {
 
     // MARK: Opening
 
-    private func open(_ what: String, show: Bool, for request: String?) async throws(HandsError) -> StepResult {
+    private func open(_ what: String, show: Bool, doubt: Doubt?, for request: String?) async throws(HandsError) -> StepResult {
         let context = AppContext(name: what, bundleID: nil)
-        if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", for: request) { return refusal }
+        if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", doubt: doubt, for: request) { return refusal }
         executor.targetApp = nil
         // An app that is off limits stays so under any name.
         if let app = app(named: what), let why = Gate.offLimits(Self.context(app)) {

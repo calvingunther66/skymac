@@ -174,6 +174,9 @@ public enum Gate {
 
     // MARK: Typing
 
+    /// Whether a control with these names holds a secret, by the words that typing is judged by.
+    public static func namesSecret(_ names: [String]) -> Bool { names.contains { Words($0).namesSecret } }
+
     private static func type(_ text: String, _ target: ActionTarget?, _ app: AppContext) -> Verdict {
         if deniedText.contains(where: { text.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }) {
             return .deny("that text can damage this Mac when it runs")
@@ -181,7 +184,7 @@ public enum Gate {
         guard let target else { return .deny("skymac cannot tell where the text would go") }
         if target.isSecure { return .deny("password fields are for the person") }
         if isTerminal(app) { return .ask("it types into a terminal") }
-        if target.names.contains(where: { Words($0).namesSecret }) {
+        if namesSecret(target.names) {
             return .ask("the field asks for payment or sign-in details")
         }
         if text.contains(where: \.isNewline), target.role != "AXTextArea" || target.isInWebPage || isMessaging(app) {

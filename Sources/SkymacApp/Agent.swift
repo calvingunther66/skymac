@@ -4,6 +4,7 @@ import SkymacControl
 import SkymacCore
 import SkymacMCP
 import SkymacMemory
+import SkymacModel
 
 /// Takes a request, lets a brain work on it in the background, and speaks the answer. What a rule understands
 /// is done on this Mac instead, without a brain.
@@ -27,6 +28,8 @@ final class Agent {
     private let pointer = WorkPointer()
     let memory: MemoryTools
     let teacher = Teacher()
+    /// The owner's own models. Nil where there are none to ask, as in a check from a script.
+    let models: Models?
     private var work: Task<Void, Never>?
     private var session: (id: String, used: Date)?
     /// When Claude ended with a question. What comes next is the answer to it.
@@ -51,8 +54,9 @@ final class Agent {
     init(
         name: String = "mcp", folder: URL = Agent.support, ask: @escaping Hands.Approver = ApprovalCard.ask,
         dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude,
-        voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone, journal: Journal? = nil
+        voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone, journal: Journal? = nil, models: ModelHub? = nil
     ) throws {
+        self.models = models.map { Models($0) }
         self.voice = voice
         let notes = RequestNotes(journal)
         self.notes = notes
@@ -61,7 +65,7 @@ final class Agent {
             questions.open += 1
             defer { questions.open -= 1 }
             var question = question
-            question.who = questions.who
+            question.who = question.model ?? questions.who
             voice.say("I need your OK to \(question.what).")
             let card = notes.asking(question, isSecond: questions.open > 1)
             let yes = await ask(question)
@@ -112,7 +116,11 @@ final class Agent {
             self?.conversation.heard(id, speech)
         }
         hands.onAim = { [pointer] in await pointer.aim(at: $0, $1, of: $2) }
-        memory.onHistory = { [hands] in hands.knowsHistory = true }
+        (tools.models, quick.models) = (self.models, self.models)
+        memory.onHistory = { [hands, weak self] in
+            hands.knowsHistory = true
+            self?.models?.historyWasRead()
+        }
         teacher.onChange = { [weak self] in self?.onChange() }
     }
 
@@ -188,7 +196,7 @@ final class Agent {
         if rule.flatMap({ QuickRules.answer($0) }) == nil { voice.chime() }
         work = Task {
             if let rule, hands.request == id {
-                let outcome = await quick.run(rule, in: front, for: id)
+                let outcome = await quick.run(rule, said: request, in: front, for: id)
                 guard hands.request == id else { return }
                 if let outcome { return finish(request, id, outcome) }
                 // There was nothing to act on, and nothing was done: as if there were no rule.
@@ -196,6 +204,7 @@ final class Agent {
                 begin(request, id, on: brain.place)
             }
             asked = nil
+            models?.began(request)
             let text: String
             let ending: Island.Ending
             do {
@@ -212,6 +221,7 @@ final class Agent {
             }
             guard hands.request == id else { return }
             notes.end(RequestNotes.ending(ending))
+            models?.done()
             end()
             current = nil
             if case .done = ending, text.contains("?") { asked = .now }
@@ -318,6 +328,7 @@ final class Agent {
     private func halt(_ ending: Journal.Entry.Ending = .replaced) {
         // Before its card goes, so that the card counts as taken away.
         notes.end(ending)
+        models?.halt(ending == .stopped ? .stopped : .cancelled)
         end()
         work?.cancel()
         work = nil

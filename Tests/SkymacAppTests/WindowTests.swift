@@ -4,6 +4,7 @@ import SwiftUI
 import Testing
 
 @testable import SkymacApp
+@testable import SkymacModel
 @testable import SkymacControl
 @testable import SkymacMemory
 
@@ -33,7 +34,7 @@ private func approval(_ answer: Journal.Entry.Approval.Answer) -> Journal.Entry.
     @Test func theIdsStay() {
         #expect(
             WindowPage.allCases.map(\.id) == [
-                "now", "activity", "skills", "history", "health", "voice", "claude", "safety", "permissions", "recording", "privacy", "storage",
+                "now", "activity", "skills", "history", "health", "voice", "claude", "models", "safety", "permissions", "recording", "privacy", "storage",
                 "power", "tags", "ai", "general", "advanced",
             ])
         #expect(WindowPage.main + WindowPage.settings == WindowPage.allCases)
@@ -220,6 +221,8 @@ struct WindowPictureTests {
             ("activity-sealing", AnyView(ActivityPage(entries: entries, access: sealing, now: noon, open: .constant([first.id])))),
             ("settings-permissions", AnyView(PermissionRows(granted: [.microphone, .screenRecording]))),
             ("skills", AnyView(SkillsPage(skills: [skill], uses: SkillUse.uses(entries)))),
+            ("settings-models", AnyView(ModelsPage(models: Self.models, tallies: ["mine": [.choose: Tally(same: 29, of: 34), .plan: Tally(same: 4, of: 11)]]))),
+            ("settings-models-empty", AnyView(ModelsPage(models: []))),
         ]
         for (name, page) in pages {
             for width in [760.0, 1040] {
@@ -230,6 +233,20 @@ struct WindowPictureTests {
             }
         }
     }
+
+    /// Made up: one that is in, one that wants in, and one that was just added.
+    private static let models: [ModelHub.Info] = {
+        func file(_ id: String) -> URL { URL(filePath: "/Users/me/Library/Application Support/io.github.calvingunther66.skymac/models/\(id).json") }
+        return [
+            ModelHub.Info(
+                id: "mine", state: .connected, card: ModelCard(id: "mine", jobs: [.choose, .plan, .control], senses: [.elements]),
+                settings: [.choose: .use, .plan: .compare], file: file("mine")),
+            ModelHub.Info(
+                id: "remote", state: .wantsIn, card: ModelCard(id: "remote", jobs: [.choose, .ground], senses: [.elements, .image], place: .hosted), settings: [:],
+                file: file("remote")),
+            ModelHub.Info(id: "new-one", state: .neverConnected, card: nil, settings: [:], file: file("new-one")),
+        ]
+    }()
 
     /// The whole window with its sidebar, at its usual size and its smallest. It is never put on the screen.
     @Test func drawsTheWindow() async throws {

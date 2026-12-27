@@ -18,19 +18,35 @@ public struct Reading: Sendable {
     var hasUnread = false
     var hasWindow = false
     var hasPage = false
-    var controls: [Control] = []
+    public internal(set) var controls: [Control] = []
+    /// The window in front, in global points, and its title.
+    public internal(set) var window = CGRect.zero
+    public internal(set) var title = ""
 
-    /// What a picture of the window may say more about.
-    struct Control: Sendable {
-        let id: String
+    /// Nothing of it was left out, so that it can be trusted to show every control there is.
+    public var isWhole: Bool { !isCut && !isLate && !isPageMissing && !hasUnread }
+
+    /// A control as it was read.
+    public struct Control: Sendable {
+        public let id: String
         /// Where it is in `lines`.
-        let line: Int?
-        let role: String
-        let isActionable: Bool
-        let names: [String]
-        let value: String?
-        let frame: CGRect
-        var isEnabled = true
+        public let line: Int?
+        public let role: String
+        public let isActionable: Bool
+        public let names: [String]
+        /// Never of a password field.
+        public let value: String?
+        public let frame: CGRect
+        public var isEnabled = true
+        /// "sheet", "menu" and so on, if it lies on top.
+        public var layer: String?
+        /// Enabled, and a press fits it.
+        public var isPressable: Bool { isActionable && isEnabled && AXNode.pressRoles.contains(role) }
+        /// The role in words, as `lines` has it.
+        public var kind: String {
+            let kind = role.replacingOccurrences(of: "AX", with: "").lowercased()
+            return kind == "securetextfield" ? "password field" : kind
+        }
         /// It is in the list, takes a press, and its line does not say what it is. A value such as "Red" does, and the 1 of a checkbox does not.
         var isUnnamed: Bool { names.isEmpty && line != nil && AXNode.pressRoles.contains(role) && value?.contains(where: \.isLetter) != true }
     }
@@ -121,12 +137,12 @@ final class ScreenReader {
             let (frame, words) = (entry.snapshot.frame, Self.words(item))
             controls.append(Reading.Control(
                 id: id, line: line == nil ? nil : lines.count - 1, role: entry.info.role, isActionable: entry.actionable, names: words?.names ?? [], value: words?.value,
-                frame: CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]), isEnabled: entry.snapshot.enabled))
+                frame: CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3]), isEnabled: entry.snapshot.enabled, layer: entry.info.layer))
         }
         latest = (app.processIdentifier, controls)
         return Reading(
             lines: lines, isCut: result.isCut, hasHidden: result.hasHidden, isLate: result.isLate, hasUnread: result.hasUnread, hasWindow: result.hasWindow, hasPage: result.hasPage,
-            controls: controls)
+            controls: controls, window: result.window, title: result.title)
     }
 
     /// The names and values that `read` would show, and the titles of the windows, without ids and kinds of control.

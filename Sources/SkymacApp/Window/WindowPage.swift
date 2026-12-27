@@ -3,7 +3,7 @@ import Recorder
 /// The pages of skymac's window. The raw values are their ids and do not change.
 enum WindowPage: String, CaseIterable, Identifiable, Sendable {
     case now, activity, skills, history, health
-    case voice, claude, safety, permissions, recording, privacy, storage, power, tags, ai, general, advanced
+    case voice, claude, models, safety, permissions, recording, privacy, storage, power, tags, ai, general, advanced
 
     var id: String { rawValue }
 
@@ -16,6 +16,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .health: "Health"
         case .voice: "Voice and Shortcuts"
         case .claude: "Claude"
+        case .models: "Models"
         case .safety: "Safety"
         case .permissions: "Permissions"
         case .recording: "Recording"
@@ -38,6 +39,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .health: "waveform.path.ecg"
         case .voice: "mic"
         case .claude: "terminal"
+        case .models: "cpu"
         case .safety: "hand.raised"
         case .permissions: "checkmark.shield"
         case .recording: "record.circle"
@@ -52,7 +54,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
     }
 
     static let main: [WindowPage] = [.now, .activity, .skills, .history, .health]
-    static let settings: [WindowPage] = [.voice, .claude, .safety, .permissions, .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced]
+    static let settings: [WindowPage] = [.voice, .claude, .models, .safety, .permissions, .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced]
 
     var isSettings: Bool { Self.settings.contains(self) }
 
@@ -64,6 +66,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .voice:
             "keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
         case .claude: "claude code model installed let claude look in the history what it may use tools"
+        case .models: "your own model add python connect compare choose plan agree remove key claude"
         case .safety: "what asks first what is never done the card ask approve approval password gate"
         case .permissions: "microphone accessibility screen recording input monitoring allow grant permission"
         case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
@@ -98,6 +101,7 @@ enum SettingsSearch {
         (Hit(page: .voice, id: "voice.openAtLogin", label: "Open at login"), "launch at login startup start automatically"),
         (Hit(page: .claude, id: "claude.program", label: "Claude Code"), "installed model"),
         (Hit(page: .claude, id: "claude.history", label: "Let Claude look in the history"), "what it may use tools"),
+        (Hit(page: .models, id: "models.own", label: "Your own model"), "add python connect compare use"),
         (Hit(page: .safety, id: "safety.asks", label: "What asks first"), "approve"),
         (Hit(page: .safety, id: "safety.never", label: "What is never done"), "password"),
         (Hit(page: .safety, id: "safety.card", label: "The card"), "approve approval gate"),

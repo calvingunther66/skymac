@@ -3,8 +3,9 @@
 Connects a model in its own process to skymac, and scores it on invented tasks. The messages are in
 [docs/model-protocol.md](../../docs/model-protocol.md). It needs nothing but Python.
 
-**skymac's side is not built yet.** Until it is, a model runs against `pretend.py`, which has a socket and the rules for messages, but no gate and no hands. It sends only
-what the senses on the card allow.
+**With skymac.** Add the model in Settings → Models, start it with `SKYMAC_MODEL` set to the file named there, and agree to its card. skymac asks it for `choose`
+and `plan`, with the sense `elements`: [what this version does](../../docs/model-protocol.md#what-skymac-does-in-this-version). Start it again after you agree, since
+it does not connect again by itself. The card's `id` must be the name you added. The example takes it from the file. Without skymac, a model runs against `pretend.py`, which has a socket and the rules for messages, but no gate and no hands.
 
 ## A model
 
@@ -31,7 +32,7 @@ run(Mine())                                     # reads the file named in SKYMAC
 - `session.newer()` returns the screens that have arrived meanwhile, also in the middle of `see`. So a model that yields steps can take in frames between them.
 - An exception ends that session without an answer, and the model goes on.
 
-Two examples: `stub.py` takes over `choose` with one rule and no learning, and `follow.py` takes frames and gives pointer paths.
+Three examples: `stub.py` takes over `choose` with one rule and no learning, `follow.py` takes frames and gives pointer paths, and `claude.py` asks Claude.
 
 ## Use
 
@@ -40,10 +41,17 @@ cd ml/model-kit
 uv run model-kit bench                                             # the stub
 uv run model-kit bench --id mine --out mine.json -- python mine.py # your model, in its own process
 uv run model-kit score mine.json                                   # answers from a file, also from another brain
+uv run model-kit bench --id claude --seconds 60 -- python -m model_kit.claude    # Claude, see below
 uv run pytest
 ```
 
 The tasks and the files are described in [bench/](../../bench/README.md).
+
+## Claude on the same tasks
+
+`claude.py` is a model for `choose` that runs the installed `claude` command once for each task, with the model that skymac itself uses (`claude-haiku-5-5`). It gets no tools, no MCP
+servers, no settings and keeps no session. The goal and the words on the screen are given to it as data, and it answers in JSON. Its card says `hosted`: the screen goes to Anthropic, and the
+26 questions use your plan. Starting the command takes a while, so give it more than the 5 s of the bench, and compare its times with that in mind. Its tests use a pretended `claude`.
 
 ## Keeping Swift and Python the same
 

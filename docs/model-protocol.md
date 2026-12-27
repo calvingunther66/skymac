@@ -3,9 +3,25 @@
 How a model that runs in its own process, such as a Python program, works for skymac. [models.md](models.md#room-for-your-own-model) has the
 jobs and the reasons; this page has the messages.
 
-**Status: skymac's side is not built.** No Swift code listens on this socket yet. The model's side is, in [ml/model-kit](../ml/model-kit), with
-a pretended skymac to test against. The files in `ml/model-kit/golden/` are the exact examples: the Python tests read them now, and the Swift
-tests are to read the same ones. If this page and a golden file disagree, the page is wrong.
+**Status: the first part of skymac's side is built.** The app listens on this socket, and asks for `choose` and `plan` with the sense `elements`.
+The model's side is in [ml/model-kit](../ml/model-kit), with a pretended skymac to test against. The files in `ml/model-kit/golden/` are the exact
+examples, and both the Python and the Swift tests read them. If this page and a golden file disagree, the page is wrong.
+
+## What skymac does in this version
+
+The messages below are the whole contract. So far skymac uses this much of it:
+
+- **Settings → Models** adds a model, shows its card and takes your yes, which needs a real click. Each job is **Off** or **Compare only**, and `choose` can also be **Use**.
+  After you agree, both are Compare only. Jobs and senses that skymac does not use are shown, and not given.
+- **`choose`, Use.** When you ask to press something and no rule finds exactly one control, the model is asked. What it picks is judged by the gate, and you are **always**
+  asked before it is pressed: the card names the model. `none`, no answer in 5 s or bad output, and the request goes to Claude. A control that has changed is not pressed.
+- **`choose`, Compare only.** The model is asked beside each press that a rule finds. The press does not wait, so the question can outlast the request. Stop and a newer
+  request end it.
+- **`plan`, only Compare only.** The model gets the screens that Claude gets, in one session for the request, for up to 120 s. Nothing that it proposes is carried out:
+  each step gets the result `skipped`, with the next screen and not at once. That is compared with Claude's next step.
+- What comparing found is in `models/compared.jsonl`: the time, the model, the job, the two kinds of step, whether they were the same, and the seconds.
+  Nothing from the screen.
+- No picture, frame, pointer or path, and no other job. A `path` is never carried out.
 
 Four things always hold:
 
@@ -13,7 +29,7 @@ Four things always hold:
   the screen, judges and logs like Claude's.
 - **Nothing a model says can lower a question.** Not a probability, not a `judge` that finds a step harmless, not a `done`. A `judge` can add a question.
   That also holds for "did you mean this one?": [scores](#output) are treated like a pick.
-- **Passwords are never sent.** A password field has the role `password field`, whatever macOS calls it, a place and no value, and it is blacked out in pictures. If skymac
+- **Passwords are never sent.** A password field has the role `password field`, whatever macOS calls it, a place and no value, and it is blacked out in pictures. A field whose name says it holds a secret, such as a password that is shown, is sent without its value. If skymac
   cannot rule out that a picture shows one, it sends no picture. That is checked for each picture and each frame anew: an earlier check says nothing about this one.
 - **Nothing of an app that is off limits is sent** (`Gate.offLimits`, such as password managers): no element, window title, picture or frame. A password that a manager shows is
   ordinary text, which the rule before this one does not catch. If a window of such an app could be in the picture, no picture is sent.
@@ -80,7 +96,8 @@ Every session ends with one `close`, also after an answer, so a model has one pl
 `stopped` (the person pressed Stop), `time_limit`, `declined`, `bad_output`, `gave_up`. A model should stop working on it at once. skymac does not wait for that.
 
 **When a session closes, for whatever reason, its steps that have not begun are dropped,** and an open question about one of them is taken away, which means no. skymac looks at the session
-again after a yes and just before it acts. In `Hands` only Stop does this today, so the Swift side has to add it.
+again after a yes and just before it acts. In this version the only step that is carried out is a `choose` answer, after which the session is over, so Stop and a newer
+request are what take its question away. The rest comes with `plan` set to Use.
 
 The time limit runs from `open`, and stands still while skymac waits for the person's yes. To start with: 2 s for `route`, 5 s for `choose` and `judge`, 10 s for
 `ground`, 60 s for `answer`, 120 s for `plan` and 300 s for `control`. No answer in time means no answer: the next brain or the person is asked.
@@ -185,8 +202,8 @@ What became of each step comes with the next screen:
 After 50 steps in a row that were not `done` (a `replaced` one does not count), the session closes with `bad_output`.
 
 **The question.** If the person says no, the session closes with `declined`, so that a model cannot ask again and again. No answer, a card that was taken away and a card that could not be shown
-because another was open count as no. For this `Hands` needs a result that tells refused, declined and failed apart, which today are all `failed` with a text. The card and the log have to
-name the model that wants the step: today the card always says "Let Claude".
+because another was open count as no. The card and the log name the model that wants the step. For proposed steps `Hands` still needs a result that tells refused, declined and
+failed apart, which today are all `failed` with a text.
 
 **Screen history.** `Hands.knowsHistory`, with which the gate asks more, holds for a whole conversation, and also for the steps of a model. A model cannot clear it. Once it was set while a session of a model
 was open, it stays set for that model until skymac quits, also after a new hello, since skymac cannot know what the model remembers.
