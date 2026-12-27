@@ -253,13 +253,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Opened by a person, and not to run a shortcut, at login or after a crash.
+    /// Opened by a person, and not to run a shortcut, at login or after a crash. It shows its window and never listens by itself:
+    /// that takes the shortcut or Talk in the menu.
     func applicationOpenUntitledFile(_: NSApplication) -> Bool {
         guard !launchedAtLogin, !RecorderHost.isStartAfterCrash else { return true }
-        // The first time, say what is needed before macOS asks for it. Without
-        // Accessibility nothing can be done, so say that before listening.
+        // The first time, say what is needed before macOS asks for it. Without Accessibility nothing can be done.
         if UserDefaults.standard.bool(forKey: "sawPermissions"), Permission.accessibility.isGranted {
-            talk()
+            open(.now)
         } else {
             UserDefaults.standard.set(true, forKey: "sawPermissions")
             open(.permissions)
@@ -267,8 +267,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// A click in the Dock, or opened again. The window comes forward on the page it was on.
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        talk()
+        if let window { window.open(window.model.page, target: window.model.target) } else { wanted = .now }
         return false
     }
 
