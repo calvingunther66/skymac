@@ -1,4 +1,5 @@
 import AppKit
+import RecorderShared
 import SkymacControl
 import SkymacLook
 import SwiftUI
@@ -57,7 +58,7 @@ final class ApprovalCard {
 
     private func run() async -> Bool {
         let mouse = NSEvent.mouseLocation
-        if let area = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? .main)?.visibleFrame {
+        if let area = (NSScreen.seen.first { $0.frame.contains(mouse) } ?? .seenMain)?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: area.midX - panel.frame.width / 2, y: area.maxY - panel.frame.height - 24))
         }
         panel.orderFrontRegardless()
@@ -89,11 +90,12 @@ struct CardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Let \(question.who) \(question.what)?").font(.system(size: 17, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("In \(question.app). skymac asks because \(question.why).")
+                    Text(Self.place(question))
                         .font(.system(size: 13)).foregroundStyle(.primary.opacity(0.7))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if question.isOutOfSight { window }
             if let drawn = question.drawn {
                 // From the screen, so it stands apart from skymac's own words.
                 VStack(alignment: .leading, spacing: 4) {
@@ -119,6 +121,30 @@ struct CardView: View {
         }
         .padding(20)
         .frame(width: question.detail == nil ? 440 : 560, alignment: .leading)
+    }
+
+    static func place(_ question: Question) -> String {
+        "In \(question.app)\(question.isOutOfSight ? ", on the hidden display" : ""). skymac asks because \(question.why)."
+    }
+
+    /// As large as it is, or small enough for the card.
+    static func pictureSize(_ size: CGSize, isReading: Bool) -> CGSize {
+        let scale = min(1, 400 / size.width, (isReading ? 160 : 240) / size.height)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    /// They cannot see the window, so it is shown here.
+    @ViewBuilder private var window: some View {
+        if let picture = question.picture.flatMap({ NSImage(data: $0) }) {
+            let size = Self.pictureSize(picture.size, isReading: question.detail != nil)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Its window as it is now, with secrets covered.").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
+                Image(nsImage: picture).resizable().frame(width: size.width, height: size.height)
+                    .accessibilityLabel("Picture of the window on the hidden display")
+            }
+        } else {
+            Text("There is no picture of its window.").font(.system(size: 13))
+        }
     }
 }
 

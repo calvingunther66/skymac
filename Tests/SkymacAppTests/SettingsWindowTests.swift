@@ -41,7 +41,8 @@ import Testing
             ("claude", AnyView(ClaudePage(program: "/usr/local/bin/claude", command: Self.command).defaultAppStorage(defaults))),
             ("claude-outside", AnyView(ClaudePage(program: "/usr/local/bin/claude", letsOutside: true, command: Self.command).defaultAppStorage(defaults))),
             ("claude-outside-was-on", AnyView(ClaudePage(program: "/usr/local/bin/claude", outsideWasOn: true, command: Self.command).defaultAppStorage(defaults))),
-            ("safety", AnyView(SafetyPage())),
+            ("safety", AnyView(SafetyPage().defaultAppStorage(defaults))),
+            ("safety-experimental", AnyView(SafetyPage(target: "safety.outOfSight").defaultAppStorage(defaults))),
         ]
         for (window, width) in [(760, 545.0), (1040, 825.0)] {
             for (name, page) in pages {

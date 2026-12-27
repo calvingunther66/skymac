@@ -30,7 +30,11 @@ extension Agent {
     }
 
     /// Reset All removed the setting, so it is off.
-    func settingsWereReset() { setLetsOutside(false) }
+    func settingsWereReset() {
+        setLetsOutside(false)
+        // Its switch went with the settings.
+        hands.hidden.switchedOff()
+    }
 
     /// While it is off there is no socket.
     private func openOutside() {

@@ -118,6 +118,7 @@ public final class MCPServer {
             "wait":{"type":"number","description":"Seconds, at most 10"},
             "open":{"type":"string","description":"An installed app by name, or a web address"},
             "show":{"type":"boolean","description":"With open: bring it to the front for the person. Default true. Use false when only you need it."},
+            "hidden":{"type":"boolean","description":"With open: work in it out of sight, on a display of its own. Only Calculator or TextEdit, only if it is not running, and only if the person turned this on. If it is refused, do not open it in sight instead unless the person asks."},
             "expect":{"type":"string","description":"Short text that the step should bring on screen"},
             "gone":{"type":"string","description":"Text that should no longer be there"}}}}}}},
             {"name":"say","title":"Say something","annotations":{"readOnlyHint":true,"openWorldHint":false},"_meta":{"anthropic/alwaysLoad":true},

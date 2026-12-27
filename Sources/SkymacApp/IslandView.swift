@@ -8,6 +8,7 @@ struct IslandView: View {
     var click: () -> Void = {}
     var stop: () -> Void = {}
     var finish: () -> Void = {}
+    var bring: () -> Void = {}
 
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -33,25 +34,29 @@ struct IslandView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("skymac status")
         } else {
-            let size = island.mood == .failed ? Self.failed : sentence != nil ? Self.said : island.shape == .peek ? Self.peek : Self.pill
+            let size = island.mood == .failed ? Self.failed : sentence != nil || away != nil ? Self.said : island.shape == .peek ? Self.peek : Self.pill
             // Clear of the stepped corners.
             closed.padding(.horizontal, 12)
                 .frame(idealWidth: size.width, maxWidth: .infinity, idealHeight: size.height, maxHeight: .infinity)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("skymac")
-                .accessibilityValue([sentence ?? island.word, island.place].compactMap(\.self).joined(separator: ", "))
+                .accessibilityValue([sentence ?? away ?? island.word, island.place].compactMap(\.self).joined(separator: ", "))
                 .accessibilityHint(hint)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default, click)
                 .accessibilityActions {
                     if island.canFinish { Button("Finish watching", action: finish) }
                     if island.canStop { Button(stopLabel, action: stop) }
+                    if island.canBring { Button("Bring it here", action: bring) }
                 }
         }
     }
 
     /// What was done without Claude, once it is over.
     private var sentence: String? { island.shape == .peek ? island.says : nil }
+
+    /// While an app is worked in out of sight, the pill says so in place of its one word.
+    private var away: String? { island.shape == .pill && island.mood != .listening ? island.awayLine : nil }
 
     private var hint: String {
         if island.canFinish { return "Shows Finish and Discard" }
@@ -65,7 +70,8 @@ struct IslandView: View {
         HStack(spacing: 8) {
             cursor
             // The sentence says it.
-            if sentence == nil { word }
+            if sentence == nil, away == nil { word }
+            if let away { Text(verbatim: away).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).layoutPriority(1) }
             if island.shape == .peek {
                 Text(verbatim: (island.mood == .failed ? island.line : sentence ?? island.subject) ?? "")
                     .font(.system(size: 12)).foregroundStyle(quiet).lineLimit(1).truncationMode(.tail)
@@ -94,6 +100,15 @@ struct IslandView: View {
             }
             .buttonStyle(IslandButton())
             .frame(height: 30)
+            if let line = island.awayLine {
+                HStack(spacing: 8) {
+                    Text(verbatim: line).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    if island.canBring { Button("Bring it here", action: bring).fixedSize() }
+                }
+                .buttonStyle(IslandButton())
+            }
             if island.subject != nil || island.line != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     if let subject = island.subject {

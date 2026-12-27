@@ -22,6 +22,12 @@ final class LiveInputContextProviderTests: XCTestCase {
         XCTAssertTrue(layout.contains { $0.id == main })
     }
 
+    /// skymac's hidden display is left out. Here the test says that each one is it.
+    func testDisplayLayoutLeavesOutTheHiddenDisplay() {
+        XCTAssertTrue(LiveInputContextProvider.displayLayout(isHidden: { _ in true }).isEmpty)
+        XCTAssertEqual(LiveInputContextProvider.displayLayout(isHidden: { _ in false }).count, LiveInputContextProvider.displayLayout().count)
+    }
+
     func testContextAtAPointOnTheMainDisplayFillsGeometry() async throws {
         let layout = LiveInputContextProvider.displayLayout()
         let main = try XCTUnwrap(layout.first { $0.id == CGMainDisplayID() }, "main display missing from layout")

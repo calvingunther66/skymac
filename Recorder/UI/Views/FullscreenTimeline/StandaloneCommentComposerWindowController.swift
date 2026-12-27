@@ -358,7 +358,7 @@ final class StandaloneCommentComposerWindowController: NSObject {
         }
 
         let cachedFrame = CGRect(origin: cachedWindowOrigin.origin, size: frameSize)
-        let isVisibleOnAnyScreen = NSScreen.screens.contains { screen in
+        let isVisibleOnAnyScreen = NSScreen.seen.contains { screen in
             screen.visibleFrame.intersects(cachedFrame)
         }
         guard isVisibleOnAnyScreen else {
@@ -393,7 +393,7 @@ final class StandaloneCommentComposerWindowController: NSObject {
 
     private func targetScreenForCurrentCursor() -> NSScreen? {
         let mouseLocation = NSEvent.mouseLocation
-        return NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.main
+        return NSScreen.seen.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.seenMain
     }
 }
 

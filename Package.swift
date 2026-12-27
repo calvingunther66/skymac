@@ -156,7 +156,7 @@ let package = Package(
         .target(
             name: "SkymacControl",
             dependencies: [
-                "SkymacCore",
+                "SkymacCore", "RecorderShared",
                 .product(name: "FreefallCore", package: "app"),
                 .product(name: "FreefallClient", package: "app"),
             ]),
@@ -184,9 +184,11 @@ let package = Package(
             name: "SkymacApp",
             dependencies: [
                 "SkymacCore", "SkymacControl", "SkymacMemory", "SkymacSenses", "SkymacMCP", "SkymacModel", "SkymacSpawn", "Recorder",
-                "SkymacLook",
+                "SkymacLook", "RecorderShared",
             ],
             linkerSettings: nativeLibrariesInApp),
+        // Makes the display that nobody sees, and keeps it while it runs.
+        .executableTarget(name: "skymac-display", linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("CoreGraphics")]),
         // A window with buttons that only count, for the tests.
         .executableTarget(name: "SkymacFixture"),
         .testTarget(name: "SkymacCoreTests", dependencies: ["SkymacCore"]),
@@ -194,7 +196,7 @@ let package = Package(
         .testTarget(name: "SkymacModelTests", dependencies: ["SkymacModel"]),
         .testTarget(name: "SkymacMemoryTests", dependencies: ["SkymacMemory", sqlcipher]),
         .testTarget(name: "SkymacSensesTests", dependencies: ["SkymacSenses"]),
-        .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture"]),
+        .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture", "skymac-display"]),
         .testTarget(
             name: "SkymacAppTests",
             dependencies: ["SkymacApp", "SkymacControl", "SkymacModel", "SkymacMemory", "SkymacSenses", "SkymacLook", "Recorder", "skymac-mcp", "skymac-cli"],

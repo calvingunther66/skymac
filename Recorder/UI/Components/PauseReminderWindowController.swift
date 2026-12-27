@@ -157,7 +157,7 @@ public class PauseReminderWindowController: NSObject, ObservableObject {
 
     /// Position the window in the top-right corner of the main screen
     private func positionWindow(_ window: NSWindow) {
-        guard let screen = NSScreen.main else { return }
+        guard let screen = NSScreen.seenMain else { return }
 
         let screenFrame = screen.visibleFrame
 

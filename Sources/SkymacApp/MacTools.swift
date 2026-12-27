@@ -130,6 +130,7 @@ final class MacTools: ToolHost {
                 break steps
             }
             if case .open(let what, _) = step { app = await opened(what, for: request) }
+            if case .openHidden = step { app = hands.hiddenApp }
             if let expected, let missing = await missing(expected, in: app, for: request) {
                 report[index] += ". The step was made, but its result was not seen: \(missing)"
                 failed = true
@@ -211,7 +212,12 @@ final class MacTools: ToolHost {
                 return .success(.scroll(id: scroll["over"] as? String, down: scroll["down"] as? Int ?? 0, right: scroll["right"] as? Int ?? 0))
             }
         case "wait": if let seconds = item["wait"] as? Double { return .success(.wait(seconds: seconds)) }
-        case "open": if let what = item["open"] as? String { return .success(.open(what, show: item["show"] as? Bool ?? true)) }
+        case "open":
+            // A value that is not clear must not end in a window on the screen.
+            if item["hidden"] != nil, item["hidden"] as? Bool == nil { return .failure(Problem(why: "hidden must be true or false.")) }
+            if let what = item["open"] as? String {
+                return .success(item["hidden"] as? Bool == true ? .openHidden(what) : .open(what, show: item["show"] as? Bool ?? true))
+            }
         default: break
         }
         return .failure(Problem(why: "The value of \(kind) is not right."))

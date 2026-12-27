@@ -12,6 +12,7 @@ It asks with a card before anything is sent, deleted or paid for. A few simple r
 A [model of your own](docs/models.md#room-for-your-own-model), run as its own program, can say which control you mean when no rule can tell, and skymac then asks you before it presses.
 Apple's model on this Mac [can do the same](docs/models.md#apples-on-device-model), by default only when there is no internet. Gemma, on the Mac or the iPhone, is not built.
 Once you turn that on, [Claude Code and the command line can use it too](docs/outside.md).
+An experiment, off at first, lets it [work in Calculator or TextEdit out of sight](docs/hidden-display.md). It is not tried on a real display yet.
 It also records your screen on your Mac, if you turn that on, can look in that history, and can learn a task by watching you do it once. The projects are here as submodules, with a review of
 the first five and the merge plan.
 
@@ -28,6 +29,7 @@ The recorder is in [`Recorder/`](Recorder/README.md). It began as a fork of [Ret
 - [docs/review.md](docs/review.md): what each project really does, its strengths and its problems
 - [docs/merge-plan.md](docs/merge-plan.md): the design, what comes from where, and the build order
 - [docs/outside.md](docs/outside.md): using skymac from Claude Code or the command line
+- [docs/hidden-display.md](docs/hidden-display.md): working in an app out of sight: what it does, its limits, what was tried
 - [docs/models.md](docs/models.md): Claude, Apple's model, on-device Gemma on the Mac or iPhone (not built), and room for your own model
 
 ## Get the code

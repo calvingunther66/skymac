@@ -31,6 +31,9 @@ struct WindowServices {
     /// Whether a Stop holds back what comes from outside, and the person's "Let it go on".
     var isOutsideHeld: () -> Bool = { false }
     var letOutsideGoOn: () -> Void = {}
+    /// The person's "Bring it here", and their turning off of work out of sight.
+    var bringHere: () -> Void = {}
+    var stopWorkingOutOfSight: () -> Void = {}
 }
 
 private struct ClaudeHost: View {
@@ -79,7 +82,7 @@ struct PageHost: View {
         case .claude: ClaudeHost(services: services, target: model.target)
         case .models:
             if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }
-        case .safety: SafetyPage(target: model.target)
+        case .safety: SafetyPage(target: model.target, turnedOff: services.stopWorkingOutOfSight)
         case .permissions: PermissionsView()
         // One branch for all of them, so that the settings stay as they are from tab to tab.
         case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
@@ -111,6 +114,10 @@ private struct NowHost: View {
             letGoOn: {
                 services.letOutsideGoOn()
                 isHeld = services.isOutsideHeld()
+            },
+            bringHere: {
+                services.bringHere()
+                state = NowState(services.island())
             }
         )
         .task {

@@ -1,4 +1,5 @@
 import Recorder
+import SkymacControl
 import SkymacLook
 import SwiftUI
 
@@ -130,7 +131,13 @@ struct ClaudePage: View {
 }
 
 struct SafetyPage: View {
+    static let outOfSightLabel = "Let skymac work in small apps out of sight"
+
     var target: String?
+    /// They turned work out of sight off here.
+    var turnedOff: () -> Void = {}
+    @AppStorage(HiddenDisplay.key) private var worksOutOfSight = false
+    @AppStorage(HiddenDisplay.offBecauseKey) private var offBecause = ""
 
     var body: some View {
         SettingsScroll("Safety", target: target) {
@@ -155,7 +162,25 @@ struct SafetyPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .id("safety.card")
+            PageSection(title: "Experimental") { outOfSight }
         }
+    }
+
+    /// On only by a real click, as outside use is. Off by any.
+    @ViewBuilder private var outOfSight: some View {
+        SettingRow(Self.outOfSightLabel, help: "Calculator or TextEdit, if it is not open yet, on a display that you do not see.", id: "safety.outOfSight") {
+            if worksOutOfSight {
+                Button("Turn Off") {
+                    worksOutOfSight = false
+                    turnedOff()
+                }
+            } else {
+                RealClickButton(title: "Turn On", label: "Turn on: \(Self.outOfSightLabel)") { (offBecause, worksOutOfSight) = ("", true) }
+                    .frame(width: 110, height: 30)
+            }
+        }
+        SettingNote("It takes memory. It uses a part of macOS that Apple does not document, so an update of macOS can break it. Sound and the clipboard are shared with what you do.")
+        if !worksOutOfSight, !offBecause.isEmpty { SettingNote("skymac turned it off, since a check failed twice in a row: \(offBecause).") }
     }
 
     private func lines(_ lines: String...) -> some View {

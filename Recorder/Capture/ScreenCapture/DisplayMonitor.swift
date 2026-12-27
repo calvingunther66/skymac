@@ -32,7 +32,8 @@ actor DisplayMonitor {
         )
 
         let mainDisplayID = CGMainDisplayID()
-        let displays = content.displays.map { display in
+        // Not the one skymac works on out of sight: nobody sees it.
+        let displays = SeenScreens.seen(content.displays, id: { $0.displayID }).map { display in
             DisplayInfo(
                 id: display.displayID,
                 width: display.width,
@@ -119,7 +120,7 @@ actor DisplayMonitor {
         var displayID: CGDirectDisplayID = 0
 
         let result = CGGetDisplaysWithPoint(point, 1, &displayID, &displayCount)
-        if result == .success && displayCount > 0 {
+        if result == .success && displayCount > 0 && !SeenScreens.isHidden(displayID) {
             return displayID
         }
 

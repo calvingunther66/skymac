@@ -96,6 +96,13 @@ final class Agent {
             return yes
         }
         hands = Hands(log: log, approve: approve)
+        hands.hidden.isAllowed = { defaults.bool(forKey: HiddenDisplay.key) }
+        hands.hidden.onGivenUp = { why in
+            defaults.set(false, forKey: HiddenDisplay.key)
+            defaults.set(why, forKey: HiddenDisplay.offBecauseKey)
+        }
+        hands.hidden.noteURL = folder.appending(path: "hidden.json")
+        hands.hidden.bringHomeAfterCrash()
         memory = MemoryTools(skills: SkillStore(folder.appending(path: "skills")), teacher: teacher, log: log, approve: approve)
         quick = QuickWork(hands)
         conversation = Conversation(voice: voice, ears: ears, log: log) { [hands] in try hands.check($0) }
@@ -146,6 +153,7 @@ final class Agent {
             self?.models?.historyWasRead()
         }
         teacher.onChange = { [weak self] in self?.onChange() }
+        hands.hidden.onChange = { [weak self] work, _ in self?.onIsland(.away(work?.app)) }
     }
 
     static func claude(_ folder: URL, _ socket: String) -> any Brain {
@@ -190,6 +198,12 @@ final class Agent {
 
     /// Seconds in which a request counts as the answer to Claude's question.
     static let answerTime = 120.0
+
+    /// The person's "Bring it here": the work out of sight ends and they see the app.
+    func bringHere() { hands.hidden.bringHere() }
+
+    /// They turned that switch off.
+    func stopWorkingOutOfSight() { hands.hidden.switchedOff() }
 
     /// They turned to skymac, and will soon ask for something.
     func listenUp() { quick.apps.refresh() }

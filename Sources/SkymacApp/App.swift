@@ -2,6 +2,7 @@
 // MIT OR Apache-2.0. Changed for skymac. See THIRD_PARTY_NOTICES.md.
 import AppKit
 import Recorder
+import RecorderShared
 import SkymacMemory
 import SkymacModel
 import SkymacSenses
@@ -61,7 +62,7 @@ final class VoicePanel: NSPanel {
 
     func show(takesKeys: Bool = true) {
         let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let screen = NSScreen.seen.first { $0.frame.contains(mouse) } ?? .seenMain
         guard let area = screen?.visibleFrame, let content = contentView else { return }
         let size = content.fittingSize
         setFrame(
@@ -125,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu = StatusMenu(opened: { [weak self] in self?.agent?.teacher.personTurnedHere() }) { [weak self] in self?.choose($0) }
         island = IslandPanel(
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
-            stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() })
+            stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() })
         island?.send(.on(IslandPanel.isWanted))
         window = MainWindow(
             WindowServices(
@@ -141,7 +142,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 remindsOfOutside: { [weak self] in self?.agent?.remindsOfOutside == true },
                 setLetsOutside: { [weak self] in self?.agent?.setLetsOutside($0) ?? false },
                 isOutsideHeld: { [weak self] in self?.agent?.isOutsideHeld == true },
-                letOutsideGoOn: { [weak self] in self?.agent?.letOutsideGoOn() }))
+                letOutsideGoOn: { [weak self] in self?.agent?.letOutsideGoOn() },
+                bringHere: { [weak self] in self?.agent?.bringHere() },
+                stopWorkingOutOfSight: { [weak self] in self?.agent?.stopWorkingOutOfSight() }))
         if let wanted { window?.open(wanted) }
         // At launch, and then once a day.
         Task { [journal = journal] in
