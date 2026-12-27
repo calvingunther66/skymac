@@ -5,8 +5,8 @@ It is experimental and off at first: **Settings → Safety → Let skymac work i
 **Reset All** turns it off. It is a stored setting, so another program that runs as you could set it too. That gives such a program no way
 into skymac by itself.
 
-**Not tried yet: nothing of this has made a real display or started a real app.** The rules are tested against a pretended Mac. The tests
-against the real one (`SKYMAC_DISPLAY_TEST=1 scripts/test.sh`) are written and have not been run. Run them only while you are at the Mac.
+The rules are tested against a pretended Mac, and the whole against the real one with `SKYMAC_DISPLAY_TEST=1 scripts/test.sh --filter
+DisplayLiveTests`. Run that only while you are at the Mac. What it showed is at the end.
 
 ## What happens
 
@@ -19,19 +19,25 @@ against the real one (`SKYMAC_DISPLAY_TEST=1 scripts/test.sh`) are written and h
 - At the end the app is hidden, its windows go back to the main display, then the display goes. The app stays open and hidden. skymac never quits it.
   If you turn to the app yourself, with a click or Command-Tab, its windows come to you in sight. If skymac cannot tell that it was you,
   or a step of its own just ran, the work ends and the app stays hidden.
-- No window of the app is minimised there, as it would go to the Dock on your screen.
+- It stays in the window that is open. macOS opens a new window on your screen, even for an app that is hidden, so New, Open, Fonts, Colors and
+  every other shortcut or menu item that is not known to stay in the window is refused. So are minimising, zooming and full screen.
+- A sheet left open at the end is still drawn by macOS. The display then stays until the sheet is gone, the app has quit or you turn to it.
+- If TextEdit begins with a document or a draft of yours, it is left alone and nothing is done.
 
-It ends with the request, **Stop**, Escape twice, a locked screen, sleep, another user, a changed screen setup, short memory and quitting skymac.
+It ends with the request, **Stop**, Escape twice, a locked screen, sleep, another user, a changed screen setup, critically short memory and quitting skymac.
 The recorder leaves the display out.
 
 ## Limits
 
 - Only Calculator and TextEdit, and only when the app is not open yet.
-- One app at a time. It is refused when memory is short.
+- One app at a time. It does not start while macOS warns that memory is short, which a Mac with 8 GB does often.
+- TextEdit keeps an untitled text as `Untitled.rtf` in its iCloud folder, as it always does.
+- A button that opens a window of its own could still show it for a moment before it is moved. None is known in these two apps.
 - Sound and the clipboard are shared with what you do.
 - It uses `CGVirtualDisplay`, a part of macOS that Apple does not document. An update of macOS can break it. After two failed checks in a row
   skymac turns it off and says why.
-- If skymac crashes or is force quit, macOS moves the app's window to your screen. At its next start skymac puts it back where it was first.
+- If skymac crashes or is force quit, the helper hides the app before the display goes. At its next start skymac puts the window back where it was
+  first. If the helper itself is killed, the window shows until skymac has hidden it: between 0.01 and 0.2 seconds when it was tried.
 
 ## What was tried
 
@@ -42,4 +48,8 @@ On 2026-12-26, on macOS 27.4, with throwaway programs and not with the code abov
 - Calculator, started hidden, moved there and then shown, was on the real screen in 0 of 3,963 looks.
 - Pressing, clicking by place, typing, keys, scrolling, a sheet and a picture of the window worked there, in a test app and in Calculator.
 
-Not tried: TextEdit, save panels, menus, Spaces, the lid, lock, sleep, a second real display, and what it costs in memory.
+On 2026-12-27, with the code above on the same Mac, watching the real screen all the time: the test app, Calculator and TextEdit were opened, used and
+ended without a window of theirs in sight. Pressing, clicking by place, typing, keys, scrolling, a sheet and pictures worked. Stop, a sheet
+left open and the end of skymac without warning showed nothing. Your windows, the front app and the pointer stayed as they were.
+
+Not tried: Spaces, the lid, lock, sleep, a second real display, and what it costs in memory.

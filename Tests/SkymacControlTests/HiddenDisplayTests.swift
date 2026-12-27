@@ -48,6 +48,15 @@ final class PretendScreens: HiddenSystem {
         onStart()
         return Self.hidden.id
     }
+    /// The app that the helper would hide, and those that got a main window.
+    var entrusted: pid_t?
+    var mains: [pid_t] = []
+    func entrust(_ pid: pid_t) { entrusted = pid }
+    func giveMain(_ pid: pid_t) { if !isAppHidden { mains.append(pid) } }
+    func leaveDisplay() {
+        done.append("display left")
+        isDisplayHeld = false
+    }
     func stopDisplay() {
         if isDisplayHeld { done.append("display gone") }
         isDisplayHeld = false
@@ -56,7 +65,11 @@ final class PretendScreens: HiddenSystem {
     func startTime(_ pid: pid_t) -> Double? { pid == self.pid ? started : nil }
     func isHidden(_: pid_t) -> Bool { isAppHidden }
     func windows(_: pid_t) -> [HiddenWindow] { appWindows.map { HiddenWindow(handle: $0, frame: $0.frame, isMinimized: $0.isMinimized) } }
-    func shown(_: pid_t) -> [CGRect] { isAppHidden ? [] : appWindows.map(\.frame) }
+    var theirs = false
+    func holdsWork(_: pid_t) -> Bool { theirs }
+    /// macOS draws it also while the app is hidden.
+    var sheet: CGRect?
+    func shown(_: pid_t) -> [CGRect] { (isAppHidden ? [] : appWindows.map(\.frame)) + (sheet.map { [$0] } ?? []) }
     func listed(_: pid_t) -> [CGRect] { appWindows.map(\.frame) }
     func strays(on area: CGRect, except _: pid_t) -> [HiddenWindow] { others.filter { area.contains($0.frame.origin) }.map { HiddenWindow(handle: $0, frame: $0.frame) } }
     func watch(_ then: @escaping @MainActor (HiddenEvent) -> Void) { self.then = then }
@@ -151,6 +164,33 @@ final class PretendScreens: HiddenSystem {
         #expect(!mac.done.contains("unhide") && mac.isAppHidden && !mac.isDisplayHeld)
     }
 
+    /// The helper knows whom to hide before anything of it shows, and it has a main window once it does.
+    @Test func theHelperKnowsTheAppAndItGetsAMainWindow() async throws {
+        mac.onOpen = { [mac] in #expect(mac.entrusted == nil) }
+        try await start()
+        #expect(mac.entrusted == mac.pid && mac.mains == [mac.pid])
+    }
+
+    /// As TextEdit does.
+    @Test func oneWithoutAWindowIsOpenedOnceMore() async throws {
+        let window = mac.appWindows[0]
+        mac.appWindows = []
+        mac.onOpen = { [mac] in if mac.done.filter({ $0 == "open" }).count == 2 { mac.appWindows = [window] } }
+        try await start()
+        #expect(mac.done == ["display", "open", "open", "move away", "unhide"])
+        hidden.end()
+        mac.appWindows = []
+        (mac.onOpen, mac.done) = ({}, [])
+        #expect(await refusal()?.contains("opened no window") == true)
+        #expect(mac.done.filter { $0 == "open" }.count == 2 && !mac.done.contains("unhide"))
+    }
+
+    @Test func aDocumentOfThePersonsIsNotWorkedIn() async {
+        mac.theirs = true
+        #expect(await refusal()?.contains("a document of the person's") == true)
+        #expect(!mac.done.contains("unhide") && !mac.done.contains("move away") && mac.isAppHidden)
+    }
+
     @Test func oneThatDoesNotStartHiddenIsHiddenAtOnceAndRefused() async {
         mac.startsHidden = false
         #expect(await refusal()?.contains("did not start hidden") == true)
@@ -221,6 +261,9 @@ final class PretendScreens: HiddenSystem {
             ("memory pressure", { mac, hidden in
                 mac.pressure = 2
                 hidden.sweep()
+                #expect(hidden.work != nil, "a warning does not end it")
+                mac.pressure = 4
+                hidden.sweep()
             }),
             ("the screens change", { mac, _ in
                 mac.real = [HiddenScreen(id: 1, bounds: CGRect(x: 0, y: 0, width: 1280, height: 900))]
@@ -287,6 +330,24 @@ final class PretendScreens: HiddenSystem {
         mac.done = []
         mac.then?(.changed)
         #expect(!mac.done.contains("unhide") && mac.isAppHidden && hidden.work == nil && !mac.isDisplayHeld)
+    }
+
+    /// The display does not go from under a sheet.
+    @Test func aSheetStaysOutOfSight() async throws {
+        try await start()
+        mac.sheet = CGRect(x: 1500, y: 1000, width: 200, height: 100)
+        mac.done = []
+        hidden.end()
+        #expect(mac.done.last == "display left" && !mac.done.contains("move home") && !mac.done.contains("display gone"))
+        #expect(mac.isAppHidden && hidden.work == nil)
+        // Brought here, all of it comes.
+        mac.sheet = nil
+        mac.appWindows = [.init(PretendScreens.first)]
+        try await start()
+        mac.sheet = CGRect(x: 1500, y: 1000, width: 200, height: 100)
+        mac.done = []
+        hidden.bringHere()
+        #expect(mac.done.contains("move home") && Array(mac.done.suffix(3)) == ["display gone", "unhide", "forward"])
     }
 
     @Test func othersAndThePointerStayWithThePerson() async throws {
@@ -361,13 +422,20 @@ final class PretendScreens: HiddenSystem {
         expectGoneHome()
     }
 
-    @Test func whatWouldMinimiseIsKnown() {
-        #expect(Hands.minimises(keys: ["cmd", "m"]) && Hands.minimises(keys: ["command", "option", "M"]) && Hands.minimises(keys: ["cmd+m"]))
-        #expect(!Hands.minimises(keys: ["m"]) && !Hands.minimises(keys: ["cmd", "n"]))
-        #expect(Hands.minimises(subrole: "AXMinimizeButton", identifier: "", shortcut: nil))
-        #expect(Hands.minimises(subrole: "", identifier: "performMiniaturize:", shortcut: nil))
-        #expect(Hands.minimises(subrole: "", identifier: "", shortcut: "M"))
-        #expect(!Hands.minimises(subrole: "AXCloseButton", identifier: "", shortcut: nil))
+    @Test func whatCanLeaveTheWindowIsKnown() {
+        for keys in [["cmd", "m"], ["command", "option", "M"], ["cmd+m"], ["cmd", "n"], ["cmd", "o"], ["cmd", "t"], ["cmd", ","], ["cmd", "shift", "c"], ["cmd", "shift", "s"], ["ctrl", "f2"], ["f5"], ["rightcmd", "n"], ["nonsense"], ["cmd", "q"], ["cmd", "w"], ["cmd", "ctrl", "f"]] {
+            #expect(Hands.canLeaveWindow(keys: keys), "\(keys)")
+        }
+        for keys in [["m"], ["shift", "a"], ["return"], ["escape"], ["option", "left"], ["cmd", "a"], ["cmd+a"], ["cmd", "s"], ["cmd", "right"], ["cmd", "shift", "z"]] {
+            #expect(!Hands.canLeaveWindow(keys: keys), "\(keys)")
+        }
+        func can(_ role: String, _ subrole: String = "", _ shortcut: String? = nil, _ modifiers: Int? = nil, bar: Bool = false) -> Bool {
+            Hands.canLeaveWindow(role: role, subrole: subrole, shortcut: shortcut, modifiers: modifiers, isInMenuBar: bar)
+        }
+        #expect(can("AXButton", "AXMinimizeButton") && can("AXButton", "AXFullScreenButton") && can("AXColorWell") && can("AXMenuBarItem"))
+        #expect(can("AXMenuItem", "", "N", 0, bar: true) && can("AXMenuItem", "", "C", 1, bar: true) && can("AXMenuItem", "", "", 0, bar: true) && can("AXMenuItem", bar: true))
+        #expect(!can("AXMenuItem", "", "S", 0, bar: true) && !can("AXMenuItem", "", "Z", 1, bar: true) && !can("AXMenuItem"))
+        #expect(!can("AXButton") && !can("AXButton", "AXCloseButton") && !can("AXTextArea"))
     }
 
     @Test func aWindowDrawnForTheAppStays() {

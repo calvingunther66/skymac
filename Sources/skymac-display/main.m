@@ -1,5 +1,6 @@
 // Makes one virtual display for skymac, puts it at the bottom right corner of the main one, prints its id and keeps it
-// until its input closes or its parent is gone. It is a program of its own, because whoever moves a display keeps a stale
+// until its input closes or its parent is gone. A line with a process id on its input names the app on the display: that one
+// is hidden before the display goes, or macOS would put its windows on the person's screen. 0 names none. It is a program of its own, because whoever moves a display keeps a stale
 // list of displays afterwards, and because the display goes with its process. On failure it prints "error: why".
 //
 // CGVirtualDisplay is a part of macOS that Apple does not document. Every class and method is looked up before it is used.
@@ -44,18 +45,53 @@ static Class found(NSString *name, NSArray<NSString *> *methods) {
     return type;
 }
 
+// The app to hide, and whether its windows show.
+static _Atomic pid_t entrusted = 0;
+
+static bool shows(pid_t pid) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *window in windows) {
+        if ([window[(id)kCGWindowOwnerPID] intValue] == pid) return true;
+    }
+    return false;
+}
+
+// Not on the main queue: whether the app is active is only known while that runs.
+// macOS keeps drawing a sheet of an app that is hidden. The display then stays until the sheet is gone, the app has quit or
+// the person turned to it, as it would jump to their screen.
+static void leave(void) {
+    pid_t pid = entrusted;
+    for (int i = 0; pid > 0; i++) {
+        @autoreleasepool {
+            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+            if (!app || app.terminated || app.active || !shows(pid)) break;
+            if (i < 50 && i % 10 == 0) [app hide];
+        }
+        usleep(i < 50 ? 20000 : 250000);
+    }
+    exit(0);
+}
+
 int main(void) {
     @autoreleasepool {
         pid_t parent = getppid();
         if (parent == 1) return fail("skymac is gone");
-        dispatch_source_t gone = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, parent, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
-        dispatch_source_set_event_handler(gone, ^{ exit(0); });
+        dispatch_source_t gone = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, parent, DISPATCH_PROC_EXIT, dispatch_get_global_queue(0, 0));
+        dispatch_source_set_event_handler(gone, ^{ leave(); });
         dispatch_resume(gone);
         // Also while the display is still being made.
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
             char byte;
-            while (read(0, &byte, 1) > 0) {}
-            exit(0);
+            pid_t pid = 0;
+            while (read(0, &byte, 1) > 0) {
+                if (byte >= '0' && byte <= '9') {
+                    pid = pid * 10 + (byte - '0');
+                } else {
+                    entrusted = pid;
+                    pid = 0;
+                }
+            }
+            leave();
         });
 
         [NSApplication sharedApplication];

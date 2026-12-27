@@ -488,7 +488,7 @@ public final class Hands {
         if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
         let resolved = try await resolve(step, in: app, isBlind: isBlind, for: request)
         try check(request)
-        if away, Self.minimises(step, resolved.spot) { return .failed(Self.noMinimising) }
+        if away, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
         let context = Self.context(app)
         // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
         var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
@@ -538,7 +538,7 @@ public final class Hands {
         try check(request)
         if away {
             _ = try stillAway(app)
-            if Self.minimises(step, now.spot) { return .failed(Self.noMinimising) }
+            if Self.canLeaveWindow(step, now.spot) { return .failed(Self.staysInWindow) }
             hidden.isStepping = true
         }
         defer { if away { hidden.isStepping = false } }
@@ -546,23 +546,41 @@ public final class Hands {
         return finish(outcome, resolved.says, context)
     }
 
-    nonisolated static let noMinimising = "minimising a window would put it in the Dock on the person's screen. It is not done out of sight."
+    /// macOS opens a new window on the person's screen, and shows a hidden app again for it. Moving it away afterwards is too late.
+    nonisolated static let staysInWindow = "that can open a window or minimise one, and macOS would do that on the person's screen. It is not done out of sight. Stay in the window that is open."
 
-    /// Command-M, with or without Option.
-    nonisolated static func minimises(keys: [String]) -> Bool {
-        let keys = keys.flatMap { Keys.parseCombo($0) ?? [] }
-        return keys.contains("m") && (keys.contains("cmd") || keys.contains("rightcmd"))
+    /// With Command, these open no window in Calculator or TextEdit. Save opens a sheet, which stays at its window.
+    nonisolated private static let inWindow: Set = ["a", "b", "c", "f", "g", "i", "s", "u", "v", "x", "z", "=", "+", "-", "1", "2", "3", "left", "right", "up", "down", "delete"]
+
+    /// Without Command, Control or Fn, keys only write, choose or move the cursor. A key that is not known counts as one that can.
+    nonisolated static func canLeaveWindow(keys: [String]) -> Bool {
+        let parsed = keys.map(Keys.parseCombo)
+        guard !parsed.contains(nil) else { return true }
+        let keys = parsed.compactMap(\.self).flatMap(\.self)
+        let held = Set(keys.filter(Keys.isModifier).map { $0.hasPrefix("right") ? String($0.dropFirst(5)) : $0 })
+        let others = keys.filter { !Keys.isModifier($0) }
+        if held.isDisjoint(with: ["cmd", "control", "fn"]) { return others.contains { $0 == "help" || $0.wholeMatch(of: /f[0-9]+/) != nil } }
+        return !(held == ["cmd"] && others.allSatisfy(inWindow.contains) || held == ["cmd", "shift"] && others == ["z"])
     }
 
-    /// The yellow button, or the menu item: by what it does or by its shortcut, as its name is in the person's language.
-    nonisolated static func minimises(subrole: String, identifier: String, shortcut: String?) -> Bool {
-        subrole == "AXMinimizeButton" || ["performMiniaturize:", "miniaturizeAll:"].contains(identifier) || shortcut == "M"
+    /// By what it is and by its shortcut, as its name is in the person's language. `modifiers`: 0 is Command alone, 1 with Shift.
+    nonisolated static func canLeaveWindow(role: String, subrole: String, shortcut: String?, modifiers: Int?, isInMenuBar: Bool) -> Bool {
+        if ["AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"].contains(subrole) || ["AXColorWell", "AXMenuBarItem"].contains(role) { return true }
+        guard role == "AXMenuItem", isInMenuBar else { return false }
+        guard let shortcut = shortcut?.lowercased(), !shortcut.isEmpty else { return true }
+        return !(modifiers == 0 && inWindow.contains(shortcut) || modifiers == 1 && shortcut == "z")
     }
 
-    private static func minimises(_ step: Step, _ spot: Spot?) -> Bool {
-        if case .keys(let keys) = step { return minimises(keys: keys) }
+    private static func canLeaveWindow(_ step: Step, _ spot: Spot?) -> Bool {
+        if case .keys(let keys) = step { return canLeaveWindow(keys: keys) }
         guard case .control(let node, _) = spot else { return false }
-        return minimises(subrole: node.subrole, identifier: node.identifier, shortcut: node.role == "AXMenuItem" ? node.string("AXMenuItemCmdChar") : nil)
+        var (next, isInMenuBar) = (node.role == "AXMenuItem" ? node.parent : nil, false)
+        for _ in 0..<12 {
+            guard let here = next else { break }
+            if here.role == "AXMenuBar" { isInMenuBar = true }
+            next = here.parent
+        }
+        return canLeaveWindow(role: node.role, subrole: node.subrole, shortcut: node.string("AXMenuItemCmdChar"), modifiers: node.attr("AXMenuItemCmdModifiers") as? Int, isInMenuBar: isInMenuBar)
     }
 
     /// Nil when it may go ahead. `drawn`: see `Gate.judge`. `look` is only called if the person is asked, and says what to show them of the picture.
@@ -1041,12 +1059,20 @@ private final class MacSystem: MacScreens, HiddenSystem {
     func open(_ app: URL) async throws -> pid_t {
         let how = NSWorkspace.OpenConfiguration()
         (how.activates, how.hides, how.addsToRecentItems) = (false, true, false)
+        // Without a document TextEdit begins with its Open panel. This makes it an empty one, for this start alone.
+        how.arguments = ["-NSShowAppCentricOpenPanelInsteadOfUntitledFile", "NO"]
         return try await NSWorkspace.shared.openApplication(at: app, configuration: how).processIdentifier
     }
 
     /// Unhiding this way does not activate it.
     func setHidden(_ pid: pid_t, _ isHidden: Bool) {
         AXUIElementSetAttributeValue(AXNode.application(pid: pid).element, kAXHiddenAttribute as CFString, isHidden ? kCFBooleanTrue : kCFBooleanFalse)
+    }
+
+    func giveMain(_ pid: pid_t) {
+        let app = AXNode.application(pid: pid)
+        guard app.attr(kAXMainWindowAttribute) == nil, let window = app.windows.first else { return }
+        AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
     }
 
     func move(_ window: HiddenWindow, to point: CGPoint) {

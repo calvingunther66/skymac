@@ -51,7 +51,11 @@ protocol HiddenSystem: AnyObject {
     func isHiddenDisplayThere() -> Bool
     func startDisplay() async throws -> CGDirectDisplayID
     var isDisplayHeld: Bool { get }
+    /// The helper hides that app before the display goes, should skymac be gone all at once.
+    func entrust(_ pid: pid_t)
     func stopDisplay()
+    /// Leaves it to the helper, which ends it once nothing of the entrusted app shows on it or the person turned to that app.
+    func leaveDisplay()
     func isRunning(_ bundleID: String) -> Bool
     func startTime(_ pid: pid_t) -> Double?
     func isHidden(_ pid: pid_t) -> Bool
@@ -60,6 +64,8 @@ protocol HiddenSystem: AnyObject {
     var personTurned: Bool { get }
     /// By accessibility, also while the app is hidden.
     func windows(_ pid: pid_t) -> [HiddenWindow]
+    /// A window of it shows a file or has text in it. Right after the start that is the person's, such as a draft that came back.
+    func holdsWork(_ pid: pid_t) -> Bool
     /// The window list: those that show now, and all there are.
     func shown(_ pid: pid_t) -> [CGRect]
     func listed(_ pid: pid_t) -> [CGRect]
@@ -77,6 +83,8 @@ protocol HiddenSystem: AnyObject {
     /// Hidden and without activating it.
     func open(_ app: URL) async throws -> pid_t
     func setHidden(_ pid: pid_t, _ isHidden: Bool)
+    /// The app's main window, if it has none. That brings nothing forward.
+    func giveMain(_ pid: pid_t)
     func move(_ window: HiddenWindow, to point: CGPoint)
     func bringForward(_ pid: pid_t)
     func warp(to point: CGPoint)
@@ -205,6 +213,7 @@ public final class HiddenDisplay {
             return pid
         }
         (run.pid, run.started) = (pid, started)
+        system.entrust(pid)
         system.watchWindows(of: pid)
 
         func unseen() throws {
@@ -214,10 +223,12 @@ public final class HiddenDisplay {
             }
         }
         var windows: [HiddenWindow] = []
-        for _ in 0..<100 {
+        for attempt in 0..<100 {
             try unseen()
             windows = system.windows(pid)
             if !windows.isEmpty { break }
+            // TextEdit makes its first window only when it is opened once more.
+            if attempt == 30, try await system.open(url) != pid { throw HiddenRefusal(why: "a second copy of \(run.name) started") }
             await system.wait(0.05)
             try still()
         }
@@ -227,6 +238,7 @@ public final class HiddenDisplay {
             system.setHidden(pid, true)
             throw HiddenRefusal(why: "\(run.name) did not start hidden")
         }
+        guard !system.holdsWork(pid) else { throw HiddenRefusal(why: "\(run.name) opened a document of the person's") }
         guard !windows.contains(where: { $0.isFullScreen || $0.isMinimized }) else { throw HiddenRefusal(why: "a window of \(run.name) is in full screen or minimised") }
 
         run.homes = windows.map { ($0.handle, $0.frame) }
@@ -245,6 +257,8 @@ public final class HiddenDisplay {
             try still()
         }
         guard !system.shown(pid).isEmpty else { throw failCheck("the window did not show on the hidden display") }
+        // One that started hidden has none, and then no field of it can take the cursor.
+        system.giveMain(pid)
         failures = 0
         let work = HiddenWork(app: run.name, bundleID: run.bundleID, pid: pid, display: display, bounds: bounds)
         self.work = work
@@ -301,11 +315,11 @@ public final class HiddenDisplay {
         return false
     }
 
-    /// Hides it, and waits until nothing of it shows.
+    /// Hides it, and waits until nothing of it shows. macOS goes on drawing a sheet, so it does not wait long for that.
     private func hide(_ pid: pid_t) {
         for attempt in 0..<40 {
             if attempt % 10 == 0 { system.setHidden(pid, true) }
-            if system.shown(pid).isEmpty, system.isHidden(pid) { return }
+            if system.isHidden(pid), system.shown(pid).isEmpty || attempt > 12 { return }
             system.pause(0.025)
         }
     }
@@ -336,7 +350,8 @@ public final class HiddenDisplay {
         guard let run, run.display != nil, !run.bounds.isNull else { return }
         guard system.isDisplayHeld else { return end(.lost("the hidden display went away")) }
         guard isAsBefore(run) else { return end(.lost("the screens changed")) }
-        guard system.pressure == 1 else { return end(.lost("this Mac is short of memory")) }
+        // Short of memory: 1 is normal, 2 a warning and 4 critical. A small Mac is at 2 often, which only keeps new work from starting.
+        guard system.pressure < 4 else { return end(.lost("this Mac is short of memory")) }
         guard let pid = run.pid else { return }
         guard system.startTime(pid) == run.started else { return end(.lost("the app quit")) }
         if work != nil {
@@ -346,14 +361,21 @@ public final class HiddenDisplay {
             // A new window or a sheet may have opened in sight.
             if !system.shown(pid).allSatisfy({ isAway($0, run) }) || !isAway(system.windows(pid), run) {
                 hide(pid)
-                guard place(run) else { return end(.lost("a window could not be kept on the hidden display")) }
-                system.setHidden(pid, false)
-                guard system.shown(pid).allSatisfy({ isAway($0, run) }) else { return end(.lost("a window could not be kept on the hidden display")) }
+                show(run, pid)
             }
         }
+        guard self.run === run else { return }
         // macOS may open another app's window there.
         for window in system.strays(on: run.bounds, except: pid) { system.move(window, to: onMain(run, window.frame).origin) }
         handle(.pointer)
+    }
+
+    /// Hidden before this. Shown only with all of its windows on the hidden display, or else it ends.
+    private func show(_ run: Run, _ pid: pid_t) {
+        guard system.windows(pid).isEmpty || place(run) else { return end(.lost("a window could not be kept on the hidden display")) }
+        system.setHidden(pid, false)
+        guard system.shown(pid).allSatisfy({ isAway($0, run) }) else { return end(.lost("a window could not be kept on the hidden display")) }
+        system.giveMain(pid)
     }
 
     /// The frame, if it is on the main display, or else in its middle.
@@ -389,16 +411,22 @@ public final class HiddenDisplay {
         work = nil
         system.unwatch()
         let pid = run.pid.flatMap { system.startTime($0) == run.started ? $0 : nil }
+        // Something of it still shows there, and would jump to the person's screen with the display's end.
+        var stays = false
         if let pid {
             if case .activated = how {} else { hide(pid) }
-            if run.isPlaced {
+            switch how {
+            case .activated, .bring: break
+            default: stays = system.isDisplayHeld && !system.shown(pid).isEmpty
+            }
+            if run.isPlaced, !stays {
                 for window in system.windows(pid) {
                     let first = run.homes.first { CFEqual($0.handle, window.handle) }?.frame
                     system.move(window, to: onMain(run, first ?? window.frame).origin)
                 }
             }
         }
-        system.stopDisplay()
+        if stays { system.leaveDisplay() } else { system.stopDisplay() }
         if let noteURL { try? FileManager.default.removeItem(at: noteURL) }
         let why =
             switch how {
@@ -497,6 +525,8 @@ class MacScreens {
             }
         }
         try helper.run()
+        // Writing to one that is gone must not end skymac.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         (self.helper, self.input) = (helper, input)
         // Without an answer it is ended, and the read ends with it.
         let late = Task.detached { [pid = helper.processIdentifier] in
@@ -511,8 +541,19 @@ class MacScreens {
         throw HiddenRefusal(why: line.hasPrefix("error: ") ? String(line.dropFirst(7)) : "the hidden display did not come in time")
     }
 
-    /// Its input closes, and it ends.
+    func entrust(_ pid: pid_t) { try? input?.fileHandleForWriting.write(contentsOf: Data("\(pid)\n".utf8)) }
+
+    /// As if skymac were gone all at once. For the live test.
+    func dropDisplay() { try? input?.fileHandleForWriting.close() }
+
+    func leaveDisplay() {
+        dropDisplay()
+        (helper, input) = (nil, nil)
+    }
+
+    /// Its input closes, and it ends. What was entrusted to it is no longer its to hide.
     func stopDisplay() {
+        entrust(0)
         try? input?.fileHandleForWriting.close()
         (helper, input) = (nil, nil)
     }
@@ -558,6 +599,14 @@ class MacScreens {
                 HiddenWindow(handle: node.element, frame: $0, isFullScreen: node.attr("AXFullScreen") as? Bool == true, isMinimized: node.attr(kAXMinimizedAttribute) as? Bool == true)
             }
         }
+    }
+
+    func holdsWork(_ pid: pid_t) -> Bool {
+        func hasText(_ node: AXNode, _ depth: Int) -> Bool {
+            if node.role == "AXTextArea" { return node.string(kAXValueAttribute)?.isEmpty == false }
+            return depth < 4 && node.children.contains { hasText($0, depth + 1) }
+        }
+        return AXNode.application(pid: pid).windows.contains { $0.string(kAXDocumentAttribute)?.isEmpty == false || hasText($0, 0) }
     }
 
     private func list(_ options: CGWindowListOption) -> [(pid: pid_t, layer: Int, frame: CGRect)] {
@@ -614,7 +663,7 @@ class MacScreens {
         }
         // Also the lid, and a screen that is plugged in or out.
         on(.default, NSApplication.didChangeScreenParametersNotification) { _ in .changed }
-        let memory = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        let memory = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .main)
         memory.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.then?(.gone("this Mac is short of memory")) } }
         memory.resume()
         self.memory = memory
