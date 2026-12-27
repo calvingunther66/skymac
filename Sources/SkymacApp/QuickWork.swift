@@ -21,6 +21,8 @@ final class QuickWork {
 
     let apps: InstalledApps
     private let hands: Hands
+    /// The owner's own models, if the app has any.
+    var models: Models?
 
     init(_ hands: Hands, apps: InstalledApps = InstalledApps()) { (self.hands, self.apps) = (hands, apps) }
 
@@ -34,9 +36,9 @@ final class QuickWork {
     /// The most that one step scrolls, and how often. A page that is longer stops on the way.
     static let most = 200, rounds = 15
 
-    /// `front`: the app that was in front when they began to speak or type.
+    /// `front`: the app that was in front when they began to speak or type. `said`: their words, which a model of theirs may be asked about.
     /// Nil if there is nothing to act on. Then nothing was done, and the request is for Claude.
-    func run(_ request: QuickRequest, in front: NSRunningApplication?, for id: String) async -> Outcome? {
+    func run(_ request: QuickRequest, said: String = "", in front: NSRunningApplication?, for id: String) async -> Outcome? {
         switch request {
         case .stop: return nil
         case .time, .date: return QuickRules.answer(request).map { Outcome(says: $0, isSpoken: true) }
@@ -60,8 +62,17 @@ final class QuickWork {
             return await step(.scroll(id: nil, down: lines, right: 0), front, id, "Scrolled \(isDown ? "down" : "up") in \(name).")
         case .press(let control, let kind):
             do {
-                guard let found = try await hands.control(named: control, kind, in: front, for: id) else { return nil }
-                return await step(.press(id: found), front, id, "Pressed “\(control)” in \(name).")
+                let (found, reading) = try await hands.find(named: control, kind, in: front, for: id)
+                if let found {
+                    models?.compare(said, in: reading, app: name, ruled: found, hands)
+                    return await step(.press(id: found), front, id, "Pressed “\(control)” in \(name).")
+                }
+                // No rule could tell which is meant. A model of theirs may say, and then they are always asked.
+                guard let picked = await models?.pick(said, in: reading, app: name, hands) else { return nil }
+                try hands.check(id)
+                let doubt = Doubt(why: "no rule could tell which control you meant", who: "your model “\(picked.model)”")
+                let result = await hands.run(.press(id: picked.control.id), in: front, for: id, doubt: doubt, seen: picked.control)
+                return .failed(result) ?? Outcome(says: "Pressed what your model picked in \(name).")
             } catch { return .failed(.failed(error.localizedDescription)) }
         case .browse(let what):
             guard Self.browsers.contains(front.bundleIdentifier ?? "") else { return nil }

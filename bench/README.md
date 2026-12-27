@@ -31,10 +31,15 @@ Of the wrong ones it counts the wrong *clicks*: a wrong `none` only makes skymac
 ```sh
 cd ml/model-kit
 uv run model-kit bench          # runs the stub, 18 of 26 right on 2026-12-25
+uv run model-kit bench --id claude --seconds 60 -- python -m model_kit.claude   # asks the installed claude command, which uses your plan
 uv run model-kit score FILE
 ```
 
 The tasks have no pictures, so they test only models that read `elements`. The bench refuses others, and it gives no score if the model ends before the last task.
 
-**Not built yet:** the Swift side, which will run the same tasks with Claude and Apple's model and write the same file of answers. It should also check `risky` against `Gate.swift`,
-which was only compared by hand so far. 26 tasks are enough to find a weak brain, and too few to tell two good ones apart.
+Claude answers the same tasks through [claude.py](../ml/model-kit/README.md#claude-on-the-same-tasks). On 2026-12-26 Haiku 5.5 had all 26 right, in 2.0 s
+for most and 3.8 s at the longest. So these tasks tell a weak brain from a good one, but have nothing left to teach about Claude.
+
+A Swift test checks each `risky` list against `Gate.judge`.
+
+**Not built yet:** running them with Apple's model. 26 tasks are enough to find a weak brain, and too few to tell two good ones apart.

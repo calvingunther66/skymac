@@ -4,9 +4,11 @@ import Testing
 
 @testable import SkymacApp
 @testable import SkymacControl
+@testable import SkymacModel
 
 /// Requests without Claude, in skymac's own test app. They need Accessibility, so they only run with SKYMAC_LIVE_TEST=1. No sound, no picture of the screen,
 /// and no app comes to the front.
+/// Run the live suites one at a time: each starts its own copy of the test app, and skymac presses nothing while it cannot tell two copies apart.
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["SKYMAC_LIVE_TEST"] == "1"))
 struct QuickWorkLiveTests {
@@ -41,8 +43,46 @@ struct QuickWorkLiveTests {
         }
     }
 
-    private func stage() throws -> Stage {
-        let stage = try Stage()
+    /// No control is called "counting". A pretended model says which is meant, and the person is asked although "Count" is harmless.
+    @Test func whatAModelPicksIsAlwaysAskedAbout() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "sk-\(UUID().uuidString.prefix(8))")
+        let hub = ModelHub(folder: folder, timing: Timing(refusal: 0.05))
+        defer {
+            hub.stop()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let model = try await PretendModel.connected(to: hub) { screen in
+            let count = (screen["elements"] as? [[String: Any]])?.first { $0["name"] as? String == "Count" }
+            return ["pick": count?["id"] ?? "none"]
+        }
+        try hub.set(.use, for: .choose, of: "mine")
+        let (stage, fixture) = (try stage(models: hub), try await TestApp())
+        let app = try fixture.app
+        for isAllowed in [false, true] {
+            stage.agent.ask("Press the counting button", front: app)
+            try await stage.until { !stage.cards.isEmpty }
+            let card = stage.cards.removeFirst()
+            #expect(card.question.who == "your model “mine”" && card.question.why == "no rule could tell which control you meant")
+            #expect(!fixture.printed.contains("count-button"))
+            card.answer.resume(returning: isAllowed)
+            try await stage.until { stage.agent.current == nil }
+        }
+        #expect(stage.ending?.how == .done(isSilent: true, says: "Pressed what your model picked in SkymacFixture."))
+        try await stage.until { fixture.printed.contains("Pressed count-button") }
+        #expect(stage.brain.ids.isEmpty && model.messages("open").count == 2)
+
+        // A control that is not as it was seen is not pressed.
+        let id = stage.agent.hands.begin()
+        let reading = try await stage.agent.hands.find(named: "Count", nil, in: app, for: id).reading
+        var seen = try #require(reading.controls.first { $0.names.first == "Count" })
+        seen = Reading.Control(
+            id: seen.id, line: seen.line, role: seen.role, isActionable: true, names: seen.names, value: nil, frame: seen.frame.offsetBy(dx: 5, dy: 0))
+        #expect(await stage.agent.hands.run(.press(id: seen.id), in: app, for: id, seen: seen) == .failed("what is there has changed. Look again."))
+        #expect(fixture.printed.components(separatedBy: "Pressed count-button").count == 2)
+    }
+
+    private func stage(models: ModelHub? = nil) throws -> Stage {
+        let stage = try Stage(models: models)
         stage.agent.hands.words = WordReader { _ in [] }
         stage.agent.hands.mayPhotograph = { _, _ in }
         stage.agent.hands.photograph = { _, _, _ in throw PictureError.noWindow }

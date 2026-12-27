@@ -10,6 +10,8 @@ final class MacTools: ToolHost {
     private let memory: MemoryTools
     private let conversation: Conversation?
     private var pictures: [pid_t: CGRect] = [:]
+    /// The owner's own models, which are shown what Claude is shown, to compare.
+    var models: Models?
     /// Calls run one after another, even from two chats.
     private var last: Task<Void, Never>?
     /// A tool of the request that runs begins, and nil when it has ended. It only reports.
@@ -72,6 +74,7 @@ final class MacTools: ToolHost {
         let name = app.localizedName ?? "App"
         do {
             var reading = try await hands.look(at: app, limit: limit, for: request)
+            if !isOver(request) { models?.saw(reading, app: name, hands) }
             if reads { reading = await hands.readUnnamed(in: reading, of: app, for: request) }
             let titles = await hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
             var text = "\(name)\(app.isActive ? " (in front)" : ""). Windows: \(titles.isEmpty ? "none on this desktop" : titles).\n"
@@ -110,6 +113,7 @@ final class MacTools: ToolHost {
                 failed = true
                 break steps
             }
+            if !isOver(request) { models?.claude(step) }
             var wasSo = false
             if let expected, let app, item["open"] == nil { wasSo = (try? await hands.isAlready(expected, in: app, for: request)) == true }
             switch await hands.run(step, in: app, for: request) {

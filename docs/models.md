@@ -174,12 +174,14 @@ This is a sketch, not final code. Three things in it matter:
   private socket. The second lets you run it from Python while it changes daily.
 
 **What there is so far.** The messages for the second way are in [model-protocol.md](model-protocol.md), and a Python kit with two example models is in
-[ml/model-kit](../ml/model-kit). The Swift side, with the types above, the socket, the choice in Settings and shadow mode, is not built.
-Until then no model can connect to skymac.
+[ml/model-kit](../ml/model-kit). skymac's side of the second way is built for two jobs, in `Sources/SkymacModel`: the socket, Settings → Models and
+shadow mode. Your model can take over `choose`, and then you are always asked before the press. `plan` is only compared with Claude.
+[What this version does](model-protocol.md#what-skymac-does-in-this-version). Not built: acting on proposed steps, pictures and frames, the other jobs, Swift code
+in the app as a model, a model on the iPhone and Apple's model.
 
 ### Answers without a probability
 
-The Python kit and the bench work this way. The Swift side is planned and not built.
+The Python kit, the bench and skymac work this way.
 
 Skyfall's Gemma scores every option, so skymac can compare the best score with a limit. Claude and Apple's model only
 name one option. So a `choose` or `route` answer **may come without a probability**, and nothing may depend on having one:
@@ -195,10 +197,10 @@ name one option. So a `choose` or `route` answer **may come without a probabilit
 ### Testing and training data
 
 - **Bench.** Every brain runs the same tasks on simulated screens, and the bench reports success, time and wrong clicks. Compare yours
-  with the others before giving it a job. The tasks for `choose` are in [bench/](../bench/README.md), and a model in Python can run them now. Running
-  Claude and Apple's model on them needs the Swift side. Longer tasks could extend Skyfall's `SkyfallTaskBench` (simulated apps).
-- **Shadow mode.** Your model sees the same screens and its proposals are logged but never run, next to
-  what was actually done.
+  with the others before giving it a job. The tasks for `choose` are in [bench/](../bench/README.md), and a model in Python can run them now, Claude
+  too. Running Apple's model on them needs Swift code that is not built. Longer tasks could extend Skyfall's `SkyfallTaskBench` (simulated apps).
+- **Shadow mode.** Your model sees the same screens and its proposals are never run. skymac keeps only the kind of each step, and whether it was the
+  same as what was actually done.
 - **Recorder.** Off by default, local only, with password fields blanked and a list of excluded apps. It
   saves screen, elements, request, action and result, plus **who chose the action**.
 

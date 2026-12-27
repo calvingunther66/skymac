@@ -31,6 +31,9 @@ struct WindowReader {
         var items: [Item] = []
         /// More than the limit.
         var isCut = false
+        /// The window in front, for the owner's models: where it is and what it is called.
+        var window = CGRect.zero
+        var title = ""
         /// Some rows are scrolled out of view.
         var hasHidden = false
         /// The app answered too slowly to finish.
@@ -82,6 +85,8 @@ struct WindowReader {
         let root = AXNode.application(pid: pid)
         let windows = inFront ? front(root).map { [$0] } ?? [] : root.allWindows
         result.hasWindow = !windows.isEmpty
+        // Where the window in front is and its name come with the walk, so that they cost no further round trip.
+        let main = inFront ? windows.first : front(root)
         result.hasAnswered = result.hasWindow || root.attr(kAXWindowsAttribute) != nil
         let onTop = Self.onTop(root, windows, inFront: inFront, until: end)
         var stack = (windows + onTop.reversed().map(\.node)).map { Visit(node: $0, clip: .infinite) }
@@ -124,6 +129,7 @@ struct WindowReader {
             let about = Attributes(node, Attributes.basic)
             note(about.error)
             let (role, subrole, frame) = (about.string(kAXRoleAttribute), about.string(kAXSubroleAttribute), about.frame)
+            if let main, CFEqual(node.element, main.element) { (result.window, result.title) = (frame ?? .zero, about.string(kAXTitleAttribute)) }
             let hasSize = frame.map { $0.width > 1 && $0.height > 1 } ?? false
             let layer = ElementContext.layer(role: role, subrole: subrole)
             // What opens on top may reach past the window it belongs to.

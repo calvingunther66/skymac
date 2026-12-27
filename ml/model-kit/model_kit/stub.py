@@ -1,6 +1,9 @@
 """A stand-in for a model that takes over one job, `choose`. One rule and no learning: pick the control whose whole name was said."""
 
+import json
+import os
 import re
+from dataclasses import replace
 
 from .client import Card, Model, pick, run
 
@@ -24,4 +27,8 @@ class NameMatch(Model):
 
 
 if __name__ == "__main__":
-    run(NameMatch())
+    model = NameMatch()
+    # skymac knows a model by the name it was added with, so the example takes that name from its file.
+    with open(os.environ["SKYMAC_MODEL"], encoding="utf-8") as f:
+        model.card = replace(model.card, id=json.load(f)["id"])
+    run(model)

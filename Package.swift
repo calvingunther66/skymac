@@ -172,12 +172,14 @@ let package = Package(
         .target(name: "SkymacMCP"),
         // The small program Claude starts, which talks to the app.
         .executableTarget(name: "skymac-mcp"),
+        // The owner's own models: their messages, what they may do and their socket. It knows nothing about the screen or the gate.
+        .target(name: "SkymacModel"),
         // Starts Claude Code without skymac's permissions.
         .target(name: "SkymacSpawn"),
         .executableTarget(
             name: "SkymacApp",
             dependencies: [
-                "SkymacCore", "SkymacControl", "SkymacMemory", "SkymacSenses", "SkymacMCP", "SkymacSpawn", "Recorder",
+                "SkymacCore", "SkymacControl", "SkymacMemory", "SkymacSenses", "SkymacMCP", "SkymacModel", "SkymacSpawn", "Recorder",
                 "SkymacLook",
             ],
             linkerSettings: nativeLibrariesInApp),
@@ -185,12 +187,13 @@ let package = Package(
         .executableTarget(name: "SkymacFixture"),
         .testTarget(name: "SkymacCoreTests", dependencies: ["SkymacCore"]),
         .testTarget(name: "SkymacMCPTests", dependencies: ["SkymacMCP", "skymac-mcp"]),
+        .testTarget(name: "SkymacModelTests", dependencies: ["SkymacModel"]),
         .testTarget(name: "SkymacMemoryTests", dependencies: ["SkymacMemory", sqlcipher]),
         .testTarget(name: "SkymacSensesTests", dependencies: ["SkymacSenses"]),
         .testTarget(name: "SkymacControlTests", dependencies: ["SkymacControl", "SkymacCore", "SkymacFixture"]),
         .testTarget(
             name: "SkymacAppTests",
-            dependencies: ["SkymacApp", "SkymacControl", "SkymacMemory", "SkymacSenses", "SkymacLook", "Recorder", "skymac-mcp"],
+            dependencies: ["SkymacApp", "SkymacControl", "SkymacModel", "SkymacMemory", "SkymacSenses", "SkymacLook", "Recorder", "skymac-mcp"],
             linkerSettings: nativeLibrariesInPlace),
     ] + recorderModules
 )

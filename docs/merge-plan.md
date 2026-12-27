@@ -153,7 +153,7 @@ skymac/
     SkymacControl/    broker, approvals, takeover; wraps FreefallClient
     SkymacSenses/     element store, OCR, speech; wraps Skyfall modules
     SkymacMemory/     screen history for Claude, demonstrations, skills; only reads
-    SkymacModels/     the model contract; Apple's model, Gemma on Mac, iPhone link, local socket
+    SkymacModel/      your own model: messages, choices and the local socket. Later Apple's model, Gemma, iPhone
     SkymacMCP/        server for Claude; connect and disconnect
     SkymacApp/        voice panel, cards, pointer, setup, settings
   Recorder/           records the screen and shows it: capture, text, storage, search, windows
@@ -410,6 +410,10 @@ under it, uses no processor time at rest, and the approval card's tests pass unc
 
 ### 6. Your model
 Comes before stage 5. The model contract, the local socket, shadow mode and the bench. The recorder is already there, since stage 3b.
+
+*Built:* `choose` and `plan` over the socket, in `Sources/SkymacModel` and Settings → Models; see
+[the protocol](model-protocol.md#what-skymac-does-in-this-version). The Python stub takes over `choose` in tests, and has 18 of 26 right on the bench, where
+Claude has 26. *Not tried yet:* a model with the app in daily use.
 **Done when** a stub written in Python can take over one job, is stopped by the gate like any other brain, and
 appears in the bench beside Claude.
 

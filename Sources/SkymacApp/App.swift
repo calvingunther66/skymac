@@ -3,6 +3,7 @@
 import AppKit
 import Recorder
 import SkymacMemory
+import SkymacModel
 import SkymacSenses
 import SwiftUI
 
@@ -77,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var agent: Agent?
     private let journal = Journal.standard()
+    /// The owner's own models. Its socket is only open once one was added.
+    private let models = ModelHub(folder: Agent.support)
     private var window: MainWindow?
     /// Asked for before the window could be made: macOS opens the app before it has finished launching.
     private var wanted: WindowPage?
@@ -97,18 +100,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         // Before the journal is read. It holds them also when skymac's tools do not start, so that no key goes too early.
         journal.sessions = SessionFiles.standard(seal: journal.details)
-        do { agent = try Agent(journal: journal) } catch { NSLog("skymac's tools did not start: \(error)") }
+        do { agent = try Agent(journal: journal, models: models) } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
         NotificationCenter.default.addObserver(forName: .skymacSettingsWereReset, object: nil, queue: .main) { [weak self, journal = journal] _ in
             MainActor.assumeIsolated {
+                self?.models.stopUsing()
                 self?.settings?.wasReset()
                 self?.showIsland()
                 _ = Task { await journal.settingsWereReset() }
             }
         }
         // Delete All Data quits right after. What runs ends first, so that it leaves nothing behind.
-        AppData.delete = { [weak self, journal = journal] in
+        AppData.delete = { [weak self, journal = journal, models = models] in
             self?.agent?.close()
+            models.deleteEverything()
             await journal.deleteEverything()
         }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
@@ -126,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 islandChanged: { [weak self] in self?.showIsland() },
                 isBusy: { [weak self] in self?.agent?.current != nil },
                 resume: { [weak self] in self?.agent?.resume($0) ?? false },
-                forgot: { [weak self] in await self?.agent?.forgetRemoved() }))
+                forgot: { [weak self] in await self?.agent?.forgetRemoved() }, models: models))
         if let wanted { window?.open(wanted) }
         // At launch, and then once a day.
         Task { [journal = journal] in
@@ -247,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_: Notification) {
         listener?.stop()
         agent?.close()
+        models.stop()
     }
 
     private var launchedAtLogin: Bool {
