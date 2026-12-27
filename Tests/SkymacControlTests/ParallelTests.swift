@@ -381,31 +381,6 @@ final class PretendDisplay: HiddenSystem {
         #expect(hands.isOutside(task) && !hands.isOutside(person) && hands.hiddenApp(for: task) == nil)
     }
 
-    @Test func nothingCopiedIsNothingToPaste() async throws {
-        let board = NSPasteboard(name: NSPasteboard.Name("skymac-test-\(UUID().uuidString)"))
-        defer { board.releaseGlobally() }
-        hands.board = board
-        func put(_ text: String) {
-            board.clearContents()
-            board.setString(text, forType: .string)
-        }
-        let a = try beside()
-        put("theirs")
-        // The copy changes nothing.
-        #expect(hands.takeClipboard(.copy, hidden: true, for: a) == nil)
-        let count = board.changeCount
-        await hands.usedClipboard(.copy, for: a)
-        #expect(hands.takeClipboard(.paste, hidden: true, for: a)?.contains("just copied") == true)
-        #expect(hands.clipboard == nil && board.changeCount == count)
-        // The person copies between the task's copy and its paste.
-        #expect(hands.takeClipboard(.copy, hidden: true, for: a) == nil)
-        put("copied by a")
-        await hands.usedClipboard(.copy, for: a)
-        put("a password")
-        #expect(hands.takeClipboard(.paste, hidden: true, for: a)?.contains("just copied") == true)
-        #expect(hands.clipboard == nil && board.string(forType: .string) == "a password")
-    }
-
     @Test func theForegroundsOwnDisplayTakesAPlace() async throws {
         hands.tasksAtOnce = { 1 }
         let person = hands.begin()
@@ -531,43 +506,12 @@ final class PretendDisplay: HiddenSystem {
         #expect(order == ["person", "a", "b"])
     }
 
-    @Test func theClipboardIsLentAndPutBack() async throws {
-        let board = NSPasteboard(name: NSPasteboard.Name("skymac-test-\(UUID().uuidString)"))
-        defer { board.releaseGlobally() }
-        hands.board = board
-        func put(_ text: String) {
-            board.clearContents()
-            board.setString(text, forType: .string)
-        }
-        let (a, b) = (try beside(), try beside())
-        let person = hands.begin()
-        put("theirs")
-        #expect(hands.takeClipboard(.paste, hidden: true, for: a)?.contains("just copied") == true)
-        #expect(hands.takeClipboard(.copy, hidden: true, for: a) == nil)
-        put("copied by a")
-        await hands.usedClipboard(.copy, for: a)
-        for id in [b, person] { #expect(hands.takeClipboard(.paste, hidden: true, for: id)?.contains("another task") == true) }
-        #expect(hands.takeClipboard(.paste, hidden: true, for: a) == nil)
-        await hands.usedClipboard(.paste, for: a)
-        #expect(board.string(forType: .string) == "theirs" && hands.clipboard == nil)
-        // Ended in the middle of a copy: put back too.
-        #expect(hands.takeClipboard(.copy, hidden: true, for: b) == nil)
-        put("copied by b")
-        hands.endTask(b)
-        #expect(board.string(forType: .string) == "theirs")
-        // What the person copied meanwhile stays.
-        #expect(hands.takeClipboard(.copy, hidden: true, for: a) == nil)
-        await hands.usedClipboard(.copy, for: a)
-        put("newer of theirs")
-        hands.stop()
-        #expect(board.string(forType: .string) == "newer of theirs")
-    }
-
-    @Test func whatCountsAsCopyAndPaste() {
-        #expect(Hands.clipboardUse(keys: ["cmd+c"]) == .copy && Hands.clipboardUse(keys: ["cmd", "x"]) == .copy && Hands.clipboardUse(keys: ["cmd+v"]) == .paste)
-        #expect(Hands.clipboardUse(keys: ["c"]) == nil && Hands.clipboardUse(keys: ["cmd+a"]) == nil)
-        #expect(Hands.clipboardUse(shortcut: "V", name: "Einsetzen") == .paste && Hands.clipboardUse(shortcut: nil, name: "Paste and Match Style") == .paste)
-        #expect(Hands.clipboardUse(shortcut: nil, name: "Copy") == .copy && Hands.clipboardUse(shortcut: nil, name: "Copyright") == nil)
+    @Test func whatCountsAsTheClipboard() {
+        for keys in [["cmd+c"], ["cmd", "x"], ["cmd+v"]] { #expect(Hands.usesClipboard(keys: keys)) }
+        for keys in [["c"], ["cmd+a"], ["v"]] { #expect(!Hands.usesClipboard(keys: keys)) }
+        #expect(Hands.usesClipboard(shortcut: "V", names: ["Einsetzen"]) && Hands.usesClipboard(shortcut: nil, names: ["Paste and Match Style"]))
+        #expect(Hands.usesClipboard(shortcut: nil, names: ["Einsetzen", "", "paste:"]) && Hands.usesClipboard(shortcut: nil, names: ["Copy"]))
+        #expect(!Hands.usesClipboard(shortcut: nil, names: ["Copyright"]) && !Hands.usesClipboard(shortcut: "B", names: ["Bold", "", ""]))
     }
 
     @Test func aCrashWithThreeUpBringsAllWindowsHome() async throws {

@@ -44,8 +44,7 @@ its own Claude Code process. No two share an app, and what one task sees or says
   task that ended while it waited is never shown.
 - **What you see.** The island has one line per task with its own **End**, and it is never larger than its largest form without tasks. The Now page
   lists them with **End** and **Bring it here**. Each has its own entry under Activity. **Stop**, Escape twice, a locked screen and sleep end all.
-- **Clipboard.** A task beside can paste only what it has just copied itself. What you had there is put back after the paste or 10 seconds,
-  unless it changed meanwhile. If you paste in that time, you get the task's text.
+- **Clipboard.** A task beside never copies or pastes, since the clipboard is yours. It reads what is there and types it.
 - Only Calculator and TextEdit are on the list, so two tasks at once is the real case today.
 
 ## Limits

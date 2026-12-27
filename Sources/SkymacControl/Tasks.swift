@@ -115,7 +115,6 @@ extension Hands {
         if let pid = task.pid ?? task.display?.pid { gone[pid] = "it was worked in by another task" }
         task.display?.end()
         letPagesGo(task)
-        giveBackClipboard(of: id)
         // Its card counts for nothing any more.
         if asked { onWithdraw() }
         onTaskEnd(id, why)

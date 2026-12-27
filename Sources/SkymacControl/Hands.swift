@@ -144,12 +144,8 @@ public final class Hands {
     var askingFor: [String] = []
     /// Whether that task's question still waits for its turn, so that no card of its is up. See `Questions`.
     public var isQueued: @MainActor (String) -> Bool = { _ in false }
-    /// The clipboard while a task beside the others has it.
-    var clipboard: Clipboard?
     /// Serials of displays that skymac stopped, until macOS has taken them off. They take no place.
     var going: Set<UInt32> = []
-    /// A test puts its own in this place.
-    var board = NSPasteboard.general
     /// Where the app of that name is. A test puts its own in this place.
     lazy var appURL: @MainActor (String) -> URL? = { [weak self] name in
         guard let self else { return nil }
@@ -665,15 +661,13 @@ public final class Hands {
         if away {
             _ = try stillAway(app, for: request)
             if Self.canLeaveWindow(step, now.spot) { return .failed(Self.staysInWindow) }
+            if let request, isBeside(request), Self.usesClipboard(step, now.spot) { return .failed(Self.clipboardIsTheirs) }
         }
         // Here, so that nothing that stops the step costs them one of its times.
         guard spend(pass, in: app, context, at: now.within) else { return .failed(Self.accessGone) }
-        let use = Self.clipboardUse(step, now.spot)
-        if let use, let why = takeClipboard(use, hidden: away, for: request) { return .failed(why) }
         if away { display.isStepping = true }
         defer { if away { display.isStepping = false } }
         let outcome = try await now.perform()
-        if let use { await usedClipboard(use, for: request) }
         return finish(outcome, told, context)
     }
 
@@ -1196,106 +1190,26 @@ public final class Hands {
 
     // MARK: The clipboard
 
-    enum ClipboardUse { case copy, paste }
+    /// It is one for all, and macOS does not say who put something there. So a task beside the others never uses it: it could read what the
+    /// person copied, or take its place.
+    nonisolated static let clipboardIsTheirs = "the clipboard is the person's, who works beside this task. Read the text with look, and type it."
 
-    /// The clipboard is one for all. What a task beside the others has put aside of the person's, and what it left there.
-    struct Clipboard {
-        let holder: String
-        let saved: [[NSPasteboard.PasteboardType: Data]]
-        /// The count when its copy was asked for, and once that copied something, with it there.
-        var count: Int
-        /// A copy of the task's own came, so there is something of its own to paste.
-        var hasCopy = false
-        /// Its copy is under way, so what is there now is the task's.
-        var isCopying = false
-        var until: Task<Void, Never>?
+    /// Whether this step copies, cuts or pastes, by its keys, or by the shortcut, the name or what macOS calls the item that is pressed.
+    private static func usesClipboard(_ step: Step, _ spot: Spot?) -> Bool {
+        if case .keys(let keys) = step { return usesClipboard(keys: keys) }
+        guard case .control(let node, _) = spot, ["AXMenuItem", "AXButton"].contains(node.role) else { return false }
+        return usesClipboard(shortcut: node.string("AXMenuItemCmdChar"), names: [node.title, node.string("AXDescription") ?? "", node.string("AXIdentifier") ?? ""])
     }
 
-    /// How long a copy waits for its paste.
-    nonisolated static let clipboardSeconds = 10.0
-
-    /// Whether this step copies or pastes, by its keys or by the shortcut or name of what is pressed.
-    private static func clipboardUse(_ step: Step, _ spot: Spot?) -> ClipboardUse? {
-        if case .keys(let keys) = step { return clipboardUse(keys: keys) }
-        guard case .control(let node, _) = spot, ["AXMenuItem", "AXButton"].contains(node.role) else { return nil }
-        return clipboardUse(shortcut: node.string("AXMenuItemCmdChar"), name: node.title)
-    }
-
-    nonisolated static func clipboardUse(keys: [String]) -> ClipboardUse? {
+    nonisolated static func usesClipboard(keys: [String]) -> Bool {
         let pressed = keys.compactMap(Keys.parseCombo).flatMap(\.self)
-        guard pressed.contains(where: { $0.hasSuffix("cmd") }) else { return nil }
-        return pressed.contains("v") ? .paste : pressed.contains("c") || pressed.contains("x") ? .copy : nil
+        return pressed.contains { $0.hasSuffix("cmd") } && !Set(pressed).isDisjoint(with: ["c", "x", "v"])
     }
 
-    nonisolated static func clipboardUse(shortcut: String?, name: String) -> ClipboardUse? {
-        switch (shortcut?.lowercased(), name.split(separator: " ").first?.lowercased()) {
-        case ("v", _), (_, "paste"): .paste
-        case ("c", _), ("x", _), (_, "copy"), (_, "cut"): .copy
-        default: nil
+    nonisolated static func usesClipboard(shortcut: String?, names: [String]) -> Bool {
+        ["c", "x", "v"].contains(shortcut?.lowercased()) || names.contains { name in
+            ["copy", "cut", "paste"].contains(String(name.lowercased().prefix(while: \.isLetter)))
         }
-    }
-
-    /// Nil if the step may use it. A task beside the others pastes only what it copied itself, and so never reads the person's.
-    func takeClipboard(_ use: ClipboardUse, hidden: Bool, for request: String?) -> String? {
-        if let held = clipboard, held.holder != request { return "another task is using the clipboard. Try again in a moment." }
-        guard hidden, let request, isBeside(request) else { return nil }
-        // What was put there since is the person's: it stays, and nothing lent counts any more.
-        if let held = clipboard, board.changeCount != held.count {
-            held.until?.cancel()
-            clipboard = nil
-        }
-        if use == .paste { return clipboard?.hasCopy == true ? nil : "out of sight, only what this task has just copied can be pasted." }
-        if clipboard == nil {
-            let saved = (board.pasteboardItems ?? []).map { item in
-                Dictionary(item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }) { first, _ in first }
-            }
-            clipboard = Clipboard(holder: request, saved: saved, count: board.changeCount)
-        }
-        if use == .copy { clipboard?.isCopying = true }
-        // Also if the step fails.
-        giveBackLater(request)
-        return nil
-    }
-
-    private func giveBackLater(_ request: String) {
-        clipboard?.until?.cancel()
-        clipboard?.until = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.clipboardSeconds))
-            if !Task.isCancelled { self?.giveBackClipboard(of: request) }
-        }
-    }
-
-    /// After the step. A copy is kept a short while for its paste. After a paste the person's goes back.
-    func usedClipboard(_ use: ClipboardUse, for request: String?) async {
-        guard let request, clipboard?.holder == request else { return }
-        // The app does it a moment after it was told to.
-        try? await Task.sleep(for: .milliseconds(300))
-        if use == .paste { return giveBackClipboard(of: request) }
-        clipboard?.isCopying = false
-        if board.changeCount != clipboard?.count {
-            clipboard?.count = board.changeCount
-            clipboard?.hasCopy = true
-        } else if clipboard?.hasCopy != true {
-            // Nothing was copied, so the person's is still there: nothing to paste, and nothing to put back.
-            clipboard?.until?.cancel()
-            clipboard = nil
-            return
-        }
-        giveBackLater(request)
-    }
-
-    /// What was there is put back, unless it has changed since: then the person, or their app, put something new there.
-    func giveBackClipboard(of request: String) {
-        guard let held = clipboard, held.holder == request else { return }
-        held.until?.cancel()
-        clipboard = nil
-        guard held.isCopying || board.changeCount == held.count else { return }
-        board.clearContents()
-        board.writeObjects(held.saved.map { types in
-            let item = NSPasteboardItem()
-            for (type, data) in types { item.setData(data, forType: type) }
-            return item
-        })
     }
 
     // MARK: The person comes first
