@@ -7,6 +7,11 @@ import RecorderCore
 
 @MainActor
 final class InFrameSearchTests: XCTestCase {
+    /// Waits for something that comes a moment later, also on a slow machine. What it waits for is checked after it.
+    private func eventually(_ isTrue: () -> Bool) async {
+        for _ in 0..<500 where !isTrue() { try? await Task.sleep(for: .milliseconds(10), clock: .continuous) }
+    }
+
     func testSetInFrameSearchQueryAppliesHighlightAfterDebounce() async {
         let viewModel = SimpleTimelineViewModel(coordinator: AppCoordinator())
         viewModel.ocrNodes = [
@@ -20,7 +25,7 @@ final class InFrameSearchTests: XCTestCase {
         XCTAssertNil(viewModel.searchHighlightQuery)
         XCTAssertFalse(viewModel.isShowingSearchHighlight)
 
-        try? await Task.sleep(for: .milliseconds(60), clock: .continuous)
+        await eventually { viewModel.isShowingSearchHighlight }
 
         XCTAssertEqual(viewModel.searchHighlightQuery, "error")
         XCTAssertTrue(viewModel.isShowingSearchHighlight)
@@ -52,7 +57,7 @@ final class InFrameSearchTests: XCTestCase {
 
         viewModel.toggleInFrameSearch()
         viewModel.setInFrameSearchQuery("error")
-        try? await Task.sleep(for: .milliseconds(60), clock: .continuous)
+        await eventually { viewModel.isShowingSearchHighlight }
         XCTAssertTrue(viewModel.isInFrameSearchVisible)
         XCTAssertTrue(viewModel.isShowingSearchHighlight)
 
@@ -89,7 +94,7 @@ final class InFrameSearchTests: XCTestCase {
 
         viewModel.openInFrameSearch()
         viewModel.setInFrameSearchQuery("error")
-        try? await Task.sleep(for: .milliseconds(60), clock: .continuous)
+        await eventually { viewModel.isShowingSearchHighlight }
         viewModel.navigateToFrame(1)
 
         XCTAssertEqual(viewModel.currentIndex, 1)
@@ -113,7 +118,7 @@ final class InFrameSearchTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(500), clock: .continuous)
 
         viewModel.showSearchHighlight(query: "error")
-        try? await Task.sleep(for: .milliseconds(650), clock: .continuous)
+        await eventually { viewModel.isShowingSearchHighlight }
         XCTAssertTrue(viewModel.isShowingSearchHighlight)
         XCTAssertEqual(viewModel.searchHighlightQuery, "error")
 
@@ -499,13 +504,13 @@ final class InFrameSearchTests: XCTestCase {
         XCTAssertTrue(viewModel.undoToLastStoppedPosition())
         XCTAssertEqual(viewModel.currentIndex, 1)
         XCTAssertEqual(viewModel.searchHighlightQuery, "alpha")
-        try? await Task.sleep(for: .milliseconds(650), clock: .continuous)
+        await eventually { viewModel.isShowingSearchHighlight }
         XCTAssertTrue(viewModel.isShowingSearchHighlight)
 
         XCTAssertTrue(viewModel.redoLastUndonePosition())
         XCTAssertEqual(viewModel.currentIndex, 2)
         XCTAssertEqual(viewModel.searchHighlightQuery, "beta")
-        try? await Task.sleep(for: .milliseconds(650), clock: .continuous)
+        await eventually { viewModel.isShowingSearchHighlight }
         XCTAssertTrue(viewModel.isShowingSearchHighlight)
     }
 
@@ -539,7 +544,7 @@ final class InFrameSearchTests: XCTestCase {
             highlightQuery: "alpha"
         )
         XCTAssertFalse(viewModel.isShowingSearchHighlight)
-        try? await Task.sleep(for: .milliseconds(650), clock: .continuous)
+        await eventually { viewModel.isShowingSearchHighlight }
         XCTAssertTrue(viewModel.isShowingSearchHighlight)
         XCTAssertEqual(viewModel.searchHighlightQuery, "alpha")
 
