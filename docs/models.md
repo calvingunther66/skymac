@@ -158,7 +158,7 @@ protocol ModelSession: Sendable {
 enum ModelOutput: Sendable {
     case scores([String: Double])      // a probability for each option, for route, choose and judge
     case pick(String)                  // one option and no probability, for the same jobs
-    case propose(ProposedAction)       // element, point, or a short pointer path
+    case propose(ProposedAction)       // one step, as in `act`, or a short pointer path
     case text(String)
     case done(String)
 }
@@ -173,9 +173,13 @@ This is a sketch, not final code. Three things in it matter:
 - **Two ways in.** Swift code in the app, or a separate local process speaking the same messages as JSON over a
   private socket. The second lets you run it from Python while it changes daily.
 
+**What there is so far.** The messages for the second way are in [model-protocol.md](model-protocol.md), and a Python kit with two example models is in
+[ml/model-kit](../ml/model-kit). The Swift side, with the types above, the socket, the choice in Settings and shadow mode, is not built.
+Until then no model can connect to skymac.
+
 ### Answers without a probability
 
-Like the contract, this is planned and not built.
+The Python kit and the bench work this way. The Swift side is planned and not built.
 
 Skyfall's Gemma scores every option, so skymac can compare the best score with a limit. Claude and Apple's model only
 name one option. So a `choose` or `route` answer **may come without a probability**, and nothing may depend on having one:
@@ -185,12 +189,14 @@ name one option. So a `choose` or `route` answer **may come without a probabilit
 - Without a probability there is no "sure enough" limit to pass. Rules can still check the answer, such as whether the name matches
   what you said. If nothing confirms it, skymac asks you.
 - The gate never looks at a probability. A risky step asks, however sure the model is.
+- Scores from a model in its own process are [treated like a pick](model-protocol.md#output) until the bench has set a limit for exactly that model.
 - The bench compares such brains by right and wrong picks, since there is no limit to tune.
 
 ### Testing and training data
 
-- **Bench.** Extend Skyfall's `SkyfallTaskBench` (simulated apps) so every brain runs the same tasks and
-  reports success, time and wrong clicks. Compare yours with the others before giving it a job.
+- **Bench.** Every brain runs the same tasks on simulated screens, and the bench reports success, time and wrong clicks. Compare yours
+  with the others before giving it a job. The tasks for `choose` are in [bench/](../bench/README.md), and a model in Python can run them now. Running
+  Claude and Apple's model on them needs the Swift side. Longer tasks could extend Skyfall's `SkyfallTaskBench` (simulated apps).
 - **Shadow mode.** Your model sees the same screens and its proposals are logged but never run, next to
   what was actually done.
 - **Recorder.** Off by default, local only, with password fields blanked and a list of excluded apps. It
