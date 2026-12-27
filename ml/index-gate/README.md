@@ -52,6 +52,9 @@ Only frames that the cloud model described itself count. Frames on the owner's d
 absence from `semantic_index_requests`. Reuse leaves the same trace, so a reused description is never mistaken for a real one, and
 no database change was needed.
 
+Descriptions by Apple's Cloud Pro are never used, as a label or to compare with: macOS's license does not let what Apple's model
+writes train another model. The app marks their requests, and the frames that got a copy, in `semantic_index_requests.arm`.
+
 Two descriptions count as "essentially the same" when their word overlap, weighted towards rare words, is at least 0.25. It is a
 rough label: it means the same page or task, not the same details. The cloud model also contradicts itself on screens that did not change, so the
 report measures that first and compares with it.

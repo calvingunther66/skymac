@@ -1,7 +1,9 @@
+import RecorderSearch
+import RecorderShared
 import SkymacLook
 import SwiftUI
 
-/// OpenRouter: the person's own key, and what is sent there. Plain values; it never holds the stored key.
+/// Who describes screens, the person's own OpenRouter key, and what is sent where. Plain values; it never holds the stored key.
 struct AIPage: View {
     @Binding var keyInput: String
     var hasStoredKey = false
@@ -28,17 +30,46 @@ struct AIPage: View {
     var isRestarting = false
     var restartStatus: String?
     var restartIndexing: () -> Void = {}
+    var describedBy: Binding<DescriptionProvider> = .constant(.openRouter)
+    /// The person's shortcuts, once `shortcutsRead`.
+    var shortcuts: [AppleShortcut] = []
+    var shortcutsRead = false
+    /// The identifier of the one picked, empty for none, and its name.
+    var shortcut: Binding<String> = .constant("")
+    var shortcutName = ""
+    var refreshShortcuts: () -> Void = {}
+    var testShortcut: () -> Void = {}
+    var isTestingShortcut = false
+    var shortcutResult: String?
+    var shortcutResultIsProblem = false
+    /// What describing with Apple is doing now.
+    var activity: String?
 
     /// A refused key counts: pressing Test is what asks macOS for it.
     var canTest: Bool { !isTesting && (hasStoredKey || keyWasRefused || !keyInput.isEmpty) }
+
+    private var usesApple: Bool { describedBy.wrappedValue == .apple }
+    private var isGone: Bool { shortcutsRead && !shortcut.wrappedValue.isEmpty && !shortcuts.contains { $0.id == shortcut.wrappedValue } }
+    var canTestShortcut: Bool { !isTestingShortcut && shortcuts.contains { $0.id == shortcut.wrappedValue } }
 
     var body: some View {
         PageSection(title: "Cloud descriptions") {
             SettingToggle(
                 "Describe pictures in the cloud",
-                help: "Sends screenshots to OpenRouter. Each is first read on this Mac, and at most 600 a day are then sent, plus up to 100 for searches in the timeline. Apps whose text is not read are never sent.",
+                help: usesApple
+                    ? "Sends screenshots to Apple’s cloud. Each is first read on this Mac, and at most 200 requests of 5 are then sent a day. Apps whose text is not read are never sent."
+                    : "Sends screenshots to OpenRouter. Each is first read on this Mac, and at most 600 a day are then sent, plus up to 100 for searches in the timeline. Apps whose text is not read are never sent.",
                 id: "ai.indexing", isOn: $describes)
-            if describes {
+            // Shown with the switch off too, so that the choice can be made before anything is sent.
+            SettingRow("Described by", help: "Who is sent the pictures. Never both.", id: "ai.describedBy") {
+                Picker("Described by", selection: describedBy) {
+                    Text("OpenRouter").tag(DescriptionProvider.openRouter)
+                    Text("Apple Cloud Pro").tag(DescriptionProvider.apple)
+                }
+                .labelsHidden().fixedSize()
+            }
+            if usesApple { appleRows }
+            if describes, !usesApple {
                 SettingRow("Model for descriptions", help: "It must take pictures.", id: "ai.indexingModel") {
                     Picker("Model for descriptions", selection: $indexingChoice) {
                         Text("NVIDIA Nemotron 3 Nano Omni (free)").tag(usualIndexingModel)
@@ -47,6 +78,8 @@ struct AIPage: View {
                     .labelsHidden().fixedSize()
                 }
                 if indexingChoice == "custom" { slug("Model slug for descriptions", $customIndexingModel, applyIndexingModel) }
+            }
+            if describes {
                 HStack {
                     Button(isRestarting ? "Restarting…" : "Restart Describing", action: restartIndexing).disabled(isRestarting)
                         .help("Forgets the waiting time after a limit, and starts again with what is left.")
@@ -88,6 +121,36 @@ struct AIPage: View {
                 label: "Temperature", help: "Lower keeps answers closer to what was recorded.", id: "ai.temperature", value: $temperature,
                 range: 0...1, step: 0.1, text: String(format: "%.1f of 1", temperature))
         }
+    }
+
+    @ViewBuilder private var appleRows: some View {
+        SettingNote("Pictures of your screen leave this Mac for Apple’s Private Cloud Compute, which by Apple’s word keeps nothing and shows nothing to Apple.")
+        SettingNote("In Shortcuts, make one with a single action, Use Model: set it to Cloud Pro and give it the Shortcut Input. Whoever can change that shortcut can change where your pictures go, and skymac cannot see what is in it.")
+        SettingRow("Shortcut", help: "Yours. Skymac makes none and picks none.", id: "ai.shortcut") {
+            Picker("Shortcut", selection: shortcut) {
+                Text("None Chosen").tag("")
+                ForEach(shortcuts) { Text($0.name).tag($0.id) }
+                if !shortcut.wrappedValue.isEmpty, !shortcuts.contains(where: { $0.id == shortcut.wrappedValue }) {
+                    Text(shortcutName).tag(shortcut.wrappedValue)
+                }
+            }
+            .labelsHidden().fixedSize()
+        }
+        if isGone {
+            Label("The shortcut “\(shortcutName)” is gone. Nothing is sent until you choose one.", systemImage: "exclamationmark.triangle")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack {
+            Button("Refresh", action: refreshShortcuts)
+            Button("Test", action: testShortcut).disabled(!canTestShortcut)
+                .help("Sends one picture that skymac draws itself, never one of yours.")
+            if isTestingShortcut { ProgressView().controlSize(.small).accessibilityLabel("Testing") }
+        }
+        if let shortcutResult {
+            Label(shortcutResult, systemImage: shortcutResultIsProblem ? "exclamationmark.triangle" : "checkmark")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+        if describes, let activity { SettingNote(activity) }
     }
 
     private var keyHelp: String {

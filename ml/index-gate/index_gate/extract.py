@@ -83,10 +83,20 @@ def teacher_requests(con) -> dict[int, tuple[int, int, int]]:
     return sent
 
 
+def apple_frames(con) -> set[int]:
+    """Frames that carry, or may carry, what Apple's model wrote: asked about it, or given a copy. Apple's license does
+    not let its output train another model, so these are never a label and never compared with."""
+    if "arm" not in {r[1] for r in con.execute("PRAGMA table_info(semantic_index_requests)")}:
+        return set()
+    rows = con.execute("SELECT frameIds FROM semantic_index_requests WHERE arm LIKE 'apple-cloud%'")
+    return {frame for (frames,) in rows for frame in json.loads(frames)}
+
+
 def extract(db: Path, out: Path, log=print) -> None:
     con = connect(db)
     deny = DenyList()
     sent = teacher_requests(con)
+    apple = apple_frames(con)
     hidden = {
         r[0]
         for r in con.execute(
@@ -121,6 +131,9 @@ def extract(db: Path, out: Path, log=print) -> None:
         return out
 
     for frame, created, segment, redaction in frames:
+        if frame in apple:
+            dropped["apple"] = dropped.get("apple", 0) + 1
+            continue
         if frame not in sent:
             dropped["copies"] += 1
             continue

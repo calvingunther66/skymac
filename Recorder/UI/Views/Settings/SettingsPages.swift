@@ -13,7 +13,7 @@ extension SettingsView {
         case .privacy: privacyPage
         case .power: powerPage
         case .tags: tagsPage
-        case .ai: OpenRouterSettingsView()
+        case .ai: OpenRouterSettingsView(describing: { [coordinator = coordinatorWrapper.coordinator] in await coordinator.getSemanticIndexStatusMessage() })
         case .advanced: advancedPage
         }
     }
