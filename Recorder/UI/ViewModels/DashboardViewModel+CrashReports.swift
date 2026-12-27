@@ -292,7 +292,8 @@ extension DashboardViewModel {
             return false
         }
 
-        return normalized.hasPrefix("skymac-") || normalized.hasPrefix("skymac_")
+        // The app's own reports go on with the date, those of its helpers with their name.
+        return ["skymac-", "skymac_"].contains { normalized.hasPrefix($0) && normalized.dropFirst($0.count).first?.isNumber == true }
     }
 
     nonisolated private static func parseDiagnosticCrashTimestamp(from fileName: String) -> Date? {

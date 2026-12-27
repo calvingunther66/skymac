@@ -20,6 +20,8 @@ public enum ReadingHost {
         let parent = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .global())
         parent.setEventHandler { _exit(0) }
         parent.resume()
+        // Set before the timer looks: it is made when first used, and that was later than the "now" it is taken from.
+        lock.withLock { lastDone = .now() }
         let idle = DispatchSource.makeTimerSource(queue: .global())
         idle.schedule(deadline: .now() + min(idleSeconds, 5), repeating: min(idleSeconds, 5))
         idle.setEventHandler {
