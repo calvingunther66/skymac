@@ -295,7 +295,7 @@ extension SettingsView {
             Button("Cancel", role: .cancel) {}
             Button("Reset", role: .destructive) { resetAllSettings() }
         } message: {
-            Text("Every setting goes back to its default. Excluded apps, chosen words and window patterns are cleared, so those are recorded again. Private windows are recorded again, and secrets and card numbers are no longer removed from text. The folders, Rewind, AI choices and shortcuts are reset, and Open at login is turned off. So are the voice shortcut, Send when I pause and Show what skymac is doing; Claude may look in the history again, and details of activity need unlocking again. Your own models stay, and are only compared until you choose Use again. Recordings, tags, activity and how long it is kept, skills, your master key and your OpenRouter key stay.")
+            Text("Every setting goes back to its default. Excluded apps, chosen words and window patterns are cleared, so those are recorded again. Private windows are recorded again, and secrets and card numbers are no longer removed from text. The folders, Rewind, AI choices and shortcuts are reset, and Open at login is turned off. So are the voice shortcut, Send when I pause and Show what skymac is doing; Claude may look in the history again, and details of activity need unlocking again. Your own models stay, and are only compared until you choose Use again, and Apple’s model is asked only without internet. Recordings, tags, activity and how long it is kept, skills, your master key and your OpenRouter key stay.")
         }
         .alert("Delete All Data?", isPresented: $showingDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}

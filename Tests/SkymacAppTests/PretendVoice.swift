@@ -109,9 +109,9 @@ final class Stage {
     private(set) var panels = 0
     var isTalking = false
 
-    init(listenLimit: Double = 5, models: ModelHub? = nil) throws {
+    init(listenLimit: Double = 5, models: ModelHub? = nil, apple: AppleModel? = nil) throws {
         var ask: Hands.Approver = { _ in false }
-        agent = try Agent(name: "test", folder: folder, ask: { await ask($0) }, dismiss: {}, brain: { [brain] _, _ in brain }, voice: voice, ears: ears.ears, models: models)
+        agent = try Agent(name: "test", folder: folder, ask: { await ask($0) }, dismiss: {}, brain: { [brain] _, _ in brain }, voice: voice, ears: ears.ears, models: models, apple: apple)
         ask = { [weak self] question in await withCheckedContinuation { self?.cards.append((question, $0)) } }
         // No test listens to real keys.
         agent.hands.startTap = { true }

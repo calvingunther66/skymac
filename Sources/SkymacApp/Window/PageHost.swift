@@ -22,6 +22,7 @@ struct WindowServices {
     /// Stored conversations were cleared or removed.
     var forgot: () async -> Void = {}
     var models: ModelHub?
+    var apple: AppleModel?
 }
 
 /// The page that is shown, and only that one, so that nothing runs for the others.
@@ -41,7 +42,7 @@ struct PageHost: View {
         case .claude: ClaudePage(lastAnswer: services.journal.entries.first { $0.by == .claude && $0.ending == .done }?.ended, target: model.target)
             .task { await services.journal.load() }
         case .models:
-            if let hub = services.models { ModelsHost(hub: hub, target: model.target) }
+            if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }
         case .safety: SafetyPage(target: model.target)
         case .permissions: PermissionsView()
         // One branch for all of them, so that the settings stay as they are from tab to tab.

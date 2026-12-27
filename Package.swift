@@ -174,6 +174,8 @@ let package = Package(
         .executableTarget(name: "skymac-mcp"),
         // The owner's own models: their messages, what they may do and their socket. It knows nothing about the screen or the gate.
         .target(name: "SkymacModel"),
+        // Asks Apple's model the tasks in bench/. scripts/build-app.sh does not put it in the app.
+        .executableTarget(name: "skymac-bench", dependencies: ["SkymacModel"]),
         // Starts Claude Code without skymac's permissions.
         .target(name: "SkymacSpawn"),
         .executableTarget(

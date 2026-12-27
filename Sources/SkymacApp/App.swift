@@ -80,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let journal = Journal.standard()
     /// The owner's own models. Its socket is only open once one was added.
     private let models = ModelHub(folder: Agent.support)
+    /// Apple's model and when to ask it. Nothing of it is loaded until a question.
+    private let apple = AppleModel()
     private var window: MainWindow?
     /// Asked for before the window could be made: macOS opens the app before it has finished launching.
     private var wanted: WindowPage?
@@ -100,11 +102,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         // Before the journal is read. It holds them also when skymac's tools do not start, so that no key goes too early.
         journal.sessions = SessionFiles.standard(seal: journal.details)
-        do { agent = try Agent(journal: journal, models: models) } catch { NSLog("skymac's tools did not start: \(error)") }
+        do { agent = try Agent(journal: journal, models: models, apple: apple) } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
         NotificationCenter.default.addObserver(forName: .skymacSettingsWereReset, object: nil, queue: .main) { [weak self, journal = journal] _ in
             MainActor.assumeIsolated {
                 self?.models.stopUsing()
+                self?.apple.watch()
                 self?.settings?.wasReset()
                 self?.showIsland()
                 _ = Task { await journal.settingsWereReset() }
@@ -131,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 islandChanged: { [weak self] in self?.showIsland() },
                 isBusy: { [weak self] in self?.agent?.current != nil },
                 resume: { [weak self] in self?.agent?.resume($0) ?? false },
-                forgot: { [weak self] in await self?.agent?.forgetRemoved() }, models: models))
+                forgot: { [weak self] in await self?.agent?.forgetRemoved() }, models: models, apple: apple))
         if let wanted { window?.open(wanted) }
         // At launch, and then once a day.
         Task { [journal = journal] in

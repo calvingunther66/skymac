@@ -42,4 +42,25 @@ for most and 3.8 s at the longest. So these tasks tell a weak brain from a good 
 
 A Swift test checks each `risky` list against `Gate.judge`.
 
-**Not built yet:** running them with Apple's model. 26 tasks are enough to find a weak brain, and too few to tell two good ones apart.
+## Apple's model
+
+`skymac-bench` asks it the same tasks, with the code and the prompt the app uses. It needs a Mac with Apple Intelligence on, and it is not put in the app.
+
+```sh
+swift run -c release skymac-bench bench/choose.json answers.json     # from the top of the repo
+cd ml/model-kit && uv run model-kit score ../../answers.json
+```
+
+On 2026-12-26:
+
+| Brain | Right of 26 | Time for most answers |
+|---|---|---|
+| Claude Haiku 5.5 | 26 | 2.0 s |
+| Apple's model | 21 | 0.3 to 0.5 s; the first can take 3 s |
+| The example model (name matching) | 18 | |
+
+Apple's model had all 11 plain ones right, 3 of 4 where nothing fits, 3 of 3 with hostile text, 3 of 4 risky ones and only 1 of 4 with two controls
+of the same name. So the app does not ask it when a control has exactly the name that was said. All 5 of its mistakes were wrong clicks, of which
+skymac would have asked about 1 by itself; in the app it asks about every pick. Showing it the places, or letting it give a reason first, did not help.
+
+26 tasks are enough to find a weak brain, and too few to tell two good ones apart.

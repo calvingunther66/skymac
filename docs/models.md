@@ -1,12 +1,13 @@
 # Models in skymac
 
 skymac separates the *hands* (reading the screen, acting, asking permission) from the *brain* (deciding
-what to do). Brains are interchangeable. Only Claude is built today; the other four are planned:
+what to do). Brains are interchangeable. Claude is built. Apple's model and your own can do one job each so far, saying which control you mean.
+Gemma, on the Mac or on the iPhone, is not built.
 
 | Brain | Runs on | Used for | Knows you? |
 |---|---|---|---|
 | **Claude** (main) | Anthropic's servers, through Claude Code, which skymac runs in the background | Almost everything | Partly: your Agent Hub, your screen history and your skills, when it looks |
-| **Apple's on-device model** | This Mac | Offline mode, tried first | No |
+| **Apple's on-device model** | This Mac | Picking a control, without internet or when you choose | No |
 | **Gemma 4 E2B on the Mac** | Neural Engine | Offline mode, for what Apple's model cannot do | No |
 | **Gemma 4 on the iPhone** | iPhone GPU, over USB | Offline mode without using the Mac's memory | No |
 | **Your own model** | Wherever it fits | Any job you train it for | Up to you |
@@ -57,15 +58,22 @@ Anthropic. Approvals stay on the Mac: a risky step waits for a real click on the
 ## Apple's on-device model
 
 macOS has a language model of its own, which apps reach through the `FoundationModels` framework. It is free, works
-without a network and is not another download for skymac to manage, so it is to be **tried first when offline**, before Gemma.
+without a network and is not another download for skymac to manage. skymac uses it for one job: when you ask to press
+something and no rule can tell which control you mean, it can say. The code is in `Sources/SkymacModel/AppleChooser.swift`.
 
-The recorder already uses it for questions about your history: to improve the search, and to answer when its cloud model is not set up or fails
-(`Recorder/Search/OnDevice/OnDeviceLanguageModel.swift`). It does not work the Mac yet, and nobody has measured how well it picks a control. What that code shows:
-
-- It is only there when Apple Intelligence is on and its model has been downloaded. skymac must check, and say why when it is not.
-- It is small and its context is short, so it gets a short list of controls and not a whole window.
-- It can refuse a request, or run out of room. Both count as "no answer", and the next brain or you are asked.
+- **When.** Settings → Models has Off, **Only without internet** (the standard) and Use. "Without internet" is what macOS's network monitor says. While it does not know yet, skymac counts the Mac as online.
+- **Your own model comes first.** If one is set to Use, Apple's is not asked, also while yours is not connected.
+- **Not for names.** If any control has exactly the name you said, it is not asked. It was poor at telling two of the same name apart: 1 of 4 on [the bench](../bench/README.md).
+- **It only picks.** skymac **always asks you** before it presses what it picked, and presses only if the control is still as it was. It plans nothing, types nothing and answers no questions.
+- **No answer goes to Claude.** An error, a refusal, more than 5 seconds, a list too long for its context or no model at all: the request goes to Claude as if there were no model. The list is never cut.
+- **It keeps nothing.** One new session for each question, and no model work at rest or at launch.
+- It is only there when Apple Intelligence is on and its model has been downloaded. If not, the page says why.
 - It returns an answer and not a score for each control. See [answers without a probability](#answers-without-a-probability).
+
+Without internet Claude cannot work, so what Apple's model cannot pick is not done. It has not been tried with the app in daily use, or with the network off.
+
+The recorder also uses this model, for questions about your history: to improve the search, and to answer when its cloud model is not set up or fails
+(`Recorder/Search/OnDevice/OnDeviceLanguageModel.swift`).
 
 Apple also offers a larger model on its own servers, Private Cloud Compute. That is not on-device and is not part of offline mode.
 
@@ -177,7 +185,7 @@ This is a sketch, not final code. Three things in it matter:
 [ml/model-kit](../ml/model-kit). skymac's side of the second way is built for two jobs, in `Sources/SkymacModel`: the socket, Settings → Models and
 shadow mode. Your model can take over `choose`, and then you are always asked before the press. `plan` is only compared with Claude.
 [What this version does](model-protocol.md#what-skymac-does-in-this-version). Not built: acting on proposed steps, pictures and frames, the other jobs, Swift code
-in the app as a model, a model on the iPhone and Apple's model.
+in the app as a model, and a model on the iPhone. Apple's model is built beside this, for `choose` only and not over the socket ([above](#apples-on-device-model)).
 
 ### Answers without a probability
 
@@ -198,7 +206,7 @@ name one option. So a `choose` or `route` answer **may come without a probabilit
 
 - **Bench.** Every brain runs the same tasks on simulated screens, and the bench reports success, time and wrong clicks. Compare yours
   with the others before giving it a job. The tasks for `choose` are in [bench/](../bench/README.md), and a model in Python can run them now, Claude
-  too. Running Apple's model on them needs Swift code that is not built. Longer tasks could extend Skyfall's `SkyfallTaskBench` (simulated apps).
+  too, and so can Apple's model. Longer tasks could extend Skyfall's `SkyfallTaskBench` (simulated apps).
 - **Shadow mode.** Your model sees the same screens and its proposals are never run. skymac keeps only the kind of each step, and whether it was the
   same as what was actually done.
 - **Recorder.** Off by default, local only, with password fields blanked and a list of excluded apps. It

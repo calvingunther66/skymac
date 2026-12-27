@@ -10,6 +10,7 @@ with skymac's tools, and skymac speaks the answer, unless you only asked to open
 It asks with a card before anything is sent, deleted or paid for. A few simple requests need no Claude and no network: "open Notes", "go to example.com", "scroll down",
 "press Reply", "go back", "new tab", "what time is it". Real speech with these last two parts still has to be tried.
 A [model of your own](docs/models.md#room-for-your-own-model), run as its own program, can say which control you mean when no rule can tell, and skymac then asks you before it presses.
+Apple's model on this Mac [can do the same](docs/models.md#apples-on-device-model), by default only when there is no internet. Gemma, on the Mac or the iPhone, is not built.
 It also records your screen on your Mac, if you turn that on, can look in that history, and can learn a task by watching you do it once. The projects are here as submodules, with a review of
 the first five and the merge plan.
 
@@ -25,7 +26,7 @@ The recorder is in [`Recorder/`](Recorder/README.md). It began as a fork of [Ret
 
 - [docs/review.md](docs/review.md): what each project really does, its strengths and its problems
 - [docs/merge-plan.md](docs/merge-plan.md): the design, what comes from where, and the build order
-- [docs/models.md](docs/models.md): Claude, on-device Gemma on the Mac or iPhone, and room for your own model
+- [docs/models.md](docs/models.md): Claude, Apple's model, on-device Gemma on the Mac or iPhone (not built), and room for your own model
 
 ## Get the code
 

@@ -21,7 +21,7 @@ final class QuickWork {
 
     let apps: InstalledApps
     private let hands: Hands
-    /// The owner's own models, if the app has any.
+    /// The models that may pick a control, if there are any.
     var models: Models?
 
     init(_ hands: Hands, apps: InstalledApps = InstalledApps()) { (self.hands, self.apps) = (hands, apps) }
@@ -67,12 +67,12 @@ final class QuickWork {
                     models?.compare(said, in: reading, app: name, ruled: found, hands)
                     return await step(.press(id: found), front, id, "Pressed “\(control)” in \(name).")
                 }
-                // No rule could tell which is meant. A model of theirs may say, and then they are always asked.
-                guard let picked = await models?.pick(said, in: reading, app: name, hands) else { return nil }
+                // No rule could tell which is meant. A model on this side may say, and then they are always asked.
+                guard let picked = await models?.pick(said, named: control, kind, in: reading, app: name, hands) else { return nil }
                 try hands.check(id)
-                let doubt = Doubt(why: "no rule could tell which control you meant", who: "your model “\(picked.model)”")
+                let doubt = Doubt(why: "no rule could tell which control you meant", who: picked.model.map { "your model “\($0)”" } ?? "Apple's model on this Mac")
                 let result = await hands.run(.press(id: picked.control.id), in: front, for: id, doubt: doubt, seen: picked.control)
-                return .failed(result) ?? Outcome(says: "Pressed what your model picked in \(name).")
+                return .failed(result) ?? Outcome(says: "Pressed what \(picked.model == nil ? "Apple's model" : "your model") picked in \(name).")
             } catch { return .failed(.failed(error.localizedDescription)) }
         case .browse(let what):
             guard Self.browsers.contains(front.bundleIdentifier ?? "") else { return nil }
