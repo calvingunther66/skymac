@@ -218,6 +218,7 @@ struct WindowPictureTests {
                     entries: [], access: DetailAccess(state: .open, showsFreely: true), now: noon, open: .constant([]), stored: earlier))
             ),
             ("activity-sealing", AnyView(ActivityPage(entries: entries, access: sealing, now: noon, open: .constant([first.id])))),
+            ("settings-permissions", AnyView(PermissionRows(granted: [.microphone, .screenRecording]))),
             ("skills", AnyView(SkillsPage(skills: [skill], uses: SkillUse.uses(entries)))),
         ]
         for (name, page) in pages {

@@ -39,7 +39,7 @@ struct PageHost: View {
         case .claude: ClaudePage(lastAnswer: services.journal.entries.first { $0.by == .claude && $0.ending == .done }?.ended, target: model.target)
             .task { await services.journal.load() }
         case .safety: SafetyPage(target: model.target)
-        case .permissions: ScrollView { PermissionsView().frame(maxWidth: .infinity) }
+        case .permissions: PermissionsView()
         // One branch for all of them, so that the settings stay as they are from tab to tab.
         case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
             if let tab = model.page.recorderTab { RecorderScreen(content: .settings(tab, target: model.target)) }
