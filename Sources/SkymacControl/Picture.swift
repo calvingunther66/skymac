@@ -46,7 +46,9 @@ extension Hands {
     func allowPicture(of app: NSRunningApplication, for request: String?) throws {
         try check(request)
         guard AXPermission.trusted else { throw HandsError.needsAccessibility }
-        if let why = offLimits(Self.context(app)) { throw HandsError.offLimits(why) }
+        if let why = offLimits(app, for: request) { throw HandsError.offLimits(why) }
+        // A picture would show what it holds.
+        if Gate.holdsSecrets(app.bundleIdentifier ?? "") { throw HandsError.offLimits("there are no pictures of a password manager") }
         guard CGPreflightScreenCaptureAccess() else { throw PictureError.needsPermission }
     }
 

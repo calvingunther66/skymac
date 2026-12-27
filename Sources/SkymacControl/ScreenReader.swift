@@ -124,12 +124,18 @@ final class ScreenReader {
     }
 
     /// One line per control: id, role, name, value and state. `inFront`: only of the window in front, but all of it.
-    func read(_ app: NSRunningApplication, limit: Int, seconds: Double = WindowReader.seconds, inFront: Bool = false) async -> Reading {
+    /// `hidesSecrets`: of a password manager, no value and no text is shown, only what its controls are called.
+    func read(_ app: NSRunningApplication, limit: Int, seconds: Double = WindowReader.seconds, inFront: Bool = false, hidesSecrets: Bool = false) async -> Reading {
         let result = await WindowReader.read(app.processIdentifier, limit: limit, seconds: seconds, all: inFront, inFront: inFront)
         if known.count > 3000 { (ids, known) = ([:], [:]) }
         var lines: [String] = []
         var controls: [Reading.Control] = []
-        for item in result.items {
+        for var item in result.items {
+            if hidesSecrets {
+                // Any text there can be a password that was just shown.
+                if item.entry.info.role == "AXStaticText" { continue }
+                (item.inside, item.entry.info.value) = ([], nil)
+            }
             let entry = item.entry
             let id = know(entry.ref, entry.snapshot)
             let line = Self.line(id, item)

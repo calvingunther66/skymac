@@ -204,7 +204,23 @@ struct WindowPictureTests {
         var opened = away
         _ = opened.take(.clicked, at: noon)
 
+        var open = Island()
+        _ = open.take(.access(Island.Access(apps: ["Shortcuts", "Mail"], until: noon.addingTimeInterval(24 * 60))), at: noon)
+        var openWide = open
+        _ = openWide.take(.clicked, at: noon)
+        var extra = entry(0.2, apps: ["Shortcuts"])
+        extra.access = [
+            .init(what: .asked, app: "Shortcuts", kind: "use"), .init(what: .allowed, app: "Shortcuts", kind: "use"),
+            .init(what: .ended, app: "Shortcuts", kind: "use", ending: "button"),
+        ]
+
         let pages: [(String, AnyView)] = [
+            ("island-access", AnyView(VStack(spacing: 24) {
+                IslandView(island: open).frame(width: IslandView.said.width, height: IslandView.said.height)
+                IslandView(island: openWide).frame(width: IslandView.openWidth, height: 110)
+            })),
+            ("now-access", AnyView(NowPage(state: NowState(open, now: noon), history: HistoryLine(recording: .off, bytes: 0)))),
+            ("activity-access", AnyView(ActivityPage(entries: [extra], now: noon, open: .constant([extra.id])))),
             ("card-away", AnyView(CardView(question: shownThere) { _ in })),
             ("card-away-no-picture", AnyView(CardView(question: asking) { _ in })),
             ("island-away", AnyView(VStack(spacing: 24) {

@@ -32,6 +32,9 @@ extension Agent {
     /// Reset All removed the setting, so it is off.
     func settingsWereReset() {
         setLetsOutside(false)
+        hands.endConsent(.off)
+        // On is the standard, but they turned it off, and a reset opens nothing.
+        if !mayAskForMore { defaults.set(false, forKey: Self.asksKey) }
         // Its switch went with the settings.
         hands.hidden.switchedOff()
     }
@@ -51,6 +54,7 @@ extension Agent {
     func closeOutside() {
         door?.socket?.stop()
         door = nil
+        hands.endConsent(.off) { $0.isOutside }
         giveUpWaiting()
         if let outside { endOutsideAndTell(outside.isAsk ? .stopped : .done) }
         stretches = [:]
@@ -102,7 +106,7 @@ extension Agent {
     }
 
     private func beginStretch(_ connection: OutsideSocket.Connection) -> Bool {
-        guard let id = hands.beginOutside() else { return false }
+        guard let id = hands.beginOutside(session: connection.id) else { return false }
         outside = OutsideWork(connection, id: id, isAsk: false)
         let words = "Claude Code is using this Mac"
         if let kept = stretches[connection.id], notes.goOn(kept, id: id) {
@@ -169,7 +173,8 @@ extension Agent {
             stop()
             return OutsideAnswer(text: "Stopped.", ending: "done")
         }
-        guard let id = hands.beginOutside() else { return OutsideAnswer(text: "skymac is busy.", ending: "busy") }
+        // What a rule does here uses nothing that was allowed.
+        guard let id = hands.beginOutside(session: rule == nil ? connection.id : nil) else { return OutsideAnswer(text: "skymac is busy.", ending: "busy") }
         let mine = OutsideWork(connection, id: id, isAsk: true)
         mine.wasMuted = voice.isMuted
         voice.isMuted = true
@@ -190,6 +195,7 @@ extension Agent {
             guard hands.request == id else { return }
             if let outcome { return finishOutside(id, outcome.isDone ? .done : .failed, outcome.says, conversation: nil) }
             notes.passedOn(id, model: model)
+            if let mine = outside { hands.join(mine.connection.id) }
         }
         var (text, ending, conversation) = ("", Journal.Entry.Ending.done, String?.none)
         do {
@@ -267,6 +273,7 @@ extension Agent {
         if outsideWaits === connection { giveUpWaiting() }
         if let outside, outside.connection === connection { endOutsideAndTell(outside.isAsk ? .stopped : .done) }
         stretches[connection.id] = nil
+        hands.endConsent(session: connection.id, isOutside: true, .connection)
     }
 
     // MARK: Going on with a conversation
@@ -317,7 +324,10 @@ extension Agent {
         let lines = today.flatMap { entry in
             let head = "\(entry.started.formatted(date: .omitted, time: .shortened))  \(ActivityWords.title(entry)). \(ActivityWords.ending(entry)), \(ActivityWords.length(entry))"
             let steps = ActivityWords.steps(entry.steps)
-            return [head] + ((steps.isEmpty ? [] : [steps]) + entry.approvals.map(ActivityWords.answer) + entry.refusals.map(ActivityWords.refusal)).map { "    " + $0 }
+            var more = steps.isEmpty ? [] : [steps]
+            more += entry.approvals.map(ActivityWords.answer) + entry.refusals.map(ActivityWords.refusal)
+            more += (entry.access ?? []).map(ActivityWords.access)
+            return [head] + more.map { "    " + $0 }
         }
         return ToolReply(lines.isEmpty ? "No requests today." : lines.joined(separator: "\n"))
     }
@@ -386,10 +396,12 @@ final class OutsideDoor: ToolHost {
         agent?.outsideClosed(connection)
     }
 
+    func hidden(for _: String?) -> Set<String> { agent?.hands.mayAskConsent(true) == true ? [] : ["consent"] }
+
     func call(_ tool: String, _ arguments: [String: Any], for id: String?) async -> ToolReply {
         guard let agent, agent.letsOutside, let connection = id.flatMap({ connections[$0] }) else { return ToolReply("skymac is not taking requests.", isError: true) }
         switch tool {
-        case "look", "act": return await agent.useFromOutside(tool, arguments, from: connection)
+        case "look", "act", "consent": return await agent.useFromOutside(tool, arguments, from: connection)
         case "ask":
             guard let text = arguments["text"] as? String else { return ToolReply("ask needs text.", isError: true) }
             return await agent.askFromOutside(text, continuing: arguments["conversation"] as? String, from: connection).reply

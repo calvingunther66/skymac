@@ -20,7 +20,7 @@ The page shows the line, with the path of your copy, and **Copy**:
 claude mcp add skymac -- /Applications/Skymac.app/Contents/MacOS/skymac-cli mcp
 ```
 
-skymac changes no settings of Claude Code itself. The tools are `look`, `act`, `ask`, `status` and `stop`. The screen history, skills,
+skymac changes no settings of Claude Code itself. The tools are `look`, `act`, `consent`, `ask`, `status` and `stop`. The screen history, skills,
 the microphone and the voice are not offered.
 
 ## The command
@@ -46,7 +46,9 @@ Exit codes: 0 done, 1 not done, 2 wrong use, 3 skymac is not running, 4 not swit
   replaces what runs from outside. `look` and `act` belong to their connection, and end when it closes or after 60 s without a call.
 - After a Stop, nothing from outside begins until you say so: a request of your own, or **Let it go on** on the Now page.
 - A request from outside may not use Shortcuts, Automator, Script Editor, Spotlight or Siri: through them it could start skymac's own
-  actions as if you had.
+  actions as if you had. It can ask you for them with `consent`, on a card with Touch ID after it ([consent.md](consent.md)).
+  What you allow belongs to that connection. Shortcuts and `skymac:` links then start nothing for the 30 minutes, also if
+  you end it sooner.
 - Cancelling an `ask` in Claude Code, or its `mcp` program going away, ends it.
 - Eight programs can be connected at once. Beyond that, `stop` and `status` still get through.
 - Turning the switch off or quitting skymac ends what runs and closes the connections. A waiting command then says that it got no answer.

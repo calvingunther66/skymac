@@ -12,6 +12,7 @@ final class ApprovalCard {
     /// For a question with something to read.
     static let readingSeconds = 180.0
     private static var open: ApprovalCard?
+    static var isOpen: Bool { open != nil }
 
     let panel: NSPanel
     private let seconds: Double
@@ -20,15 +21,18 @@ final class ApprovalCard {
 
     static func ask(_ question: Question) async -> Bool {
         // One question at a time. A second one while the first waits is refused.
-        guard open == nil else { return false }
+        guard open == nil, ConsentCard.open == nil, !ConsentProof.isAsking else { return false }
         let card = ApprovalCard(question)
         open = card
         defer { open = nil }
         return await card.run()
     }
 
-    /// Stop also answers no.
-    static func dismiss() { open?.finish(false) }
+    /// Stop also answers no, to either card.
+    static func dismiss() {
+        open?.finish(false)
+        ConsentCard.dismiss()
+    }
 
     init(_ question: Question) {
         seconds = question.detail == nil ? Self.seconds : Self.readingSeconds
@@ -149,17 +153,20 @@ struct CardView: View {
 }
 
 /// A button that only a person's own click presses.
-private struct RealButton: NSViewRepresentable {
+struct RealButton: NSViewRepresentable {
     let title: String
     let prominent: Bool
+    var isEnabled = true
     let action: () -> Void
 
     func makeNSView(context _: Context) -> RealButtonView { RealButtonView(title, prominent, action) }
-    func updateNSView(_: RealButtonView, context _: Context) {}
+    func updateNSView(_ view: RealButtonView, context _: Context) { (view.title, view.isEnabled) = (title, isEnabled) }
 }
 
 final class RealButtonView: NSView {
-    private let title: String
+    var title: String { didSet { setAccessibilityLabel(title); needsDisplay = true } }
+    /// Off, a click does nothing.
+    var isEnabled = true { didSet { setAccessibilityEnabled(isEnabled); needsDisplay = true } }
     private let prominent: Bool
     private let action: () -> Void
     private var isDown = false { didSet { needsDisplay = true } }
@@ -176,20 +183,20 @@ final class RealButtonView: NSView {
 
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
     override func accessibilityPerformPress() -> Bool { false }
-    override func mouseDown(with event: NSEvent) { isDown = RealClick.made(event) }
+    override func mouseDown(with event: NSEvent) { isDown = isEnabled && RealClick.made(event) }
     override func mouseUp(with event: NSEvent) {
-        let pressed = isDown && RealClick.made(event) && bounds.contains(convert(event.locationInWindow, from: nil))
+        let pressed = isDown && isEnabled && RealClick.made(event) && bounds.contains(convert(event.locationInWindow, from: nil))
         isDown = false
         if pressed { action() }
     }
 
     override func draw(_: NSRect) {
-        let fill = prominent ? NSColor(Color.agentFill) : NSColor.labelColor.withAlphaComponent(0.12)
+        let fill = !isEnabled ? NSColor.labelColor.withAlphaComponent(0.06) : prominent ? NSColor(Color.agentFill) : NSColor.labelColor.withAlphaComponent(0.12)
         (isDown ? fill.blended(withFraction: 0.2, of: .black) ?? fill : fill).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         let text = NSAttributedString(
             string: title,
-            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: prominent ? NSColor.white : .labelColor])
+            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: !isEnabled ? .secondaryLabelColor : prominent ? NSColor.white : .labelColor])
         let size = text.size()
         text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
     }

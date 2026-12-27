@@ -14,6 +14,8 @@ struct Details: Codable, Sendable, Equatable {
     }
     var words: String
     var steps: [Step]
+    /// What was asked for beyond the gate, in full.
+    var access: [String]? = nil
 }
 
 /// Asks the person to prove that they are there. A test puts its own in this place.
@@ -265,6 +267,7 @@ final class DetailLock {
         var details = details
         details.words = Journal.line(details.words)
         details.steps = Array(details.steps.prefix(200))
+        details.access = details.access.map { $0.prefix(50).map(Journal.line) }
         return try box(JSONEncoder().encode(details), showsFreely ? .open : .locked)
     }
 

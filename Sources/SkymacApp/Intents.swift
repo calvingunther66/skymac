@@ -2,6 +2,13 @@
 // MIT OR Apache-2.0. Changed for skymac. See THIRD_PARTY_NOTICES.md.
 import AppIntents
 
+/// The ways in that count as the person: shortcuts and links. See `Agent.refusesWaysIn`.
+@MainActor
+enum WaysIn {
+    static weak var agent: Agent?
+    static func check() throws { if agent?.refusesWaysIn == true { throw AccessOpen() } }
+}
+
 struct TalkToClaude: AppIntent {
     static let title: LocalizedStringResource = "Talk to Claude"
     static let description = IntentDescription(
@@ -9,6 +16,7 @@ struct TalkToClaude: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        try WaysIn.check()
         AppDelegate.shared.talk()
         return .result()
     }
@@ -26,8 +34,15 @@ struct AskClaude: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        try WaysIn.check()
         try AppDelegate.shared.hand(text)
         return .result()
+    }
+}
+
+struct AccessOpen: Error, CustomLocalizedStringResourceConvertible {
+    var localizedStringResource: LocalizedStringResource {
+        "A program outside skymac was given extra access, so shortcuts and links can’t start anything until that would have run out, at most 30 minutes."
     }
 }
 

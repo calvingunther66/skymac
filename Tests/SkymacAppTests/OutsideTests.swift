@@ -226,7 +226,7 @@ import Testing
         let hello = try await client.send("initialize")
         let words = (hello["result"] as? [String: Any])?["instructions"] as? String
         #expect(words?.contains("outside") == false && words?.contains("recall") == false)
-        #expect(try await client.tools() == ["look", "act", "ask", "status", "stop"])
+        #expect(try await client.tools() == ["look", "act", "consent", "ask", "status", "stop"])
         for tool in ["recall", "learn", "skill", "say", "listen"] {
             #expect(try await client.call(tool).contains("no tool of that name"), "\(tool)")
         }
