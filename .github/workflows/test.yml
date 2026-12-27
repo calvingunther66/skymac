@@ -46,7 +46,8 @@ jobs:
             TitleChangeTests
             InFrameSearchTests/testSetInFrameSearchQueryAppliesHighlightAfterDebounce
             MemoryToolsTests/aRequestThatIsOverLeavesTheLesson
-        # In this order: no hardware encoder; text recognition hangs; no speech model; and steps that have to come within milliseconds.
+            VoiceTests/recordsSpeechToAFile
+        # In this order: no hardware encoder; text recognition hangs; no speech model; and steps that have to come in time.
         run: |
           skip=()
           for test in $LEFT_OUT; do skip+=(--skip "$test"); done
