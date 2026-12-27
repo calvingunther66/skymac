@@ -583,7 +583,7 @@ public class TimelineWindowController: NSObject {
 
     private var timelineWindowDisplayID: CGDirectDisplayID? {
         guard let window else { return nil }
-        if let screen = window.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(window.frame) }) {
+        if let screen = window.screen ?? NSScreen.seen.first(where: { $0.frame.intersects(window.frame) }) {
             return screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
         }
         return nil
@@ -1476,7 +1476,7 @@ public class TimelineWindowController: NSObject {
 
         // Get the screen where the mouse cursor is located
         let mouseLocation = NSEvent.mouseLocation
-        guard let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.main else {
+        guard let targetScreen = NSScreen.seen.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.seenMain else {
             return
         }
 
@@ -1827,7 +1827,7 @@ public class TimelineWindowController: NSObject {
         guard let window = window, !isVisible else { return }
 
         let mouseLocation = NSEvent.mouseLocation
-        guard let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.main else {
+        guard let targetScreen = NSScreen.seen.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.seenMain else {
             return
         }
 
@@ -1843,9 +1843,9 @@ public class TimelineWindowController: NSObject {
     /// bake partially hidden timeline controls into the live screenshot.
     private func captureLiveScreenshotAsync() async -> NSImage? {
         let mouseLocation = NSEvent.mouseLocation
-        guard let targetScreen = NSScreen.screens.first(where: {
+        guard let targetScreen = NSScreen.seen.first(where: {
             NSMouseInRect(mouseLocation, $0.frame, false)
-        }) ?? NSScreen.main else {
+        }) ?? NSScreen.seenMain else {
             return nil
         }
 
@@ -2560,7 +2560,7 @@ public class TimelineWindowController: NSObject {
 
         // Get the screen where the mouse cursor is located
         let mouseLocation = NSEvent.mouseLocation
-        guard let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.main else {
+        guard let targetScreen = NSScreen.seen.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.seenMain else {
             return
         }
 

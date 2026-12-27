@@ -1,4 +1,5 @@
 import AppKit
+import RecorderShared
 import SwiftUI
 
 /// Where the island goes, and whether something full screen is in its way.
@@ -117,9 +118,13 @@ final class IslandPanel {
     private let turnedHere: () -> Void
     private let stop: (Island.Target) -> Void
     private let finish: () -> Void
+    private let bring: () -> Void
 
-    init(voice: @escaping () -> VoiceModel?, turnedHere: @escaping () -> Void, stop: @escaping (Island.Target) -> Void, finish: @escaping () -> Void) {
-        (self.voice, self.turnedHere, self.stop, self.finish) = (voice, turnedHere, stop, finish)
+    init(
+        voice: @escaping () -> VoiceModel?, turnedHere: @escaping () -> Void, stop: @escaping (Island.Target) -> Void, finish: @escaping () -> Void,
+        bring: @escaping () -> Void = {}
+    ) {
+        (self.voice, self.turnedHere, self.stop, self.finish, self.bring) = (voice, turnedHere, stop, finish, bring)
     }
 
     isolated deinit { rest() }
@@ -157,6 +162,7 @@ final class IslandPanel {
             case .announce(let word): AccessibilityNotification.Announcement(word).post()
             case .stop(let target): stop(target)
             case .finish: finish()
+            case .bring: bring()
             }
         }
     }
@@ -167,7 +173,8 @@ final class IslandPanel {
         guard island.shape != .none, let screen else { return hide() }
         let view = IslandView(
             island: island, voice: voice(), click: { [weak self] in self?.send(.clicked) },
-            stop: { [weak self, target = island.target] in if let target { self?.send(.stop(target)) } }, finish: { [weak self] in self?.send(.finish) })
+            stop: { [weak self, target = island.target] in if let target { self?.send(.stop(target)) } }, finish: { [weak self] in self?.send(.finish) },
+            bring: { [weak self] in self?.send(.bring) })
         let host = host ?? IslandHost(rootView: view)
         host.rootView = view
         var size = host.fittingSize
@@ -203,7 +210,7 @@ final class IslandPanel {
 
     private var screen: NSScreen? {
         let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first { $0.id == display } ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? .main
+        return NSScreen.seen.first { $0.id == display } ?? NSScreen.seen.first { $0.frame.contains(mouse) } ?? .seenMain
     }
 
     // MARK: Full screen

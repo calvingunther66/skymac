@@ -4280,7 +4280,7 @@ struct OCRMemoryBackpressurePolicy: Sendable {
 }
 
 enum OCRDisplayGeometry {
-    static func currentLargestActiveDisplayPixelCount() -> UInt64? {
+    static func currentLargestActiveDisplayPixelCount(isHidden: (CGDirectDisplayID) -> Bool = SeenScreens.isHidden) -> UInt64? {
         var displayCount: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &displayCount) == .success,
               displayCount > 0 else {
@@ -4296,7 +4296,9 @@ enum OCRDisplayGeometry {
             return nil
         }
 
-        return displayIDs.prefix(Int(displayCount)).reduce(0) { currentMax, displayID in
+        let seen = SeenScreens.seen(Array(displayIDs.prefix(Int(displayCount))), id: { $0 }, isHidden: isHidden)
+        guard !seen.isEmpty else { return nil }
+        return seen.reduce(0) { currentMax, displayID in
             let pixelCount = UInt64(CGDisplayPixelsWide(displayID)) * UInt64(CGDisplayPixelsHigh(displayID))
             return max(currentMax, pixelCount)
         }

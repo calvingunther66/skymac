@@ -1188,7 +1188,7 @@ public struct TimelineScaleFactor {
         // Use the screen where the mouse is (where the timeline will open),
         // not NSScreen.main (which is always the primary display)
         let mouseLocation = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens.first
+        let screen = NSScreen.seen.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) ?? NSScreen.seenMain ?? NSScreen.seen.first
         guard let screen else { return 1.0 }
         let screenHeight = screen.frame.height
         let rawScale = screenHeight / referenceHeight

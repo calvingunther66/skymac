@@ -22,6 +22,7 @@ struct NowPage: View {
     /// A Stop holds back what comes from outside skymac.
     var isHeld = false
     var letGoOn: () -> Void = {}
+    var bringHere: () -> Void = {}
 
     var body: some View {
         PageScroll("Now") {
@@ -29,6 +30,7 @@ struct NowPage: View {
                 SkyCursor(state: state.cursor, cell: 3).accessibilityHidden(true)
                 Text(state.sentence).font(.title3).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
+                if state.away != nil { Button("Bring it here", action: bringHere) }
                 if state.canStop { Button("Stop", action: stop) }
             }
             if isHeld {

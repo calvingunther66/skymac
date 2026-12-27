@@ -1,4 +1,5 @@
 import AppKit
+import RecorderShared
 import SkymacLook
 import SwiftUI
 
@@ -15,7 +16,10 @@ final class WorkPointer {
     func aim(at frame: CGRect, _ name: String, of pid: pid_t) async {
         let point = CGPoint(x: frame.midX, y: frame.midY)
         // Behind another window there is nothing to point at.
-        guard Self.owner(at: point) == pid, let top = NSScreen.screens.first?.frame.maxY else { return hide() }
+        // Nor is it drawn where the person does not look.
+        guard Self.owner(at: point) == pid, let top = NSScreen.seen.first?.frame.maxY,
+            NSScreen.seen.contains(where: { $0.frame.contains(CGPoint(x: point.x, y: top - point.y)) })
+        else { return hide() }
         hiding?.cancel()
         // The tip is one cell in.
         let place = NSPoint(x: point.x - Self.cell, y: top - point.y + Self.cell - Self.size.height)

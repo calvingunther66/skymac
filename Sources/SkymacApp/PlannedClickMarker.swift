@@ -1,4 +1,5 @@
 import AppKit
+import RecorderShared
 import SkymacCore
 import SkymacLook
 import SwiftUI
@@ -13,7 +14,7 @@ final class PlannedClickMarker {
     func show(_ click: PlannedClick) {
         hide()
         let point = Self.toAppKit(click.point)
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
+        guard let screen = NSScreen.seen.first(where: { $0.frame.contains(point) }) else { return }
         let panel = NSPanel(
             contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: false)
@@ -45,7 +46,7 @@ final class PlannedClickMarker {
 
     /// Between AppKit's bottom-left origin and the top-left one. Works both ways.
     static func toAppKit(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: point.x, y: (NSScreen.screens.first?.frame.height ?? 0) - point.y)
+        CGPoint(x: point.x, y: (NSScreen.seen.first?.frame.height ?? 0) - point.y)
     }
 }
 

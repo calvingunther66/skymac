@@ -437,6 +437,8 @@ the Mac stays responsive while Claude Code runs.
 `CGVirtualDisplay`, a private macOS class, called from Swift and Objective-C inside the app, behind an experimental switch. No Rust helper
 is needed: in a test during stage 1 it held a test app's window out of sight, and Accessibility could press its button. AutoCua's helper stays the
 reference for the details. Not known yet: whether everyday apps work there, and what it costs in memory. Check memory first.
+*Built:* a first version for Calculator and TextEdit, behind a switch that is off ([how it works](hidden-display.md)). A helper of its own makes the
+display. *Not tried yet:* the built code on a real display, and what it costs in memory.
 **Done when** Claude finishes a task there with no window or focus change on your screen.
 
 ### Later, only if needed

@@ -102,9 +102,11 @@ struct NowState: Equatable {
     var cursor = SkyState.idle
     var sentence = "Nothing is running."
     var canStop = false
+    /// The app that is worked in out of sight.
+    var away: String?
 
-    init(cursor: SkyState = .idle, sentence: String = "Nothing is running.", canStop: Bool = false) {
-        (self.cursor, self.sentence, self.canStop) = (cursor, sentence, canStop)
+    init(cursor: SkyState = .idle, sentence: String = "Nothing is running.", canStop: Bool = false, away: String? = nil) {
+        (self.cursor, self.sentence, self.canStop, self.away) = (cursor, sentence, canStop, away)
     }
 
     init(_ island: Island) {
@@ -122,7 +124,9 @@ struct NowState: Equatable {
         case .watching: sentence = island.isWatchingInVain ? "skymac is watching, but the screen is not being recorded." : "skymac is watching what you do."
         case .speaking: sentence = "skymac is speaking."
         }
-        self.init(cursor: island.cursor, sentence: sentence, canStop: island.canStop)
+        // A card and the microphone say more.
+        let away = [.needsYou, .listening].contains(island.mood) ? nil : island.awayLine.map { $0 + "." }
+        self.init(cursor: island.cursor, sentence: away ?? sentence, canStop: island.canStop, away: island.away)
     }
 }
 

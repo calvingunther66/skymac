@@ -12974,7 +12974,7 @@ public class SimpleTimelineViewModel: ObservableObject {
         let finalRect = CGRect(x: minX, y: minY, width: width, height: height)
 
         // Record shift+drag zoom region metric
-        if let screenSize = NSScreen.main?.frame.size {
+        if let screenSize = NSScreen.seenMain?.frame.size {
             let absoluteRect = CGRect(
                 x: finalRect.origin.x * screenSize.width,
                 y: finalRect.origin.y * screenSize.height,

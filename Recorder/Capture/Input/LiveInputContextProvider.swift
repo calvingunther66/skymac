@@ -197,13 +197,13 @@ final class LiveInputContextProvider: InputContextProviding, @unchecked Sendable
 
     // MARK: - Displays and windows
 
-    static func displayLayout() -> [InputDisplayGeometry] {
+    static func displayLayout(isHidden: (CGDirectDisplayID) -> Bool = SeenScreens.isHidden) -> [InputDisplayGeometry] {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
 
-        return ids.prefix(Int(count)).map { id in
+        return SeenScreens.seen(Array(ids.prefix(Int(count))), id: { $0 }, isHidden: isHidden).map { id in
             let bounds = CGDisplayBounds(id)
             let mode = CGDisplayCopyDisplayMode(id)
             let pixelWidth = mode?.pixelWidth ?? Int(bounds.width)

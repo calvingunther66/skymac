@@ -15,7 +15,7 @@ struct Island: Equatable {
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String) }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -29,6 +29,8 @@ struct Island: Equatable {
         case entered, left, clicked, tick
         /// Pressed, with what was there when the button was drawn.
         case stop(Target), finish
+        /// The app that is worked in out of sight, or nil once that is over. And "Bring it here", pressed.
+        case away(String?), bring
     }
 
     /// Seconds. The hold bridges the short wait between two steps.
@@ -57,6 +59,7 @@ struct Island: Equatable {
     private var isListening = false
     private var isRecording = false
     private var lesson: Teacher.Lesson?
+    private(set) var away: String?
 
     /// Stays until the peek is over.
     private var request: Request?
@@ -84,7 +87,7 @@ struct Island: Equatable {
     // MARK: Facts
 
     mutating func take(_ event: Event, at now: Date) -> [Effect] {
-        let before = (isOpen: isOpen, target: target)
+        let before = (isOpen: isOpen, target: target, away: away)
         // First what is due, so that nothing old comes back after it was hidden.
         var effects = expire(now)
         let wasOpen = isOpen
@@ -138,6 +141,8 @@ struct Island: Equatable {
             (isOpen, opensAt, closesAt) = (isPinned, nil, nil)
         case .tick: break
         case .stop(let target): if target == self.target, mayPress(now) { effects.append(.stop(target)) }
+        case .away(let app): away = app
+        case .bring: if canBring, mayPress(now) { effects.append(.bring) }
         case .finish:
             guard target == .lesson, mayPress(now) else { break }
             // It was open for a while, or never: what they did until now belonged to the task.
@@ -147,7 +152,7 @@ struct Island: Equatable {
         if isOpen, !wasOpen { effects += turn(now) }
         // After a card or a full-screen app it comes back as a pill.
         if shape == .none { (isInside, isOpen, isPinned, opensAt, closesAt) = (false, false, false, nil, nil) }
-        if target != before.target || isOpen && !before.isOpen { buttonsSince = now }
+        if target != before.target || away != before.away || isOpen && !before.isOpen { buttonsSince = now }
         return effects
     }
 
@@ -269,6 +274,8 @@ struct Island: Equatable {
 
     var canStop: Bool { ![nil, .needsYou, .done, .stopped, .failed].contains(mood) }
     var canFinish: Bool { mood == .watching }
+    var canBring: Bool { away != nil && mood != nil && mood != .needsYou }
+    var awayLine: String? { away.map { "Working out of sight in \(Self.cut($0))" } }
     var target: Target? {
         guard canStop else { return nil }
         return isListening ? .microphone : canFinish ? .lesson : request.map { .request($0.id) }

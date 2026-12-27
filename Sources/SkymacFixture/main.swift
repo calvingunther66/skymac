@@ -10,20 +10,24 @@ import AppKit
 // that only a label beside it names. On SIGUSR1 the X becomes `--then Y`. `--named` gives the button without a name one, so that all have one.
 // `--behind` adds a Reply that is switched off, and a second window behind this one with a Reply that is not. `--menu` adds a History menu
 // like a browser's, where Forward is off until Back was chosen. `--slow N` makes the list's app wait N microseconds each time.
+// In a bundle of its own it gets a list and a sheet, for the test that starts it hidden and cannot give it arguments.
+let isBundled = Bundle.main.bundleIdentifier == "dev.skymac.fixture"
 setvbuf(stdout, nil, _IONBF, 0)
 
 // Whoever started it may end without closing it, as a test that crashes does.
 let parent = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .main)
 parent.setEventHandler { exit(0) }
 parent.resume()
-if getppid() == 1 { exit(0) }
+// Started as an app, its parent is launchd. It then ends by itself after a while.
+if getppid() == 1, !isBundled { exit(0) }
+if isBundled { alarm(180) }
 
 @MainActor
 final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuItemValidation {
     private var window: NSWindow!
     private var behind: NSWindow?
     private var wentBack = false
-    private let rows = CommandLine.arguments.firstIndex(of: "--rows").flatMap { Int(CommandLine.arguments[$0 + 1]) } ?? 0
+    private let rows = CommandLine.arguments.firstIndex(of: "--rows").flatMap { Int(CommandLine.arguments[$0 + 1]) } ?? (isBundled ? 40 : 0)
     private let status = NSTextField(labelWithString: "Nothing yet")
     private let change = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
 
@@ -60,6 +64,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
             stack.addArrangedSubview(off)
         }
         if CommandLine.arguments.contains("--menu") { NSApp.mainMenu = menu() }
+        if isBundled { stack.addArrangedSubview(button("Ask", "ask-button", #selector(ask))) }
         stack.orientation = .vertical
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 24, bottom: 16, right: 24)
         window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 280, height: 330), styleMask: [.titled], backing: .buffered, defer: false)
@@ -184,6 +189,13 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     @objc private func load(_: NSButton) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [status] in status.stringValue = "Loading…" }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { [status] in status.stringValue = "Loaded" }
+    }
+
+    @objc private func ask(_: NSButton) {
+        let alert = NSAlert()
+        alert.messageText = "Sheet"
+        alert.addButton(withTitle: "Close it")
+        alert.beginSheetModal(for: window)
     }
 
     /// Its result takes a moment, as on a slow server.

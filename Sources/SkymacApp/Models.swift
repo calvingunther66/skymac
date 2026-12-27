@@ -169,6 +169,7 @@ final class Models {
         case (.scroll, _): ("scroll", false)
         case (.wait, _): ("wait", false)
         case (.open, _): ("open", false)
+        case (.openHidden, _): ("open", false)
         }
     }
 

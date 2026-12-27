@@ -194,7 +194,24 @@ struct WindowPictureTests {
         let goingOn = DetailAccess(continuable: [first.session!])
         let sealing = DetailAccess(isTurning: true)
 
+        var asking = Question(app: "TextEdit", what: "press “Delete”", why: "it deletes something")
+        asking.isOutOfSight = true
+        var shownThere = asking
+        shownThere.picture = HiddenSeenTests.picture(width: 600, height: 400)
+        var away = Island()
+        _ = away.take(.began(id: "one", text: "Add up the receipts", place: "Claude"), at: noon)
+        _ = away.take(.away("Calculator"), at: noon)
+        var opened = away
+        _ = opened.take(.clicked, at: noon)
+
         let pages: [(String, AnyView)] = [
+            ("card-away", AnyView(CardView(question: shownThere) { _ in })),
+            ("card-away-no-picture", AnyView(CardView(question: asking) { _ in })),
+            ("island-away", AnyView(VStack(spacing: 24) {
+                IslandView(island: away).frame(width: IslandView.said.width, height: IslandView.said.height)
+                IslandView(island: opened).frame(width: IslandView.openWidth, height: 150)
+            })),
+            ("now-away", AnyView(NowPage(state: NowState(away), history: HistoryLine(recording: .off, bytes: 0)))),
             ("now-quiet", AnyView(NowPage(history: HistoryLine(recording: .off, bytes: 0)))),
             ("now-held", AnyView(NowPage(history: HistoryLine(recording: .off, bytes: 0), isHeld: true))),
             (
