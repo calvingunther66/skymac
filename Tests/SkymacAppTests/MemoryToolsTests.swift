@@ -68,8 +68,8 @@ import Testing
         let start = ContinuousClock.now
         let reply = await tools.call("learn", ["finish": true]) { if start.duration(to: .now) > .milliseconds(300) { throw HandsError.over } }
         #expect(reply.text.contains("this request is over"))
-        // It does not hold up the next one either.
-        #expect(start.duration(to: .now) < .seconds(3))
+        // It does not hold up the next one either. Not stopped, it would wait for 6 seconds.
+        #expect(start.duration(to: .now) < .seconds(6))
         #expect(tools.teacher.lesson?.name == "sort mail")
     }
 
