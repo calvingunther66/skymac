@@ -44,7 +44,6 @@ jobs:
             CaptureTriggerSchedulingTests
             CaptureInputEventSchedulingTests
             TitleChangeTests
-            InFrameSearchTests/testSetInFrameSearchQueryAppliesHighlightAfterDebounce
             MemoryToolsTests/aRequestThatIsOverLeavesTheLesson
             VoiceTests/recordsSpeechToAFile
         # In this order: no hardware encoder; text recognition hangs; no speech model; and steps that have to come in time.

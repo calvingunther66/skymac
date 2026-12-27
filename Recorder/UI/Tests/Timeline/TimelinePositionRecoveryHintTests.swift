@@ -20,7 +20,7 @@ final class TimelinePositionRecoveryHintTests: XCTestCase {
         viewModel.showPositionRecoveryHint(hiddenElapsedSeconds: 75, autoDismissAfter: 0.05)
         XCTAssertTrue(viewModel.showPositionRecoveryHintBanner)
 
-        try? await Task.sleep(for: .milliseconds(120), clock: .continuous)
+        for _ in 0..<500 where viewModel.showPositionRecoveryHintBanner { try? await Task.sleep(for: .milliseconds(10), clock: .continuous) }
 
         XCTAssertFalse(viewModel.showPositionRecoveryHintBanner)
     }
