@@ -51,7 +51,7 @@ final class Journal {
         var session: UUID?
     }
 
-    /// "Keep Activity For", in days. 0 is forever.
+    /// "Keep activity for", in days. 0 is forever.
     nonisolated static let keepKey = "keepsActivityDays"
     nonisolated static let lengths = [7, 30, 90, 365, 0]
 

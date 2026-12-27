@@ -142,10 +142,17 @@ private func approval(_ answer: Journal.Entry.Approval.Answer) -> Journal.Entry.
         #expect(Need.needs(Need.Facts()).isEmpty)
         var facts = Need.Facts(
             historyFailed: true, hasAccessibility: false, hasScreenRecording: false, hasMicrophone: false, hasInputMonitoring: false,
-            recordsClicks: true, hasClaude: false, recordingInterrupted: true, recordingEnded: true, storageFull: true, textStopped: true)
+            recordsClicks: true, hasClaude: false, recordingInterrupted: true, recordingEnded: true, storageFull: true, textStopped: true,
+            crashed: true, recoveryFailed: true, restartNotAllowed: true, restartOff: true, remindsOfLogin: true)
         #expect(Need.needs(facts) == Need.allCases)
         facts.recordsClicks = false
         #expect(!Need.needs(facts).contains(.inputMonitoring))
+    }
+
+    @Test func everyNeedLeadsSomewhere() {
+        // Those without a page do it where they are, and only reports and the reminder can just be put away.
+        #expect(Need.allCases.filter { $0.page == nil } == [.recoveryFailed, .crashed, .restartNotAllowed, .restartOff, .openAtLogin])
+        #expect(Need.allCases.filter(\.canBePutAway) == [.recoveryFailed, .crashed, .openAtLogin])
     }
 
     @Test func theHeaderNeverSaysTheWordsOrTheControl() {
@@ -187,6 +194,11 @@ struct WindowPictureTests {
         let sealing = DetailAccess(isTurning: true)
 
         let pages: [(String, AnyView)] = [
+            ("now-quiet", AnyView(NowPage(history: HistoryLine(recording: .off, bytes: 0)))),
+            (
+                "now-trouble",
+                AnyView(NowPage(needs: Need.allCases, today: DaySummary(entries, on: noon), history: HistoryLine(recording: .interrupted)))
+            ),
             (
                 "now",
                 AnyView(

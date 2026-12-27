@@ -661,6 +661,10 @@ public actor DatabaseManager: DatabaseProtocol {
         try withTracedDatabaseOperation("set_frame_label") { db in try FrameLabelQueries.set(db: db, label) }
     }
 
+    public func labelCount() async throws -> Int {
+        try withTracedDatabaseOperation("count_frame_labels") { db in try FrameLabelQueries.count(db: db) }
+    }
+
     /// Frames recorded since `since` that have text but no label, oldest first.
     public func unlabelledFrameIDs(since: Date, excluding: Set<Int64> = [], limit: Int) async throws -> [Int64] {
         try withTracedDatabaseOperation("get_unlabelled_frames") { db in

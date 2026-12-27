@@ -7,6 +7,12 @@ import RecorderDatabase
 extension DashboardViewModel {
     // MARK: - Metric Event Recording
 
+    static func recordDateRange(coordinator: AppCoordinator, source: String, start: Date, end: Date) {
+        UIMetricsRecorder.recordDictionary(
+            coordinator: coordinator, type: .timelineFilterQuery,
+            payload: ["source": source, "startDate": Int64(start.timeIntervalSince1970 * 1000), "endDate": Int64(end.timeIntervalSince1970 * 1000)])
+    }
+
     /// Record a timeline open event
     public static func recordTimelineOpen(coordinator: AppCoordinator) {
         UIMetricsRecorder.record(coordinator: coordinator, type: .timelineOpens)
@@ -225,26 +231,6 @@ extension DashboardViewModel {
         )
     }
 
-    /// Record a debug-only watchdog hang trigger from the dashboard.
-    public static func recordDebugWatchdogHangTriggered(coordinator: AppCoordinator) {
-        UIMetricsRecorder.record(coordinator: coordinator, type: .debugWatchdogHangTriggered)
-    }
-
-    /// Record a debug-only capture interruption trigger from the dashboard.
-    public static func recordDebugCaptureInterruptionTriggered(coordinator: AppCoordinator) {
-        UIMetricsRecorder.record(coordinator: coordinator, type: .debugCaptureInterruptionTriggered)
-    }
-
-    /// Record a debug-only encoding interruption trigger from the dashboard.
-    public static func recordDebugEncodingInterruptionTriggered(coordinator: AppCoordinator) {
-        UIMetricsRecorder.record(coordinator: coordinator, type: .debugEncodingInterruptionTriggered)
-    }
-
-    /// Record a debug-only forced termination trigger from the dashboard.
-    public static func recordDebugForcedTerminationTriggered(coordinator: AppCoordinator) {
-        UIMetricsRecorder.record(coordinator: coordinator, type: .debugForcedTerminationTriggered)
-    }
-
     public static func recordDeveloperSettingToggle(
         coordinator: AppCoordinator,
         source: String,
@@ -260,11 +246,6 @@ extension DashboardViewModel {
                 "isEnabled": isEnabled
             ]
         )
-    }
-
-    /// Record a debug-only crash trigger from the dashboard.
-    public static func recordDebugCrashTriggered(coordinator: AppCoordinator) {
-        UIMetricsRecorder.record(coordinator: coordinator, type: .debugCrashTriggered)
     }
 
     public static func recordDateSearchSubmitted(
@@ -694,17 +675,6 @@ extension DashboardViewModel {
         )
     }
 
-    public static func recordSettingsSearchOpened(
-        coordinator: AppCoordinator,
-        source: String
-    ) {
-        UIMetricsRecorder.recordDictionary(
-            coordinator: coordinator,
-            type: .settingsSearchOpened,
-            payload: ["source": source]
-        )
-    }
-
     public static func recordRedactionRulesUpdated(
         coordinator: AppCoordinator,
         windowPatternCount: Int,
@@ -732,17 +702,6 @@ extension DashboardViewModel {
                 "enabled": enabled,
                 "source": source
             ]
-        )
-    }
-
-    public static func recordSystemMonitorSettingsOpened(
-        coordinator: AppCoordinator,
-        source: String
-    ) {
-        UIMetricsRecorder.recordDictionary(
-            coordinator: coordinator,
-            type: .systemMonitorSettingsOpened,
-            payload: ["source": source]
         )
     }
 

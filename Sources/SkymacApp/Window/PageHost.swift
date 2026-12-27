@@ -35,10 +35,10 @@ struct PageHost: View {
         case .history: HistoryHost(model: model, history: services.history)
         case .health: RecorderScreen(content: .health)
         case .voice:
-            if let settings = services.settings { VoicePage(settings: settings, islandChanged: services.islandChanged) }
-        case .claude: ClaudePage(lastAnswer: services.journal.entries.first { $0.by == .claude && $0.ending == .done }?.ended)
+            if let settings = services.settings { VoicePage(settings: settings, target: model.target, islandChanged: services.islandChanged) }
+        case .claude: ClaudePage(lastAnswer: services.journal.entries.first { $0.by == .claude && $0.ending == .done }?.ended, target: model.target)
             .task { await services.journal.load() }
-        case .safety: SafetyPage()
+        case .safety: SafetyPage(target: model.target)
         case .permissions: ScrollView { PermissionsView().frame(maxWidth: .infinity) }
         // One branch for all of them, so that the settings stay as they are from tab to tab.
         case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
@@ -53,12 +53,13 @@ private struct NowHost: View {
     @State private var state = NowState()
     @State private var facts = Need.Facts()
     @State private var history = HistoryLine()
+    @State private var reports = CrashReports()
 
     var body: some View {
         NowPage(
             state: state, needs: Need.needs(facts), today: DaySummary(services.journal.entries, on: .now),
             recent: Array(services.journal.entries.prefix(5)), history: history,
-            stop: services.stop, go: { model.go($0) },
+            stop: services.stop, go: { model.go($0) }, act: act, putAway: putAway,
             openEntry: { entry in
                 model.go(.activity)
                 model.openRows = [entry.id]
@@ -69,7 +70,7 @@ private struct NowHost: View {
         .task {
             await services.journal.load()
             var seconds = 0
-            var isSized = false
+            var isSized = false, askedAboutLogin = false, hasLooked = false
             while !Task.isCancelled {
                 refresh(checksDisk: seconds % 30 == 0)
                 if !isSized, RecorderHost.shared.state == .ready {
@@ -80,9 +81,52 @@ private struct NowHost: View {
                     facts.textStopped = await RecorderHost.shared.hasTextReadingStopped()
                     facts.recordingEnded = await RecorderHost.shared.hasStoppedByItself()
                 }
+                // These read report files and count the hours recorded, so not often.
+                if seconds % 60 == 0 || !hasLooked, RecorderHost.shared.state != .starting {
+                    hasLooked = true
+                    await lookAtReports()
+                }
+                if !askedAboutLogin, RecorderHost.shared.state == .ready {
+                    askedAboutLogin = true
+                    facts.remindsOfLogin = await RecorderHost.shared.remindsToOpenAtLogin()
+                }
+                // Once they have allowed it in Login Items. It does nothing while they have not.
+                if facts.restartNotAllowed, seconds % 30 == 29 { await RecorderHost.shared.retryRestartAfterCrash() }
                 seconds += 1
                 try? await Task.sleep(for: .seconds(1))
             }
+        }
+    }
+
+    private func lookAtReports() async {
+        reports = await RecorderHost.shared.crashReports()
+        (facts.crashed, facts.recoveryFailed) = (reports.hasCrash, reports.hasFailedRecovery)
+    }
+
+    private func act(_ need: Need) {
+        let recorder = RecorderHost.shared
+        switch need {
+        case .crashed, .recoveryFailed:
+            recorder.showReport(of: reports, isRecovery: need == .recoveryFailed)
+            putAway(need)
+        case .restartNotAllowed: recorder.openLoginItems()
+        case .restartOff: Task { await recorder.retryRestartAfterCrash() }
+        case .openAtLogin:
+            recorder.openAtLogin()
+            facts.remindsOfLogin = false
+        default: break
+        }
+    }
+
+    private func putAway(_ need: Need) {
+        switch need {
+        case .crashed, .recoveryFailed:
+            RecorderHost.shared.putAwayReport(of: reports, isRecovery: need == .recoveryFailed)
+            Task { await lookAtReports() }
+        case .openAtLogin:
+            RecorderHost.shared.stopRemindingToOpenAtLogin()
+            facts.remindsOfLogin = false
+        default: break
         }
     }
 
@@ -97,6 +141,8 @@ private struct NowHost: View {
         facts.recordsClicks = recorder.recordsClicks
         facts.hasClaude = ClaudeCode.program != nil
         facts.recordingInterrupted = recorder.isInterrupted
+        let restart = recorder.restartAfterCrash
+        (facts.restartNotAllowed, facts.restartOff) = (restart == .needsApproval, restart == .failed)
         if checksDisk { facts.storageFull = recorder.isStorageNearlyFull }
         history.recording =
             switch recorder.state {

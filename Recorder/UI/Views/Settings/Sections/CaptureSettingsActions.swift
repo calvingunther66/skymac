@@ -16,7 +16,6 @@ extension SettingsView {
         hasScreenRecordingPermission = checkScreenRecordingPermission()
         hasAccessibilityPermission = checkAccessibilityPermission()
         hasListenEventAccess = checkListenEventAccess()
-        browserExtractionPermissionStatus = await checkBrowserExtractionPermissionStatus()
     }
 
     func checkScreenRecordingPermission() -> Bool {
@@ -32,19 +31,6 @@ extension SettingsView {
 
     func checkListenEventAccess() -> Bool {
         CGPreflightListenEventAccess()
-    }
-
-    func requestScreenRecordingPermission() {
-        Task {
-            do {
-                _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-                await MainActor.run {
-                    hasScreenRecordingPermission = checkScreenRecordingPermission()
-                }
-            } catch {
-                Log.warning("[SettingsView] Screen recording permission request error: \(error)", category: .ui)
-            }
-        }
     }
 
     func requestAccessibilityPermission() {
@@ -79,18 +65,8 @@ extension SettingsView {
         return grantedAfterRequest
     }
 
-    func openScreenRecordingSettings() {
-        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
-        NSWorkspace.shared.open(url)
-    }
-
     func openAccessibilitySettings() {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-        NSWorkspace.shared.open(url)
-    }
-
-    func openListenEventSettings() {
-        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
         NSWorkspace.shared.open(url)
     }
 
@@ -103,62 +79,6 @@ extension SettingsView {
         if let privacyURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") {
             NSWorkspace.shared.open(privacyURL)
         }
-    }
-
-    func checkBrowserExtractionPermissionStatus() async -> PermissionStatus {
-        let probeBundleIDs = ["com.apple.Safari", "com.google.Chrome"]
-        var cachedStates = inPageURLCachedPermissionStates()
-
-        var installedBundleIDs: [String] = []
-        await MainActor.run {
-            installedBundleIDs = probeBundleIDs.filter {
-                NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
-            }
-        }
-
-        guard !installedBundleIDs.isEmpty else {
-            return .notDetermined
-        }
-
-        var allGranted = true
-        var anyDenied = false
-
-        for bundleID in installedBundleIDs {
-            let status = await inPageURLPermissionStatusAsync(
-                for: bundleID,
-                askUserIfNeeded: false
-            )
-            let resolvedState = await resolvedInPageURLPermissionState(
-                from: status,
-                bundleID: bundleID,
-                previousState: nil,
-                cachedState: cachedStates[bundleID]
-            )
-            if inPageURLPermissionStateForCache(resolvedState) != nil {
-                cachedStates[bundleID] = resolvedState
-            }
-
-            switch resolvedState {
-            case .granted:
-                continue
-            case .denied:
-                anyDenied = true
-                allGranted = false
-            case .needsConsent, .unavailable:
-                allGranted = false
-            }
-        }
-
-        if allGranted {
-            persistInPageURLCachedPermissionStates(cachedStates)
-            return .granted
-        }
-        if anyDenied {
-            persistInPageURLCachedPermissionStates(cachedStates)
-            return .denied
-        }
-        persistInPageURLCachedPermissionStates(cachedStates)
-        return .notDetermined
     }
 
     @MainActor

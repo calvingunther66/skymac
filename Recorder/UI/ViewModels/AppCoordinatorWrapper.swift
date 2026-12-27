@@ -76,10 +76,6 @@ public class AppCoordinatorWrapper: ObservableObject {
         await updateStatus()
     }
 
-    public func dismissAccessibilityWarning() {
-        showAccessibilityPermissionWarning = false
-    }
-
     public func stopPipeline() async throws {
         try await coordinator.stopPipeline()
         await updateStatus()

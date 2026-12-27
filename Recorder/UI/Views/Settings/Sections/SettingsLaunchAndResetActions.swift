@@ -31,67 +31,6 @@ extension SettingsView {
         }
     }
 
-    /// Show or hide the Dock icon (and Cmd+Tab presence) for skymac.
-    func setDockIconVisibility(visible: Bool) {
-        let foregroundWindow = currentForegroundAppWindow()
-        let targetPolicy: NSApplication.ActivationPolicy = visible ? .regular : .accessory
-        let changed = NSApp.setActivationPolicy(targetPolicy)
-        let policyName = visible ? "regular" : "accessory"
-
-        Log.info(
-            "[SettingsView] Dock icon visibility updated visible=\(visible) policy=\(policyName) changed=\(changed)",
-            category: .ui
-        )
-
-        if visible {
-            NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
-            NSApp.activate(ignoringOtherApps: true)
-        } else if let foregroundWindow {
-            keepForegroundWindowVisibleAfterDockRemoval(foregroundWindow)
-        }
-
-        recordDockIconVisibilityMetric(enabled: visible)
-    }
-
-    private func currentForegroundAppWindow() -> NSWindow? {
-        NSApp.windows.first { candidate in
-            guard candidate.level == .normal else { return false }
-            guard candidate.isVisible, !candidate.isMiniaturized else { return false }
-            guard candidate.alphaValue > 0.01 else { return false }
-
-            return candidate.canBecomeKey
-                || candidate.canBecomeMain
-                || candidate.isKeyWindow
-                || candidate.isMainWindow
-        }
-    }
-
-    private func keepForegroundWindowVisibleAfterDockRemoval(_ window: NSWindow) {
-        NSApp.unhide(nil)
-        NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-
-        Log.info(
-            "[SettingsView] Restored foreground window after Dock icon removal title=\(window.title)",
-            category: .ui
-        )
-    }
-
-    func recordDockIconVisibilityMetric(enabled: Bool) {
-        Task {
-            let metadata = Self.inPageURLMetricMetadata([
-                "enabled": enabled,
-                "source": "settings_startup_card"
-            ])
-            try? await coordinatorWrapper.coordinator.recordMetricEvent(
-                metricType: .dockIconVisibilityToggle,
-                metadata: metadata
-            )
-        }
-    }
-
     func recordMouseClickCaptureToggleMetric(enabled: Bool, outcome: String) {
         Task {
             let metadata = Self.inPageURLMetricMetadata([
@@ -419,11 +358,6 @@ extension SettingsView {
         commentShortcut = commentValue
         Task { await saveAllShortcuts() }
 
-        // Startup
-        launchAtLogin = SettingsDefaults.launchAtLogin
-        setLaunchAtLogin(enabled: SettingsDefaults.launchAtLogin)
-        showDockIcon = SettingsDefaults.showDockIcon
-
         // Appearance
         theme = SettingsDefaults.theme
         applyTheme(SettingsDefaults.theme)
@@ -497,8 +431,6 @@ extension SettingsView {
         settingsStore.set(SettingsDefaults.phraseLevelRedactionEnabled, forKey: phraseLevelRedactionEnabledDefaultsKey)
         phraseLevelRedactionPhrasesRaw = SettingsDefaults.phraseLevelRedactionPhrases
         phraseLevelRedactionInput = ""
-        excludeSafariPrivate = SettingsDefaults.excludeSafariPrivate
-        excludeChromeIncognito = SettingsDefaults.excludeChromeIncognito
 
         Task {
             await applyCaptureConfigMutation(

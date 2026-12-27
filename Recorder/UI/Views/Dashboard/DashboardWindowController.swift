@@ -1,17 +1,9 @@
 import AppKit
-import SwiftUI
 import RecorderCore
+import SwiftUI
 import RecorderShared
 
-private enum DashboardWindowSizing {
-    static let defaultWidth: CGFloat = 1000
-    static let defaultHeight: CGFloat = 700
-    static let minWidth: CGFloat = 760
-    static let minHeight: CGFloat = 700
-}
-
-/// Manages the dashboard window as an on-demand window
-/// This follows the menu bar app pattern where windows are only created when requested
+/// Shows, hides and toggles skymac's window, which the app hosts in place of the recorder's old one.
 @MainActor
 public class DashboardWindowController: NSObject {
 
@@ -22,8 +14,7 @@ public class DashboardWindowController: NSObject {
     // MARK: - Properties
 
     private(set) var window: NSWindow?
-    private var coordinator: AppCoordinator?
-    /// skymac's own window, which the app hosts in place of this one. See `RecorderHost.host`.
+    /// skymac's own window. See `RecorderHost.host`.
     var elsewhere: (window: () -> NSWindow?, show: () -> Void)?
 
     /// Whether the dashboard window is currently visible
@@ -48,12 +39,10 @@ public class DashboardWindowController: NSObject {
         }
     }
 
-    // MARK: - Configuration
+    /// Nothing is built here any more; the recorder still calls it.
+    public func configure(coordinator _: AppCoordinator) {}
 
-    /// Configure with the app coordinator (call once during app launch)
-    public func configure(coordinator: AppCoordinator) {
-        self.coordinator = coordinator
-    }
+    // MARK: - Closing
 
     nonisolated static func shouldPerformCloseSideEffects(isApplicationTerminating: Bool) -> Bool {
         !isApplicationTerminating
@@ -65,44 +54,15 @@ public class DashboardWindowController: NSObject {
     public func show() {
         Log.info("[DashboardWindowController] show requested state=\(windowStateSnapshot())", category: .ui)
 
-        if let elsewhere {
-            let wasVisible = isVisible && window?.isVisible == true
-            elsewhere.show()
-            window = elsewhere.window()
-            isVisible = true
-            if !wasVisible { NotificationCenter.default.post(name: .dashboardDidOpen, object: nil) }
+        guard let elsewhere else {
+            Log.error("[DashboardWindowController] Cannot show - no window is hosted", category: .ui)
             return
         }
-
-        // If window already exists and is visible, just bring it to front
-        if let window = window, window.isVisible {
-            Log.info("[DashboardWindowController] show routed to bringToFront (window already visible)", category: .ui)
-            bringToFront()
-            return
-        }
-
-        guard let coordinator = coordinator else {
-            Log.error("[DashboardWindowController] Cannot show - coordinator not configured", category: .ui)
-            return
-        }
-
-        // Create window if needed
-        if window == nil {
-            Log.info("[DashboardWindowController] creating dashboard window", category: .ui)
-            window = createWindow(coordinator: coordinator)
-        }
-
-        guard let window = window else { return }
-
-        // Show the window
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-
+        let wasVisible = isVisible && window?.isVisible == true
+        elsewhere.show()
+        window = elsewhere.window()
         isVisible = true
-        Log.info("[DashboardWindowController] show completed state=\(windowStateSnapshot())", category: .ui)
-
-        // Post notification
-        NotificationCenter.default.post(name: .dashboardDidOpen, object: nil)
+        if !wasVisible { NotificationCenter.default.post(name: .dashboardDidOpen, object: nil) }
     }
 
     /// Hide the dashboard window
@@ -155,52 +115,6 @@ public class DashboardWindowController: NSObject {
     public func showDashboard() {
         show()
         NotificationCenter.default.post(name: .openDashboard, object: nil)
-    }
-
-    /// Update the dashboard window title used for metadata/window-list consumers.
-    func updateWindowTitle(_ title: String) {
-        window?.title = title
-    }
-
-    // MARK: - Window Creation
-
-    private func createWindow(coordinator: AppCoordinator) -> NSWindow {
-        // Create the SwiftUI view for the dashboard content
-        let dashboardContent = DashboardContentView(coordinator: coordinator)
-
-        // Create hosting controller
-        let hostingController = NSHostingController(rootView: dashboardContent)
-
-        // Create window
-        let window = DashboardWindow(contentViewController: hostingController)
-
-        // Configure window properties
-        window.title = "Dashboard"
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        window.setContentSize(
-            NSSize(
-                width: DashboardWindowSizing.defaultWidth,
-                height: DashboardWindowSizing.defaultHeight
-            )
-        )
-        window.minSize = NSSize(
-            width: DashboardWindowSizing.minWidth,
-            height: DashboardWindowSizing.minHeight
-        )
-        window.center()
-
-        // Set window level and appearance
-        window.level = .normal
-        window.collectionBehavior = [.managed, .participatesInCycle]
-        window.backgroundColor = NSColor.recorderPage
-        window.appearance = nil  // inherit Auto/Light/Dark from NSApp.appearance
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-
-        // Set delegate to handle window events
-        window.delegate = self
-
-        return window
     }
 
     // MARK: - Navigate to View
@@ -283,330 +197,6 @@ private extension DashboardWindowController {
         let windowMini = window?.isMiniaturized ?? false
 
         return "controllerVisible=\(isVisible) windowExists=\(windowExists) windowVisible=\(windowVisible) windowKey=\(windowKey) windowMain=\(windowMain) windowMini=\(windowMini) appHidden=\(NSApp.isHidden) appActive=\(NSApp.isActive)"
-    }
-}
-
-// MARK: - Dashboard Content View
-
-/// SwiftUI view that wraps the dashboard content
-/// This handles navigation between dashboard and settings views
-struct DashboardContentView: View {
-    let coordinator: AppCoordinator
-
-    /// Wrapper for coordinator to inject as environment object for child views
-    @StateObject private var coordinatorWrapper: AppCoordinatorWrapper
-
-    /// Manager for launch on login reminder
-    @StateObject private var launchOnLoginReminderManager: LaunchOnLoginReminderManager
-
-    /// Dashboard view model - hoisted here so it persists across tab switches
-    @StateObject private var dashboardViewModel: DashboardViewModel
-
-    @State private var selectedView: DashboardSelectedView = .dashboard
-    @State private var currentSettingsTabTitle = SettingsTab.general.rawValue
-    @State private var initialSettingsTab: SettingsTab? = nil
-    @State private var initialSettingsScrollTargetID: String? = nil
-    @State private var hasLoadedDashboard = false
-    /// Forces a SwiftUI refresh when global appearance preferences change.
-    @State private var appearanceRefreshTick = 0
-
-    init(coordinator: AppCoordinator) {
-        self.coordinator = coordinator
-        self._coordinatorWrapper = StateObject(wrappedValue: AppCoordinatorWrapper(coordinator: coordinator))
-        self._launchOnLoginReminderManager = StateObject(wrappedValue: LaunchOnLoginReminderManager(coordinator: coordinator))
-        self._dashboardViewModel = StateObject(wrappedValue: DashboardViewModel(coordinator: coordinator))
-    }
-
-    var body: some View {
-        ZStack {
-            // Persistent background prevents titlebar flash during tab transitions
-            Color.recorderPage
-                .ignoresSafeArea()
-
-            selectedContent
-                .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                .animation(.easeInOut(duration: 0.2), value: selectedView)
-        }
-        .frame(
-            minWidth: DashboardWindowSizing.minWidth,
-            minHeight: DashboardWindowSizing.minHeight
-        )
-        .onAppear {
-            updateDashboardWindowTitle()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openDashboard)) { notification in
-            handleOpenDashboard(notification: notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .dashboardShowSettings)) { _ in
-            handleDashboardShowSettings()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .fontStyleDidChange)) { _ in
-            appearanceRefreshTick &+= 1
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .toggleSettings)) { _ in
-            handleToggleSettings()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in
-            handleOpenSettings()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettingsAppearance)) { _ in
-            handleOpenSettingsAppearance()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPower)) { _ in
-            handleOpenSettingsPower()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettingsTags)) { _ in
-            handleOpenSettingsTags()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettingsAI)) { _ in
-            handleOpenSettingsAI()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPauseReminderInterval)) { _ in
-            handleOpenSettingsPauseReminderInterval()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPowerOCRCard)) { _ in
-            handleOpenSettingsPowerOCRCard()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSettingsPowerOCRPriority)) { _ in
-            handleOpenSettingsPowerOCRPriority()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .settingsSelectedTabDidChange)) { notification in
-            handleSettingsSelectedTabDidChange(notification: notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openSystemMonitor)) { _ in
-            handleOpenSystemMonitor()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .toggleSystemMonitor)) { _ in
-            handleToggleSystemMonitor()
-        }
-    }
-
-    // MARK: - Notification Handlers
-    // Extracted from the .onReceive chain above: a long chain of inline
-    // closures (particularly ones containing ternaries/enum comparisons)
-    // pushes the type-checker over its time budget in release builds
-    // ("unable to type-check this expression in reasonable time"). One
-    // statement per closure keeps each node in the SwiftUI modifier chain
-    // trivial to infer.
-
-    private func handleOpenDashboard(notification: Notification) {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .dashboard
-        }
-        updateDashboardWindowTitle()
-    }
-
-    private func handleDashboardShowSettings() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        updateDashboardWindowTitle()
-    }
-
-    private func handleToggleSettings() {
-        // Toggle: if on settings go to dashboard, otherwise go to settings
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = selectedView == .settings ? .dashboard : .settings
-        }
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettings() {
-        initialSettingsTab = nil
-        initialSettingsScrollTargetID = nil
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettingsAppearance() {
-        initialSettingsTab = nil
-        initialSettingsScrollTargetID = nil
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        // General tab contains Appearance settings - it's the default tab
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettingsPower() {
-        initialSettingsTab = .power
-        initialSettingsScrollTargetID = nil
-        currentSettingsTabTitle = SettingsTab.power.rawValue
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettingsTags() {
-        initialSettingsTab = .tags
-        initialSettingsScrollTargetID = nil
-        currentSettingsTabTitle = SettingsTab.tags.rawValue
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettingsAI() {
-        initialSettingsTab = .ai
-        initialSettingsScrollTargetID = nil
-        currentSettingsTabTitle = SettingsTab.ai.rawValue
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettingsPauseReminderInterval() {
-        initialSettingsTab = .capture
-        initialSettingsScrollTargetID = SettingsView.pauseReminderIntervalTargetID
-        currentSettingsTabTitle = SettingsTab.capture.rawValue
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettingsPowerOCRCard() {
-        initialSettingsTab = .power
-        initialSettingsScrollTargetID = SettingsView.powerOCRCardTargetID
-        currentSettingsTabTitle = SettingsTab.power.rawValue
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleOpenSettingsPowerOCRPriority() {
-        initialSettingsTab = .power
-        initialSettingsScrollTargetID = SettingsView.powerOCRPriorityTargetID
-        currentSettingsTabTitle = SettingsTab.power.rawValue
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .settings
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleSettingsSelectedTabDidChange(notification: Notification) {
-        guard let tab = notification.userInfo?["tab"] as? String, !tab.isEmpty else {
-            return
-        }
-        currentSettingsTabTitle = tab
-        if selectedView == .settings {
-            updateDashboardWindowTitle()
-        }
-    }
-
-    private func handleOpenSystemMonitor() {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            selectedView = .monitor
-        }
-        DashboardWindowController.shared.show()
-        updateDashboardWindowTitle()
-    }
-
-    private func handleToggleSystemMonitor() {
-        if selectedView == .monitor,
-           DashboardWindowController.shared.isVisible,
-           let window = DashboardWindowController.shared.window,
-           (window.isKeyWindow || window.attachedSheet != nil) && NSApp.isActive {
-            // Already showing monitor and frontmost — toggle monitor off by hiding window
-            DashboardWindowController.shared.hide()
-        } else {
-            // Show system monitor
-            withAnimation(.easeInOut(duration: 0.2)) {
-                selectedView = .monitor
-            }
-            DashboardWindowController.shared.show()
-            updateDashboardWindowTitle()
-        }
-    }
-
-    @ViewBuilder
-    private var selectedContent: some View {
-        switch selectedView {
-        case .dashboard:
-            DashboardView(
-                viewModel: dashboardViewModel,
-                coordinator: coordinator,
-                launchOnLoginReminderManager: launchOnLoginReminderManager,
-                hasLoadedInitialData: $hasLoadedDashboard
-            )
-
-        case .settings:
-            SettingsView(
-                initialTab: initialSettingsTab,
-                initialScrollTargetID: initialSettingsScrollTargetID
-            )
-            .environmentObject(coordinatorWrapper)
-            .onDisappear {
-                // Clear the initial tab when leaving settings
-                initialSettingsTab = nil
-                initialSettingsScrollTargetID = nil
-            }
-
-        case .monitor:
-            SystemMonitorView(coordinator: coordinator)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private func updateDashboardWindowTitle() {
-        let title: String
-        switch selectedView {
-        case .dashboard:
-            title = "Dashboard"
-        case .settings:
-            title = "Settings - \(currentSettingsTabTitle)"
-        case .monitor:
-            title = "System Monitor"
-        }
-
-        DashboardWindowController.shared.updateWindowTitle(title)
-    }
-}
-
-// MARK: - Dashboard Selected View
-
-enum DashboardSelectedView {
-    case dashboard
-    case settings
-    case monitor
-}
-
-/// Dashboard window that restores native maximize/restore behavior
-/// when double-clicking the title bar area.
-private final class DashboardWindow: NSWindow {
-    override func sendEvent(_ event: NSEvent) {
-        if shouldToggleZoom(for: event) {
-            zoom(nil)
-            return
-        }
-
-        super.sendEvent(event)
-    }
-
-    private func shouldToggleZoom(for event: NSEvent) -> Bool {
-        guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }
-        guard styleMask.contains(.titled), styleMask.contains(.resizable) else { return false }
-
-        return isPointInTitleBar(event.locationInWindow)
-    }
-
-    private func isPointInTitleBar(_ point: NSPoint) -> Bool {
-        let titleBarMinY = contentLayoutRect.maxY
-        return point.y >= titleBarMinY
     }
 }
 

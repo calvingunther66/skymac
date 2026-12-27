@@ -2,6 +2,7 @@ import AppKit
 import RecorderCore
 import RecorderProcessing
 import RecorderShared
+import ServiceManagement
 import SwiftUI
 
 // What skymac's window, which the app hosts, needs of the recorder: its screens as pages, a few facts,
@@ -10,9 +11,9 @@ import SwiftUI
 /// One of the recorder's screens. It runs only while it is on the screen.
 public struct RecorderPage: View {
     public enum Content: Equatable {
-        /// The dashboard: time per app, screen time, days and storage.
+        /// Screen History: time per app, screen time, days and storage.
         case history
-        /// The system monitor.
+        /// Background work and what skymac costs.
         case health
         /// `target`: a row to scroll to, from `RecorderRoute`.
         case settings(SettingsTab, target: String?)
@@ -25,28 +26,11 @@ public struct RecorderPage: View {
 
     public var body: some View {
         switch content {
-        case .history: HistoryDashboard(coordinator: wrapper.coordinator)
-        case .health: SystemMonitorView(coordinator: wrapper.coordinator, isEmbedded: true)
+        case .history: ScreenHistoryHost(coordinator: wrapper.coordinator)
+        case .health: HealthHost(coordinator: wrapper.coordinator)
         case .settings(let tab, let target):
-            SettingsView(initialTab: tab, initialScrollTargetID: target, isEmbedded: true).environmentObject(wrapper)
+            SettingsView(initialTab: tab, initialScrollTargetID: target).environmentObject(wrapper)
         }
-    }
-}
-
-private struct HistoryDashboard: View {
-    let coordinator: AppCoordinator
-    @StateObject private var viewModel: DashboardViewModel
-    @StateObject private var reminder: LaunchOnLoginReminderManager
-    @State private var hasLoaded = false
-
-    init(coordinator: AppCoordinator) {
-        self.coordinator = coordinator
-        _viewModel = StateObject(wrappedValue: DashboardViewModel(coordinator: coordinator))
-        _reminder = StateObject(wrappedValue: LaunchOnLoginReminderManager(coordinator: coordinator))
-    }
-
-    var body: some View {
-        DashboardView(viewModel: viewModel, coordinator: coordinator, launchOnLoginReminderManager: reminder, hasLoadedInitialData: $hasLoaded)
     }
 }
 
@@ -98,7 +82,66 @@ public enum RecorderRoute: Equatable, Sendable {
     }
 }
 
+/// A crash, and a recovery after one that failed, which the person has not looked at yet.
+public struct CrashReports: Sendable {
+    var crash: DashboardCrashReportSummary?
+    var recovery: WALFailureCrashReportSummary?
+
+    public init() {}
+    public var hasCrash: Bool { crash != nil }
+    public var hasFailedRecovery: Bool { recovery != nil }
+}
+
+/// Whether skymac starts again by itself after a crash.
+public enum RestartAfterCrash: Sendable { case on, needsApproval, failed }
+
 extension RecorderHost {
+    /// Reads report files, away from the main thread.
+    public func crashReports() async -> CrashReports {
+        guard state != .starting else { return CrashReports() }
+        return await Task.detached(priority: .utility) {
+            var reports = CrashReports()
+            reports.crash = DashboardViewModel.unseenCrashReport(in: settingsStore)
+            reports.recovery = DashboardViewModel.unseenWALFailure(in: settingsStore)
+            return reports
+        }.value
+    }
+
+    public func showReport(of reports: CrashReports, isRecovery: Bool) {
+        guard let file = isRecovery ? reports.recovery?.fileURL : reports.crash?.fileURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
+    public func putAwayReport(of reports: CrashReports, isRecovery: Bool) {
+        if isRecovery {
+            if let report = reports.recovery { DashboardViewModel.putAway(report, in: settingsStore) }
+        } else if let report = reports.crash {
+            DashboardViewModel.putAway(report, in: settingsStore)
+        }
+    }
+
+    public var restartAfterCrash: RestartAfterCrash {
+        guard state != .starting else { return .on }
+        return switch CrashRecoveryManager.shared.userFacingStatus {
+        case .available: .on
+        case .requiresApproval: .needsApproval
+        case .unavailable: .failed
+        }
+    }
+
+    public func retryRestartAfterCrash() async { await CrashRecoveryManager.shared.retryActivationAfterApprovalChange() }
+
+    public func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
+
+    public func remindsToOpenAtLogin() async -> Bool {
+        guard state == .ready, let coordinator = coordinatorWrapper?.coordinator else { return false }
+        return await LaunchOnLoginReminder.isDue(coordinator)
+    }
+
+    public func openAtLogin() { LaunchOnLoginReminder.enable() }
+
+    public func stopRemindingToOpenAtLogin() { LaunchOnLoginReminder.dismiss() }
+
     /// Nil while the history is not open.
     public func page(_ content: RecorderPage.Content) -> RecorderPage? {
         guard state == .ready, let coordinatorWrapper else { return nil }
@@ -150,7 +193,10 @@ extension RecorderHost {
     public func hasTextReadingStopped() async -> Bool {
         guard state == .ready, let coordinator = coordinatorWrapper?.coordinator, let stats = await coordinator.getQueueStatistics() else { return false }
         if stats.isOCRDegraded { return true }
-        guard stats.ocrQueueDepth > 0, !coordinator.getCurrentPowerState().isPaused else {
+        // Older screens that wait on purpose, and reading that is turned off, have not stopped.
+        guard stats.ocrQueueDepth > stats.heldCount, OCRPowerSettingsSnapshot.fromDefaults(settingsStore).ocrEnabled,
+            !coordinator.getCurrentPowerState().isPaused
+        else {
             Self.textProgress = nil
             return false
         }

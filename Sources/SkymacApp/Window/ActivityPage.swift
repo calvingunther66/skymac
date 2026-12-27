@@ -24,7 +24,7 @@ struct ActivityPage: View {
     var clear: () -> Void = {}
     var now = Date.now
     @Binding var open: Set<UUID>
-    /// "Keep Activity For", in days. 0 is forever.
+    /// "Keep activity for", in days. 0 is forever.
     var keeps = 30
     var stored: [SessionFiles.Kept] = []
     var keep: (Int) -> Void = { _ in }
@@ -79,7 +79,7 @@ struct ActivityPage: View {
         VStack(alignment: .leading, spacing: 4) {
             // Longer acts at once. Shorter asks first, if it would remove anything.
             Picker(
-                "Keep Activity For",
+                "Keep activity for",
                 selection: Binding(
                     get: { keeps },
                     set: { days in
@@ -186,11 +186,11 @@ struct DetailsSwitch: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                Text("Show Details Without Unlocking")
+                Text("Show details without unlocking")
                     .accessibilityHidden(true)
                 Spacer(minLength: 12)
                 // An ordinary switch, for the keyboard and VoiceOver too: turning it on asks for Touch ID or the password.
-                Toggle("Show Details Without Unlocking", isOn: Binding(get: { access.showsFreely }, set: { access.turn($0) }))
+                Toggle("Show details without unlocking", isOn: Binding(get: { access.showsFreely }, set: { access.turn($0) }))
                     .toggleStyle(.switch).labelsHidden()
                     // Turning it off needs no question, so it stays possible when details cannot be read.
                     .disabled(access.isTurning || access.state == .asking || (access.state == .unavailable && !access.showsFreely))

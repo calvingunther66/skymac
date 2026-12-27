@@ -61,6 +61,14 @@ enum FrameLabelQueries {
         }
     }
 
+    static func count(db: OpaquePointer) throws -> Int {
+        let sql = "SELECT COUNT(*) FROM frame_label;"
+        return try run(db, sql) { statement in
+            guard sqlite3_step(statement) == SQLITE_ROW else { throw failure(db, sql) }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
+    }
+
     static func source(db: OpaquePointer, frameID: Int64) throws -> FrameLabelSource? {
         let sql = """
             SELECT f.createdAt, s.bundleID, s.windowName, s.browserUrl, c.c0

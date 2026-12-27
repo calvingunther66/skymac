@@ -1791,48 +1791,6 @@ extension Color {
 
 // MARK: - Ping Dot View
 
-/// A pulsating dot indicator for status display
-/// Use for showing active/connected states (green) or warning/disconnected states (orange)
-public struct PingDotView: View {
-    let color: Color
-    let size: CGFloat
-    let isAnimating: Bool
-
-    @State private var isPulsing = false
-
-    public init(color: Color, size: CGFloat = 8, isAnimating: Bool = true) {
-        self.color = color
-        self.size = size
-        self.isAnimating = isAnimating
-    }
-
-    public var body: some View {
-        ZStack {
-            if isAnimating {
-                Circle()
-                    .fill(color)
-                    .frame(width: size, height: size)
-                    .scaleEffect(isPulsing ? 2.0 : 1.0)
-                    .opacity(isPulsing ? 0.0 : 0.6)
-            }
-
-            Circle()
-                .fill(color)
-                .frame(width: size, height: size)
-        }
-        .onAppear {
-            if isAnimating {
-                withAnimation(
-                    Animation.easeOut(duration: 3.0)
-                        .repeatForever(autoreverses: false)
-                ) {
-                    isPulsing = true
-                }
-            }
-        }
-    }
-}
-
 // MARK: - Notifications
 
 extension Notification.Name {
@@ -1843,4 +1801,3 @@ extension Notification.Name {
     /// Posted to request a force restart of the AI Visual Semantic Indexer
     public static let forceRestartSemanticIndexing = Notification.Name("forceRestartSemanticIndexing")
 }
-

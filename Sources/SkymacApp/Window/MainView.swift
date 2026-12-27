@@ -27,7 +27,13 @@ struct MainView: View {
                 TextField("Search Settings", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .focused($isSearching)
-                    .onSubmit { if let first = WindowPage.settings(matching: query).first { model.go(first) } }
+                    .onSubmit {
+                        if let hit = SettingsSearch.hits(matching: query).first {
+                            model.go(hit.page, target: hit.id)
+                        } else if let first = WindowPage.settings(matching: query).first {
+                            model.go(first)
+                        }
+                    }
                 // Activity has its row above, so here it is a button.
                 if WindowPage.settings(matching: query).contains(.activity) {
                     Button { model.go(.activity) } label: { Label(WindowPage.activity.title, systemImage: WindowPage.activity.symbol) }
@@ -35,6 +41,18 @@ struct MainView: View {
                 }
                 rows(WindowPage.settings(matching: query).filter(\.isSettings))
                 if WindowPage.settings(matching: query).isEmpty { Text("No setting has those words.").foregroundStyle(.secondary) }
+                // The rows that have the words, each opening its page there.
+                ForEach(SettingsSearch.hits(matching: query)) { hit in
+                    Button { model.go(hit.page, target: hit.id) } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(hit.label)
+                            Text(hit.page.title).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

@@ -18,7 +18,7 @@ enum ActivityWords {
         return "\(how), no steps on the screen"
     }
 
-    /// A choice of "Keep Activity For".
+    /// A choice of "Keep activity for".
     static func length(days: Int) -> String {
         switch days {
         case 0: "Forever"

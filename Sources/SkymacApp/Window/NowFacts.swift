@@ -3,7 +3,8 @@ import SkymacLook
 
 /// Something that only the person can put right. The order of the cases is the order on the page: the worst first.
 enum Need: Int, CaseIterable, Comparable, Identifiable {
-    case historyClosed, accessibility, claudeMissing, screenRecording, recordingStopped, recordingEnded, storageFull, textStopped, microphone, inputMonitoring
+    case historyClosed, accessibility, claudeMissing, screenRecording, recordingStopped, recordingEnded, recoveryFailed, storageFull, textStopped
+    case crashed, restartNotAllowed, restartOff, microphone, inputMonitoring, openAtLogin
 
     var id: Self { self }
 
@@ -16,6 +17,7 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         var recordsClicks = false
         var hasClaude = true
         var recordingInterrupted = false, recordingEnded = false, storageFull = false, textStopped = false
+        var crashed = false, recoveryFailed = false, restartNotAllowed = false, restartOff = false, remindsOfLogin = false
     }
 
     static func needs(_ facts: Facts) -> [Need] {
@@ -26,6 +28,11 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         if !facts.hasScreenRecording { needs.append(.screenRecording) }
         if facts.recordingInterrupted { needs.append(.recordingStopped) }
         if facts.recordingEnded { needs.append(.recordingEnded) }
+        if facts.recoveryFailed { needs.append(.recoveryFailed) }
+        if facts.crashed { needs.append(.crashed) }
+        if facts.restartNotAllowed { needs.append(.restartNotAllowed) }
+        if facts.restartOff { needs.append(.restartOff) }
+        if facts.remindsOfLogin { needs.append(.openAtLogin) }
         if facts.storageFull { needs.append(.storageFull) }
         if facts.textStopped { needs.append(.textStopped) }
         if !facts.hasMicrophone { needs.append(.microphone) }
@@ -46,6 +53,11 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         case .textStopped: "Reading the text in the recording has stopped."
         case .microphone: "The microphone is not allowed, so skymac cannot hear you."
         case .inputMonitoring: "Input Monitoring is not allowed, so clicks are not recorded."
+        case .recoveryFailed: "skymac could not finish recovery after a crash. New recordings may fail until the storage is repaired."
+        case .crashed: "skymac crashed or froze."
+        case .restartNotAllowed: "skymac will not restart after a crash until you allow it in Login Items."
+        case .restartOff: "skymac could not set up its restart after a crash."
+        case .openAtLogin: "skymac does not open at login, so nothing is recorded until you open it."
         }
     }
 
@@ -57,11 +69,20 @@ enum Need: Int, CaseIterable, Comparable, Identifiable {
         case .recordingEnded: "Show Why"
         case .recordingStopped, .textStopped: "Open Health"
         case .accessibility, .screenRecording, .microphone, .inputMonitoring: "Open Permissions"
+        case .crashed, .recoveryFailed: "Show Report"
+        case .restartNotAllowed: "Open Login Items"
+        case .restartOff: "Try Again"
+        case .openAtLogin: "Open at Login"
         }
     }
 
-    var page: WindowPage {
+    /// Whether the person can put it away without doing anything about it.
+    var canBePutAway: Bool { self == .crashed || self == .recoveryFailed || self == .openAtLogin }
+
+    /// Nil where the action is done right there.
+    var page: WindowPage? {
         switch self {
+        case .crashed, .recoveryFailed, .restartNotAllowed, .restartOff, .openAtLogin: nil
         case .historyClosed, .recordingEnded: .history
         case .claudeMissing: .claude
         case .storageFull: .storage
@@ -107,7 +128,7 @@ struct HistoryLine: Equatable {
     var bytes: Int64?
 
     var text: String {
-        let size = bytes.map { " · \($0.formatted(.byteCount(style: .file))) on disk" } ?? ""
+        let size = bytes.map { " · \($0.formatted(.byteCount(style: .file, spellsOutZero: false))) on disk" } ?? ""
         let state =
             switch recording {
             case .on(let since): since.map { "Recording since \($0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))" } ?? "Recording"

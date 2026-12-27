@@ -60,12 +60,12 @@ skymac keeps a log of what it did in `~/Library/Application Support/io.github.ca
 typed is not in it. Escape twice, or **Stop** in the menu bar, stops the work.
 
 **Activity** in skymac's window shows what was asked. It is read from `requests.jsonl` in that folder, one line for each request, and only
-you can read the file. **Keep Activity For** says how long: 7 days, 30 days (the standard), 90 days, 1 year or forever. In the clear it has
+you can read the file. **Keep activity for** says how long: 7 days, 30 days (the standard), 90 days, 1 year or forever. In the clear it has
 times, how the request ended, counts of steps by kind, app names, what was refused or asked about as short codes, and the names of skills
 that were read. It never has typed text, keys, names of controls, addresses, anything read from the screen, Claude's answers or error text.
 
 The words of a request and its steps by name are kept too, sealed to a key in the Secure Enclave. Seeing them takes Touch ID or your
-password, for one visit at a time. **Show Details Without Unlocking**, off at first, seals them to a second key that needs neither, and
+password, for one visit at a time. **Show details without unlocking**, off at first, seals them to a second key that needs neither, and
 then other programs that run as you could read them. While details are on the screen, skymac leaves its window out of the screen history.
 
 Claude Code keeps its own copy of each conversation. skymac moves it out of `~/.claude` into its own folder, sealed with the same keys,

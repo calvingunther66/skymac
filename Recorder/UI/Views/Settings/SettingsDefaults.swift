@@ -100,26 +100,3 @@ enum SettingsDefaults {
     static let ocrFilteredApps = ""
     static let autoMaxOCR = false
 }
-
-enum DashboardAppUsageViewModeSetting: String, CaseIterable {
-    case list = "list"
-    case hardDrive = "squares"
-
-    var shortLabel: String {
-        switch self {
-        case .list:
-            return "List"
-        case .hardDrive:
-            return "Tiles"
-        }
-    }
-
-    var displayName: String {
-        switch self {
-        case .list:
-            return "List view"
-        case .hardDrive:
-            return "Tiles view"
-        }
-    }
-}

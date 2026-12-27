@@ -1,3 +1,5 @@
+import Recorder
+
 /// The pages of skymac's window. The raw values are their ids and do not change.
 enum WindowPage: String, CaseIterable, Identifiable, Sendable {
     case now, activity, skills, history, health
@@ -54,26 +56,18 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
 
     var isSettings: Bool { Self.settings.contains(self) }
 
-    /// Words a person may search for, besides the title.
+    /// Words a person may search for, besides the title. A page with the recorder's settings has those of its rows.
     private var keywords: String {
         switch self {
         case .now, .skills, .history, .health: ""
         case .activity: "keep activity for show details without unlocking touch id unlock clear activity"
-        case .voice: "keyboard shortcut hot key microphone send when i pause show what skymac is doing island"
-        case .claude: "model installed let claude look in the history what it may use tools"
-        case .safety: "ask approve card password gate"
-        case .permissions: "microphone accessibility screen recording input monitoring allow"
-        case .recording:
-            "capture rate interval video quality compression capture on window change capture on mouse click log input events capture mouse position keep frames on mouse movement deduplication recording stopped pause reminder web addresses collect in-page urls frame rate screenshot frequency notification remind me later duplicate frames pointer overlay javascript from apple events"
-        case .privacy:
-            "exclude apps automatic private incognito mode redaction redact on browser url or window name redact on keyword scrub secrets and card numbers quick delete permissions master key sensitive phrase banned keyword title black frames recent last hour erase"
-        case .storage: "retention keep database folder rewind export import data auto delete storage location path"
-        case .power: "battery plugged low power pause ocr text reading priority"
-        case .tags: "label"
-        case .ai: "openrouter key descriptions indexing"
-        case .general: "theme appearance dark light mode font show dock icon keyboard shortcuts global hotkey quick add comment toggle recording open timeline dashboard scroll sensitivity orientation scrubbing animation colored button borders startup start automatically launch at login open at login"
-        case .advanced:
-            "clear cache show video controls developer show frame card enable frame id search show database schema reset master key reset all settings delete all data"
+        case .voice:
+            "keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
+        case .claude: "claude code model installed let claude look in the history what it may use tools"
+        case .safety: "what asks first what is never done the card ask approve approval password gate"
+        case .permissions: "microphone accessibility screen recording input monitoring allow grant permission"
+        case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
+            SettingsCatalog.rows.filter { $0.tab == recorderTab }.map { ($0.label + " " + $0.words).lowercased() }.joined(separator: " ")
         }
     }
 
@@ -85,5 +79,39 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
             let text = page.title.lowercased() + " " + page.keywords
             return words.allSatisfy { text.contains($0) }
         }
+    }
+}
+
+/// The rows of the settings pages that the search can lead to. A row's id is its scroll target.
+enum SettingsSearch {
+    struct Hit: Identifiable, Equatable {
+        let page: WindowPage
+        let id: String
+        let label: String
+    }
+
+    /// The rows of the control side's pages, with other words for them.
+    static let control: [(hit: Hit, words: String)] = [
+        (Hit(page: .voice, id: "voice.shortcut", label: "Keyboard shortcut"), "hot key microphone talk"),
+        (Hit(page: .voice, id: "voice.sendsOnPause", label: "Send when I pause"), ""),
+        (Hit(page: .voice, id: "voice.island", label: "Show what skymac is doing"), "island"),
+        (Hit(page: .voice, id: "voice.openAtLogin", label: "Open at login"), "launch at login startup start automatically"),
+        (Hit(page: .claude, id: "claude.program", label: "Claude Code"), "installed model"),
+        (Hit(page: .claude, id: "claude.history", label: "Let Claude look in the history"), "what it may use tools"),
+        (Hit(page: .safety, id: "safety.asks", label: "What asks first"), "approve"),
+        (Hit(page: .safety, id: "safety.never", label: "What is never done"), "password"),
+        (Hit(page: .safety, id: "safety.card", label: "The card"), "approve approval gate"),
+    ]
+
+    /// The rows with every word of `query`, in the order of the pages. None for an empty one.
+    static func hits(matching query: String) -> [Hit] {
+        let words = query.lowercased().split(separator: " ")
+        guard !words.isEmpty else { return [] }
+        let ours = control.filter { row in
+            let text = (row.hit.label + " " + row.words + " " + row.hit.page.title).lowercased()
+            return words.allSatisfy { text.contains($0) }
+        }
+        let theirs = SettingsCatalog.rows(matching: query).map { Hit(page: WindowPage($0.tab), id: $0.id, label: $0.label) }
+        return ours.map(\.hit) + WindowPage.settings.flatMap { page in theirs.filter { $0.page == page } }
     }
 }

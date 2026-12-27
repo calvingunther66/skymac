@@ -13,48 +13,17 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    var icon: String {
+    /// The title of its page in skymac's window.
+    public var pageTitle: String {
         switch self {
-        case .general: return "gearshape"
-        case .capture: return "video"
-        case .storage: return "externaldrive"
-        case .privacy: return "lock.shield"
-        case .power: return "bolt.fill"
-        case .tags: return "tag"
-        case .ai: return "sparkles"
-        case .advanced: return "wrench.and.screwdriver"
-        }
-    }
-
-    var description: String {
-        switch self {
-        case .general: return "Startup, appearance, and shortcuts"
-        case .capture: return "Frame rate, resolution, and display options"
-        case .storage: return "Retention, rewind, and database locations"
-        case .privacy: return "Encryption, exclusions, and permissions"
-        case .power: return "OCR processing and battery optimization"
-        case .tags: return "Manage and delete tags"
-        case .ai: return "OpenRouter API, model choice, and granular search"
-        case .advanced: return "Database, encoding, and developer tools"
-        }
-    }
-
-    func resetAction(for view: SettingsView) -> (() -> Void)? {
-        switch self {
-        case .general:
-            return { view.resetGeneralSettings() }
-        case .capture:
-            return { view.resetCaptureSettings() }
-        case .storage:
-            return { view.resetStorageSettings() }
-        case .privacy:
-            return { view.resetPrivacySettings() }
-        case .power:
-            return { view.resetPowerSettings() }
-        case .advanced:
-            return { view.resetAdvancedSettings() }
-        case .tags, .ai:
-            return nil
+        case .general: "General"
+        case .capture: "Recording"
+        case .storage: "Storage"
+        case .privacy: "Privacy"
+        case .power: "Power"
+        case .tags: "Tags"
+        case .ai: "AI"
+        case .advanced: "Advanced"
         }
     }
 }
@@ -112,12 +81,6 @@ enum CompressionQuality: String, CaseIterable, Identifiable {
     case lossless = "Lossless"
 
     var id: String { rawValue }
-}
-
-enum PermissionStatus: String {
-    case granted = "Granted"
-    case denied = "Denied"
-    case notDetermined = "Not Determined"
 }
 
 struct ExcludedAppInfo: Codable, Identifiable, Equatable {
