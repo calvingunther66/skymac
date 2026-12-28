@@ -4,15 +4,18 @@ import FreefallClient
 
 /// What runs in the terminals of this Mac. Typing into one can answer a Claude's own questions, and a window's title need
 /// not say that one runs there. So what a person allowed counts in a terminal only while it is sure that no Claude can get it:
-/// none runs in any terminal, or the window is one of Terminal's, and a shell alone waits for input there.
+/// none runs in any terminal, or the window is one of Terminal's, and a shell alone is in front there. What a line does that a
+/// person allowed is theirs to judge, as it stands on the card.
 enum Terminals {
     /// Programs that run something which cannot be seen from here.
     private static let hiding: Set = ["ssh", "mosh-client", "telnet", "docker", "podman", "kubectl", "su", "sudo"]
     private static let shells: Set = ["zsh", "bash", "sh", "dash", "fish", "ksh", "tcsh", "csh"]
+    /// Programs that keep other terminals, or pass on to one what is typed. They need not have a terminal themselves.
+    private static let keepers: Set = ["tmux", "screen", "zellij", "dtach", "abduco", "shpool", "script", "expect", "ttyd", "tmate"]
     private static let terminal = "com.apple.Terminal"
 
     /// A program that has a terminal. `words`: its path and arguments, nil if they cannot be read.
-    struct Program {
+    struct Program: Equatable {
         var name: String
         var words: [String]?
         /// What is typed goes to its group.
@@ -27,16 +30,25 @@ enum Terminals {
         guard app.bundleIdentifier == terminal, let window, let number = number(of: window),
             // A step can name a control in another window than the one that gets the keys.
             let front = focusedWindow(of: app), self.number(of: front) == number,
-            let device = device(of: number, in: app.processIdentifier), let programs = programs(on: device)
+            let device = device(of: number, in: app.processIdentifier), let programs = programs(on: device), let names = names(),
+            isClear(programs, beside: names),
+            // Terminal took a moment to answer, and the person may have turned to another window.
+            let now = focusedWindow(of: app), self.number(of: now) == number
         else { return false }
-        return isClear(programs)
+        return true
     }
 
-    /// Whether a shell alone gets what is typed there. What passes it on to another terminal, such as tmux, screen or script, is in
-    /// front itself and is no shell. What is behind can come to the front, so that may be nothing doubtful either.
-    static func isClear(_ programs: [Program]) -> Bool {
+    /// Whether a shell alone gets what is typed there. What is behind can come to the front, so that may be nothing doubtful either.
+    /// `beside`: the names of all that runs on this Mac. A line typed here can send keys on to the terminals of tmux and the like.
+    static func isClear(_ programs: [Program], beside names: Set<String>) -> Bool {
         let front = programs.filter(\.isInFront)
-        return !front.isEmpty && front.allSatisfy { shells.contains($0.name) } && programs.allSatisfy { isClear($0.name, words: $0.words) }
+        return names.isDisjoint(with: keepers) && !front.isEmpty && front.allSatisfy(isPlainShell) && programs.allSatisfy { isClear($0.name, words: $0.words) }
+    }
+
+    /// One that takes its lines from the person, and not from a script, which may read what is typed and pass it on.
+    private static func isPlainShell(_ program: Program) -> Bool {
+        guard shells.contains(program.name), let words = program.words else { return false }
+        return words.dropFirst(2).allSatisfy { ["-l", "-i", "-il", "-li", "--login", "--interactive"].contains($0) }
     }
 
     static func isClear(_ name: String, words: [String]?) -> Bool {
@@ -51,6 +63,22 @@ enum Terminals {
 
     /// All that has a terminal, or has that one. Nil if it cannot be told.
     static func programs(on device: dev_t? = nil) -> [Program]? {
+        processes()?.compactMap { process in
+            let its = process.kp_eproc
+            // No terminal, or gone already.
+            if its.e_tdev == -1 || process.kp_proc.p_stat == SZOMB { return nil }
+            if let device, its.e_tdev != device { return nil }
+            return Program(name: name(process), words: words(process.kp_proc.p_pid), isInFront: its.e_pgid == its.e_tpgid)
+        }
+    }
+
+    private static func names() -> Set<String>? { processes().map { Set($0.map { name($0).lowercased() }) } }
+
+    private static func name(_ process: kinfo_proc) -> String {
+        withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
+    private static func processes() -> ArraySlice<kinfo_proc>? {
         var all: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
         var size = 0
         guard sysctl(&all, 3, nil, &size, nil, 0) == 0 else { return nil }
@@ -58,14 +86,7 @@ enum Terminals {
         var list = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride + 32)
         size = list.count * MemoryLayout<kinfo_proc>.stride
         guard sysctl(&all, 3, &list, &size, nil, 0) == 0 else { return nil }
-        return list.prefix(size / MemoryLayout<kinfo_proc>.stride).compactMap { process in
-            let its = process.kp_eproc
-            // No terminal, or gone already.
-            if its.e_tdev == -1 || process.kp_proc.p_stat == SZOMB { return nil }
-            if let device, its.e_tdev != device { return nil }
-            let name = withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-            return Program(name: name, words: words(process.kp_proc.p_pid), isInFront: its.e_pgid == its.e_tpgid)
-        }
+        return list.prefix(size / MemoryLayout<kinfo_proc>.stride)
     }
 
     /// Without the environment, which follows the arguments.

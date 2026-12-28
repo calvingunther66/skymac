@@ -34,12 +34,16 @@ A program that runs in a terminal can ask a question that typing answers, and a 
 there. So in a terminal what you allowed counts only while it is sure that no Claude can get what is typed:
 
 - No Claude runs in any terminal on this Mac, nor `ssh`, `sudo`, `docker` or the like, which hide what they run. Or
-- the window is one of macOS's Terminal, it is the one that gets the keys, a shell alone waits for input in it, and none of
-  the above runs in it, also not in the background. A window with `tmux` or `screen` does not count as such.
+- the window is one of macOS's Terminal, it is the one that gets the keys, a shell alone is in front in it, and none of the
+  above runs in it, also not in the background. No `tmux`, `screen` or the like runs on this Mac, since a line typed in one
+  window can send keys to theirs.
 
 Otherwise, or while what runs cannot be told, each step asks as always. For the second, skymac asks Terminal which terminal a window
 shows. macOS asks you once whether skymac may control Terminal, right after you first allow something in it while a Claude runs in a
 terminal. Without that only the first holds. skymac asks Terminal for nothing else.
+
+What a line does that you allowed is yours to judge: it is on the card as it will be typed. In a terminal each line is an item of
+its own, so that the first one cannot start something that gets the next.
 
 In System Settings every change is a step of its own. In Privacy & Security, and in panes that skymac does not know by name
 (also Bluetooth and Focus, which are names in both places), only exact steps are taken. The pane names are English. Running a shortcut or a script is always a step of its own.

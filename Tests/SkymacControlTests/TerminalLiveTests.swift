@@ -15,7 +15,7 @@ struct TerminalLiveTests {
             let number = try #require(Terminals.number(of: window))
             let device = try #require(Terminals.device(of: number, in: app.processIdentifier))
             let programs = try #require(Terminals.programs(on: device))
-            print("window \(number), device \(device), \(programs.map { ($0.isInFront ? "*" : "") + $0.name }), clear \(Terminals.isClear(programs))")
+            print("window \(number), device \(device), \(programs.map { ($0.isInFront ? "*" : "") + $0.name }), clear \(Terminals.isClear(programs, beside: []))")
             devices.insert(device)
         }
         let window = try #require(Terminals.focusedWindow(of: app))
