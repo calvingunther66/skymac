@@ -32,6 +32,14 @@ final class Agent {
     let models: Models?
     var work: Task<Void, Never>?
     private var session: (id: String, used: Date)?
+    /// The name of skymac's conversation, for what is allowed in it. Another for each new one.
+    private(set) var talk = UUID().uuidString
+    /// Ends what was allowed once the conversation is too old to go on with.
+    private var talkOver: Task<Void, Never>?
+    /// Whether Claude may ask the person for more. On unless they turned it off.
+    nonisolated static let asksKey = "letsClaudeAskForMore"
+    /// Their switch as it was last, which Reset All does not turn back on.
+    private(set) var mayAskForMore = true
     /// When Claude ended with a question. What comes next is the answer to it.
     private var asked: Date?
     /// What was done here since Claude's last answer. It hears of it with the next request.
@@ -81,7 +89,8 @@ final class Agent {
         name: String = "mcp", folder: URL = Agent.support, ask: @escaping Hands.Approver = ApprovalCard.ask,
         dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude,
         voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone, journal: Journal? = nil, models: ModelHub? = nil,
-        apple: AppleModel? = nil, defaults: UserDefaults = .standard
+        apple: AppleModel? = nil, defaults: UserDefaults = .standard,
+        consent: @escaping Hands.Consenter = Agent.noCard, prove: @escaping @MainActor (Consent.Request) async -> Bool = { _ in false }
     ) throws {
         (self.folder, self.defaults, self.journal) = (folder, defaults, journal)
         self.models = models.map { Models($0, apple: apple) }
@@ -94,13 +103,38 @@ final class Agent {
             defer { questions.open -= 1 }
             var question = question
             question.who = question.model ?? questions.who
-            voice.say("I need your OK to \(question.what).")
+            voice.say(question.isPrivate ? "I need your OK in \(question.app)." : "I need your OK to \(question.what).")
             let card = notes.asking(question, isSecond: questions.open > 1)
-            let yes = await ask(question)
-            notes.answered(card, yes)
-            return yes
+            let answer = await ask(question)
+            // Allow for This Task is not yet a yes: Touch ID may follow. See `onForTask`.
+            if answer == .forTask, question.offer != nil { questions.forTask = card } else { notes.answered(card, answer == .yes) }
+            return answer
         }
         hands = Hands(log: log, approve: approve)
+        hands.onForTask = { [questions, notes] yes in
+            if let card = questions.forTask { notes.answered(card, yes) }
+            questions.forTask = nil
+        }
+        hands.consenter = { [voice, questions] request in
+            questions.open += 1
+            defer { questions.open -= 1 }
+            voice.say("I need your OK for more access.")
+            return await consent(request)
+        }
+        hands.prove = { [questions] request in
+            // Nothing may be said or listened to under macOS's question.
+            questions.open += 1
+            defer { questions.open -= 1 }
+            return await prove(request)
+        }
+        hands.askForTerminal = { [questions, ask = hands.askForTerminal] in
+            questions.open += 1
+            defer { questions.open -= 1 }
+            await ask()
+        }
+        mayAskForMore = defaults.object(forKey: Self.asksKey) as? Bool ?? true
+        hands.onWithdraw = dismiss
+        hands.isAskingElse = { [questions] in questions.open > 0 }
         hands.hidden.isAllowed = { defaults.bool(forKey: HiddenDisplay.key) }
         hands.hidden.onGivenUp = { why in
             defaults.set(false, forKey: HiddenDisplay.key)
@@ -119,6 +153,15 @@ final class Agent {
         self.dismiss = dismiss
         let server = server
         socket = try SocketServer(path: path) { line, request in await server.handle(line, for: request) }
+        hands.mayAskConsent = { [weak self] isOutside in
+            guard let self else { return false }
+            return defaults.object(forKey: Self.asksKey) as? Bool ?? true && (!isOutside || letsOutside)
+        }
+        hands.onConsent = { [weak self] event in
+            guard let self else { return }
+            notes.consent(event)
+            onIsland(.access(Island.Access(hands.openGrants)))
+        }
         // At once, since skymac does not always get to quit in order.
         hands.onHold = { defaults.set($0, forKey: Self.outsideHeldKey) }
         hands.onStop = { [weak self] in
@@ -163,6 +206,26 @@ final class Agent {
         hands.hidden.onChange = { [weak self] work, _ in self?.onIsland(.away(work?.app)) }
     }
 
+    /// Nobody answers, which is no.
+    static func noCard(_: Consent.Request) async -> Set<Int> { [] }
+
+    /// The person turned their switch. Off ends what was allowed.
+    func setMayAskForMore(_ on: Bool) {
+        mayAskForMore = on
+        defaults.set(on, forKey: Self.asksKey)
+        if !on { hands.endConsent(.off) }
+    }
+
+    /// Why nothing may begin here through a shortcut or a link: a program outside was given more than usual, and what it
+    /// runs would count as the person. Until that would have run out, whatever ends it sooner.
+    var refusesWaysIn: Bool { hands.closesWaysIn }
+
+    /// That conversation is over, and with it what was allowed in it.
+    private func newTalk() {
+        hands.endConsent(session: talk, isOutside: false, .conversation)
+        talk = UUID().uuidString
+    }
+
     static func claude(_ folder: URL, _ socket: String) -> any Brain {
         ClaudeCode(
             folder: folder.appending(path: "claude"),
@@ -191,6 +254,8 @@ final class Agent {
         // Their own request never goes on with a conversation from outside.
         guard !isPersonBusy, !isFromOutside(id) else { return false }
         session = (id.uuidString.lowercased(), .now)
+        // What was allowed before is not carried into it.
+        newTalk()
         // It may have seen the history, so the gate treats it like one that did.
         hands.knowsHistory = true
         asked = nil
@@ -201,6 +266,7 @@ final class Agent {
     func forgetRemoved() async {
         guard let id = session?.id, await sessions?.isRemoved(id) == true, session?.id == id else { return }
         (session, asked) = (nil, nil)
+        newTalk()
     }
 
     /// Seconds in which a request counts as the answer to Claude's question.
@@ -317,7 +383,14 @@ final class Agent {
         try hands.check(id)
         // A request soon after the last one goes on with the same conversation.
         let recent = session.flatMap { $0.used.timeIntervalSinceNow > -600 ? $0.id : nil }
-        if recent == nil { hands.knowsHistory = false }
+        if recent == nil {
+            hands.knowsHistory = false
+            newTalk()
+        }
+        talkOver?.cancel()
+        hands.join(talk)
+        // Also if this fails: nothing stays open longer than the conversation could.
+        defer { endTalkLater() }
         let news = meanwhile.filter { $0.when.timeIntervalSinceNow > -600 }.map(\.what)
         brain.isForOutside = false
         let answer = try await brain.run(Self.situation(teacher.lesson, news) + request, id: id, continuing: recent, skills: memory.skills.all(), onTool: onTool)
@@ -325,6 +398,15 @@ final class Agent {
         if let session = answer.session, !answer.isError, hands.request == id { self.session = (session, .now) }
         if !answer.isError, hands.request == id { meanwhile = [] }
         return answer
+    }
+
+    private func endTalkLater() {
+        talkOver?.cancel()
+        talkOver = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(600))
+            // While another request runs, it says itself whether the conversation goes on.
+            if !Task.isCancelled, let self, hands.request == nil { newTalk() }
+        }
     }
 
     /// What Claude cannot know by itself: the time, what happened without it, and whether it is being shown something.
@@ -357,6 +439,8 @@ final class Agent {
     }
 
     func stop() {
+        // Stop ends what was allowed, also with nothing at work.
+        hands.endConsent(.stopped)
         guard current != nil || outsideWaits != nil else { return voice.quiet() }
         hands.stop()
         voice.say("Stopped.")
@@ -366,7 +450,9 @@ final class Agent {
     func quiet() { voice.quiet() }
 
     func close() {
+        talkOver?.cancel()
         keeping?.cancel()
+        hands.endConsent(.quit)
         halt(.quit)
         closeOutside()
         notes.flush()
@@ -403,5 +489,7 @@ final class Questions {
     /// Who wants to do what is asked about.
     var who = "Claude"
     var open = 0 { didSet { onChange(open > 0) } }
+    /// The journal's card that waits to hear what became of Allow for This Task. Only one card offers it at a time.
+    var forTask: Int?
     var onChange: (Bool) -> Void = { _ in }
 }

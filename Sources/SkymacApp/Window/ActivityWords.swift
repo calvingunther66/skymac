@@ -104,6 +104,42 @@ enum ActivityWords {
         return [answer, approval.app, "asked because \(Journal.plain(approval.kind))", waited].compactMap(\.self).joined(separator: " · ")
     }
 
+    /// One line for each thing that happened with extra access.
+    static func access(_ access: Entry.Access) -> String {
+        let what =
+            switch access.what {
+            case .asked: "Asked for"
+            case .allowed: "You allowed"
+            case .refused: "You did not allow"
+            case .used: "Used"
+            case .ended: "Ended"
+            }
+        let kind =
+            switch access.kind {
+            case "use": "using the app"
+            case "press": "a press"
+            case "keys": "keys"
+            case "type": "typing"
+            case "open": "opening"
+            default: "something"
+            }
+        let why = access.ending.map {
+            switch $0 {
+            case "conversation": "with the conversation"
+            case "connection": "with the connection"
+            case "stopped": "by Stop"
+            case "locked": "because the Mac was locked or left"
+            case "quit": "because skymac quit"
+            case "button": "by End"
+            case "time": "after its time"
+            case "off": "because a switch was turned off"
+            case "used up": "since it was used up"
+            default: "for another reason"
+            }
+        }
+        return [what, access.app, kind, why].compactMap(\.self).joined(separator: " · ")
+    }
+
     /// The journal keeps a short code, never the gate's own sentence, which can quote the screen.
     static func refusal(_ refusal: Journal.Entry.Refusal) -> String {
         [refusal.app, kind(refusal.kind), "refused because \(Journal.plain(refusal.reason))"].compactMap(\.self).joined(separator: " · ")

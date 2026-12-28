@@ -34,6 +34,10 @@ public struct Question: Equatable, Sendable {
     public var model: String?
     /// It is on the hidden display, so the person cannot see what is asked about.
     public var isOutOfSight = false
+    /// What it says can hold a secret, so it is not said aloud.
+    public var isPrivate = false
+    /// Set where the card may offer "Allow for This Task": what that covers, in words.
+    public var offer: String?
     /// Then: the window, as a JPEG with password fields black. Nil if none could be taken.
     public var picture: Data?
 
@@ -100,7 +104,15 @@ public enum StepResult: Equatable, Sendable {
 /// propose steps. They have no way round this.
 @MainActor
 public final class Hands {
-    public typealias Approver = @MainActor (Question) async -> Bool
+    /// What the person clicked. `true` is a yes to this one step, and `false` is no.
+    public enum Answer: Sendable, Equatable, ExpressibleByBooleanLiteral {
+        case no, yes
+        /// This step, and the rest of its kinds in this app. Only where `Question.offer` says so.
+        case forTask
+
+        public init(booleanLiteral yes: Bool) { self = yes ? .yes : .no }
+    }
+    public typealias Approver = @MainActor (Question) async -> Answer
 
     private let executor = Executor(mode: .background)
     let reader = ScreenReader()
@@ -108,7 +120,7 @@ public final class Hands {
     /// The one app that may be worked in out of sight. It ends with the request.
     public lazy var hidden = HiddenDisplay(system: MacSystem())
     private let approve: Approver
-    private let log: ActionLog
+    let log: ActionLog
     private let tap = UserInputTap(clock: SessionClock())
     private var tapping = false
     /// Without the permission macOS would ask for another one here. A test puts its own in this place.
@@ -125,6 +137,79 @@ public final class Hands {
     /// The request that runs came from outside skymac.
     public private(set) var isOutside = false
     public var onStop: () -> Void = {}
+    /// Where the running request belongs: skymac's conversation, or the connection from outside. Nil for what a rule does.
+    public private(set) var session: String?
+    /// What the person allowed beyond the gate. Only `HandsConsent.swift` and what is here change it.
+    public internal(set) var consent = Consent()
+    /// The card. Until there is one, nobody answers, which is no.
+    public var consenter: Consenter = { _ in [] }
+    /// Touch ID or the password, after the click, for what is strong. Until it is set, it is no.
+    public var prove: @MainActor (Consent.Request) async -> Bool = { _ in false }
+    /// The person's switch. See `Agent`.
+    public var mayAskConsent: @MainActor (_ isOutside: Bool) -> Bool = { _ in false }
+    /// What was asked, answered, used and ended. It only reports.
+    public var onConsent: @MainActor (ConsentEvent) -> Void = { _ in }
+    /// A card that is up counts for nothing any more, so it goes.
+    public var onWithdraw: @MainActor () -> Void = {}
+    /// What became of an Allow for This Task: a refused Touch ID makes it a no.
+    public var onForTask: @MainActor (Bool) -> Void = { _ in }
+    /// The window of the last field that was typed into in a terminal, and for which request. See `unnamed`.
+    var typedInto: (request: String?, window: CGWindowID)?
+    // What is asked of macOS about windows and steps. A test puts its own in these places.
+    lazy var trusted: @MainActor () -> Bool = { AXPermission.trusted }
+    lazy var describe: @MainActor (NSRunningApplication) -> AppContext = { Hands.context($0) }
+    lazy var isFirstCopy: @MainActor (NSRunningApplication) -> Bool = { app in
+        (app.bundleIdentifier ?? app.localizedName).flatMap { Apps.find($0) }?.processIdentifier == app.processIdentifier
+    }
+    lazy var resolving: @MainActor (Step, NSRunningApplication, Bool, String?) async throws(HandsError) -> Resolved = {
+        [unowned self] (step, app, isBlind, request) async throws(HandsError) -> Resolved in try await resolve(step, in: app, isBlind: isBlind, for: request)
+    }
+    lazy var windows: @MainActor (NSRunningApplication) -> [Pane] = { Hands.standardWindows(of: $0) }
+    lazy var focusedPane: @MainActor (NSRunningApplication) -> Pane? = { Terminals.focusedWindow(of: $0).map { Pane($0) } }
+    lazy var paneAround: @MainActor (Spot?) -> Pane? = { Hands.window(around: $0).map { Pane($0) } }
+    /// It changes which window of that app is in front, and not which app.
+    lazy var makeMain: @MainActor (Pane) -> Void = { pane in
+        if let node = pane.node { AXUIElementSetAttributeValue(node.element, kAXMainAttribute as CFString, kCFBooleanTrue) }
+    }
+    /// What runs in the terminal that a window of Terminal shows. Nil if that cannot be told.
+    lazy var programs: @MainActor (NSRunningApplication, Pane) -> [Terminals.Program]? = { app, pane in
+        guard app.bundleIdentifier == "com.apple.Terminal", let device = Terminals.device(of: pane.number, in: app.processIdentifier) else { return nil }
+        return Terminals.programs(on: device)
+    }
+    lazy var shownFields: @MainActor (NSRunningApplication) -> [String] = { [unowned self] in textFields(of: $0) }
+    /// Whether a key was pressed just now, in any app.
+    lazy var isTyping: @MainActor () -> Bool = { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) <= 0.8 }
+    var isAskingConsent = false
+    var expiry: Task<Void, Never>?
+    var ends: [(NotificationCenter, any NSObjectProtocol)] = []
+    lazy var now: @MainActor () -> Date = { .now }
+    /// The running app as it is signed. A test puts its own in this place.
+    lazy var identify: @MainActor (NSRunningApplication) -> Consent.App? = { app in
+        app.bundleURL.flatMap { Self.identity(at: $0, signer: Signature.signer(running: app.processIdentifier)) }
+    }
+    /// The app that an open by that name or path would start. A test puts its own in this place.
+    lazy var opened: @MainActor (String) -> Consent.App? = { [weak self] what in
+        guard case .app(let path) = self?.executor.resolveOpen(what.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        let url = URL(filePath: path)
+        return Self.identity(at: url, signer: Signature.signer(at: url))
+    }
+    /// An app by its name, installed or running. A test puts its own in this place.
+    lazy var installed: @MainActor (String) -> Consent.App? = { [weak self] name in
+        if let app = self?.opened(name) { return app }
+        return Apps.find(name).flatMap { self?.identify($0) }
+    }
+    lazy var titleOfWindow: @MainActor (NSRunningApplication) -> String? = { app in
+        let node = AXNode.application(pid: app.processIdentifier)
+        if let front = node.attr(kAXFocusedWindowAttribute), CFGetTypeID(front) == AXUIElementGetTypeID() { return AXNode(front as! AXUIElement).title }
+        return node.windows.first?.title
+    }
+    /// Whether it is sure that no Claude gets what is typed into that window of a terminal. A test puts its own in this place.
+    lazy var terminalIsClear: @MainActor (NSRunningApplication, AXNode?) -> Bool = { Terminals.areClear() || Terminals.isClear($0, $1) }
+    /// Has macOS ask whether skymac may ask Terminal what a window shows, if that is of use now. A test puts its own in this place.
+    public lazy var askForTerminal: @MainActor () async -> Void = { if !Terminals.areClear() { await Terminals.askForTerminal() } }
+    /// Another card, or macOS's question, waits for them.
+    public var isAskingElse: @MainActor () -> Bool = { false }
+
     /// Just before a press or typing: where, on what and in which app. For the pointer that shows it.
     public var onAim: @MainActor (CGRect, String, pid_t) async -> Void = { _, _, _ in }
     /// A step that may go ahead begins, and later ends: request, step, whether it is over. It only reports.
@@ -171,17 +256,21 @@ public final class Hands {
             // Escape twice stops skymac only while it is at work, and otherwise belongs to the app in front.
             guard decision == .killAll, let self else { return }
             tap.resetKillSwitch()
-            if request != nil { stop() }
+            // With nothing at work, what was allowed still ends.
+            if request != nil { stop() } else if !consent.grants.isEmpty { endConsent(.stopped) }
         }
         fronts = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             MainActor.assumeIsolated { self?.woken.removeAll { $0.processIdentifier == pid } }
         }
+        watchEnds(NSWorkspace.shared.notificationCenter, DistributedNotificationCenter.default())
     }
 
     /// The tap does not hold on to what it calls, so it has to end first.
     isolated deinit {
         tap.stop()
+        expiry?.cancel()
+        for (center, observer) in ends { center.removeObserver(observer) }
         if let fronts { NSWorkspace.shared.notificationCenter.removeObserver(fronts) }
     }
 
@@ -189,11 +278,11 @@ public final class Hands {
 
     /// The person asked for something: that alone lifts a Stop. Returns the request's id, which
     /// every step has to bring. A request that was still running may do nothing more.
-    public func begin() -> String {
+    public func begin(session: String? = nil) -> String {
         hidden.end()
         letPagesGo()
         let id = UUID().uuidString
-        (request, isStopped, isOutside) = (id, false, false)
+        (request, isStopped, isOutside, self.session) = (id, false, false, session)
         // An Escape from before does not count as the first of two.
         tap.resetKillSwitch()
         listen()
@@ -201,23 +290,26 @@ public final class Hands {
     }
 
     /// A request from outside skymac. Nil while another runs or a Stop holds: it replaces nothing and lifts no Stop.
-    public func beginOutside() -> String? {
+    public func beginOutside(session: String? = nil) -> String? {
         guard request == nil, !isStopped else { return nil }
         hidden.end()
         letPagesGo()
         let id = UUID().uuidString
-        (request, isOutside) = (id, true)
+        (request, isOutside, self.session) = (id, true, session)
         tap.resetKillSwitch()
         listen()
         return id
     }
+
+    /// The running request is part of that conversation or connection: it may use what was allowed there.
+    public func join(_ session: String) { if request != nil { self.session = session } }
 
     /// The person lets outside go on after a Stop. Nothing while a request runs.
     public func liftStop() { if request == nil { isStopped = false } }
 
     /// The request is done or given up. What it still has under way may do nothing more.
     public func end() {
-        (request, isOutside) = (nil, false)
+        (request, isOutside, session) = (nil, false, nil)
         hidden.end()
         letPagesGo()
     }
@@ -231,7 +323,7 @@ public final class Hands {
     }
 
     /// Escape works from the start of a request, also before the first step and while a card is open.
-    private func listen() {
+    func listen() {
         if !tapping { tapping = startTap() }
     }
 
@@ -243,6 +335,7 @@ public final class Hands {
         executor.releaseAll()
         hidden.end()
         letPagesGo()
+        endConsent(.stopped)
         onStop()
     }
 
@@ -268,12 +361,13 @@ public final class Hands {
     /// `quickly`: for a rule. It reads only the window in front, but all of that, and gives up soon.
     func read(_ app: NSRunningApplication, limit: Int, for request: String?, quickly: Bool = false) async throws(HandsError) -> Reading {
         guard AXPermission.trusted else { throw .needsAccessibility }
-        if let why = offLimits(Self.context(app)) { throw .offLimits(why) }
+        if let why = offLimits(app, for: request) { throw .offLimits(why) }
         await waking?.value
         let last = ContinuousClock.now + .seconds(Self.quickly)
+        let hides = Gate.holdsSecrets(app.bundleIdentifier ?? "")
         func read() async -> Reading {
-            guard quickly else { return await reader.read(app, limit: limit) }
-            return await reader.read(app, limit: limit, seconds: max(ContinuousClock.now.duration(to: last) / .seconds(1), 0), inFront: true)
+            guard quickly else { return await reader.read(app, limit: limit, hidesSecrets: hides) }
+            return await reader.read(app, limit: limit, seconds: max(ContinuousClock.now.duration(to: last) / .seconds(1), 0), inFront: true, hidesSecrets: hides)
         }
         var reading = await read()
         // Something changed in the middle of it.
@@ -285,6 +379,8 @@ public final class Hands {
                 reading = await read()
             }
         }
+        // What was allowed can have ended while it was read.
+        if let why = offLimits(app, for: request) { throw .offLimits(why) }
         guard reading.hasWindow, !reading.hasPage, await engine(of: app) != nil else { return reading }
         if await askForPage(app, for: request) {
             let end = quickly ? last : .now + .seconds(2)
@@ -304,7 +400,8 @@ public final class Hands {
     /// Throws as soon as the request may not go on.
     public func sees(_ expected: Expected, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
         guard AXPermission.trusted else { throw .needsAccessibility }
-        if let why = offLimits(Self.context(app)) { throw .offLimits(why) }
+        if let why = offLimits(app, for: request) { throw .offLimits(why) }
+        if Gate.holdsSecrets(app.bundleIdentifier ?? "") { throw .offLimits("skymac does not wait for text in a password manager") }
         let pid = app.processIdentifier
         let hasEngine = await engine(of: app) != nil
         let end = ContinuousClock.now + .seconds(3)
@@ -336,14 +433,15 @@ public final class Hands {
     public func isAlready(_ expected: Expected, in app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
         try check(request)
         guard AXPermission.trusted else { throw .needsAccessibility }
-        if let why = offLimits(Self.context(app)) { throw .offLimits(why) }
+        if let why = offLimits(app, for: request) { throw .offLimits(why) }
+        if Gate.holdsSecrets(app.bundleIdentifier ?? "") { return false }
         guard try await hasPage(app, for: request) else { return false }
         let sight = await ScreenReader.glance(app.processIdentifier, seconds: 1, all: expected.gone != nil)
         try check(request)
         return expected.isMet(by: sight)
     }
 
-    private func pause(_ seconds: Double, for request: String?) async throws(HandsError) {
+    func pause(_ seconds: Double, for request: String?) async throws(HandsError) {
         try check(request)
         do { try await Task.sleep(for: .seconds(seconds)) } catch { throw .over }
         try check(request)
@@ -437,7 +535,7 @@ public final class Hands {
 
     // MARK: Acting
 
-    private struct Resolved {
+    struct Resolved {
         let action: Action
         let target: ActionTarget?
         /// For the card and the log. Typed text is not in the log.
@@ -447,7 +545,13 @@ public final class Hands {
         var label: String?
         /// Where a picture could say more about it.
         var spot: Spot?
-        let perform: @MainActor () async throws(HandsError) -> ExecOutcome
+        /// The field that is typed into. Nothing is read of it in a picture, but it says which window the step is in.
+        var field: AXNode?
+        /// What has to be waited for before the step, such as the cursor in the field.
+        var ready: (@MainActor () async throws(HandsError) -> ExecOutcome)?
+        /// The step itself. Nothing waits in it.
+        let perform: @MainActor () throws(HandsError) -> ExecOutcome
+        var within: Spot? { spot ?? field.map { .control($0, .null) } }
     }
 
     /// `request`: the id from `begin`. Only the request that is running now gets anything done.
@@ -474,7 +578,7 @@ public final class Hands {
             }
             return .done("waited")
         }
-        guard AXPermission.trusted else { throw .needsAccessibility }
+        guard trusted() else { throw .needsAccessibility }
         listen()
         if case .open(let what, let show) = step { return try await open(what, show: show, doubt: doubt, for: request) }
         if case .openHidden(let what) = step { return try await openHidden(what, doubt: doubt, for: request) }
@@ -488,14 +592,45 @@ public final class Hands {
             default: false
             }
         if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
-        let resolved = try await resolve(step, in: app, isBlind: isBlind, for: request)
+        let context = describe(app)
+        let isTerminal = Gate.isTerminal(context)
+        if isTerminal, let why = unnamed(step, in: app, for: request) { return .failed(why) }
+        let resolved = try await resolving(step, app, isBlind, request)
         try check(request)
         if away, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
-        let context = Self.context(app)
+        // The window of a terminal that this goes to. Where a Claude surely runs, that is the end of it, whatever was allowed.
+        var aim: Pane?
+        if isTerminal, Gate.types(resolved.action, on: resolved.target) {
+            aim = paneAround(resolved.within) ?? focusedPane(app)
+            if let pane = aim {
+                if runsClaude(pane, in: app) { return deny(resolved, context, for: request) }
+                if !hasFocus(pane, in: app) {
+                    // Only a named field says which window was meant.
+                    guard case .type(_, .some, _) = step else { return .failed("that window does not have the focus, so nothing was typed. Look again.") }
+                    if let why = try await bringForward(pane, in: app, away: away, for: request) { return .failed(why) }
+                }
+            } else if !windows(app).isEmpty || !Self.opensAWindow(resolved.action) {
+                // Accessibility that does not answer looks like no window. Only the keys that open one need none.
+                return .failed("which window would get it cannot be told, so nothing was typed. Look again.")
+            }
+        }
+        let card = aim.map { Self.says(resolved.action, resolved.says, in: $0) }
         // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
         var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
         var wasAsked = false
-        let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, drawn: drawn?.text, doubt: doubt, outOfSight: away ? app : nil, for: request) { [self] in
+        // What has no name may be spared its question by a `use`. What is drawn on it counts by its kind, so it is read first.
+        if drawn == nil, !away, Gate.presses(resolved.action), resolved.target?.isText != true, !Gate.hasName(resolved.target),
+            allowed(for: request).contains(where: { $0.kind == .use }), let spot = resolved.spot
+        {
+            drawn = await read(spot, in: app, for: request)
+            try check(request)
+            wasAsked = drawn != nil
+        }
+        // In a password manager, a name can be the secret itself. The card shows it to the person, and nothing else gets it.
+        let hides = Gate.holdsSecrets(context.bundleID ?? "")
+        let told = hides ? "that step in \(context.name)" : resolved.says
+        let pass = Pass()
+        let refusal = try await permit(resolved.action, resolved.target, context, says: card ?? resolved.says, told: told, drawn: drawn?.text, doubt: doubt, outOfSight: away ? app : nil, running: app, spot: resolved.within, consents: !away, pass: pass, for: request) { [self] in
             wasAsked = true
             guard let spot = resolved.spot else { return nil }
             if resolved.action == .press || drawn != nil, !Gate.hasName(resolved.target) { drawn = await read(spot, in: app, for: request) }
@@ -503,9 +638,10 @@ public final class Hands {
             if case .place = spot { isAround = true }
             return drawn.flatMap { Question.Drawing($0.text, isAround: isAround) }
         }
+        if case .failed(let why) = refusal, let aim { return .failed("\(why) That was for \(aim.name).") }
         if let refusal { return refusal }
         if let busy = try await waitForPerson(in: app, for: request) { return busy }
-        var note = Self.note(step, resolved.label, context)
+        var note = Self.note(step, hides ? nil : resolved.label, context)
         note.isOutOfSight = away
         onStep(request ?? "", note, false)
         defer { onStep(request ?? "", note, true) }
@@ -517,7 +653,7 @@ public final class Hands {
         // They said yes to what was drawn there. That can change while the control and its place stay the same. Two readings can differ by a
         // letter, and that is no change. If it cannot be read this time, nothing is known against it, and what is compared below decides.
         if wasAsked, let before = drawn {
-            let here = try await resolve(step, in: app, isBlind: isBlind, for: request)
+            let here = try await resolving(step, app, isBlind, request)
             if let spot = here.spot, let seen = await read(spot, in: app, asInLook: Gate.hasName(here.target), for: request), seen.isChange(from: before, at: spot, here.target) {
                 if case .control(let node, _) = spot { reader.keep(seen.text, on: node, role: here.target?.role ?? "") }
                 return .failed("what is drawn there has changed. Look again.")
@@ -527,16 +663,15 @@ public final class Hands {
 
         // The person took time to answer, or typed: it must still be the same thing.
         if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
-        let now = try await resolve(step, in: app, isBlind: isBlind, for: request)
+        let now = try await resolving(step, app, isBlind, request)
         guard now.target == resolved.target, now.says == resolved.says else {
             return .failed("what is there has changed. Look again.")
         }
         executor.targetApp = app.bundleIdentifier ?? app.localizedName
         // The executor finds the app by that name, so what is meant for a second copy would go to the first.
-        guard let name = executor.targetApp, Apps.find(name)?.processIdentifier == app.processIdentifier else {
+        guard isFirstCopy(app) else {
             return .failed("a second copy of that app is running, and skymac cannot tell them apart. Tell the person.")
         }
-        // Nothing may wait between this and the step.
         try check(request)
         if away {
             _ = try stillAway(app)
@@ -544,8 +679,44 @@ public final class Hands {
             hidden.isStepping = true
         }
         defer { if away { hidden.isStepping = false } }
-        let outcome = try await now.perform()
-        return finish(outcome, resolved.says, context)
+        if let ready = now.ready {
+            var outcome = try await ready()
+            // A window behind may not give its field the cursor. In a terminal it was brought forward before it was judged.
+            if ["no_focus", "ax_focus_failed"].contains(outcome.error), !isTerminal, let pane = paneAround(now.within), !hasFocus(pane, in: app) {
+                if let why = try await bringForward(pane, in: app, away: away, for: request) { return .failed(why) }
+                outcome = try await ready()
+            }
+            guard outcome.ok else { return finish(outcome, told, context) }
+        }
+        // Nothing may wait between this and the step.
+        try check(request)
+        if away { _ = try stillAway(app) }
+        if let aim {
+            guard let pane = focusedPane(app), pane.number == aim.number, hasFocus(aim, in: app) else {
+                return .failed("another window has the focus now, so nothing was typed. Look again.")
+            }
+            if runsClaude(pane, in: app) { return deny(now, context, for: request) }
+            guard pane.name == aim.name else { return .failed("what is there has changed. Look again.") }
+        }
+        // Here, so that nothing that stops the step costs them one of its times.
+        guard spend(pass, in: app, context, at: now.within) else { return .failed(Self.accessGone) }
+        // That can take a moment.
+        if let aim, !hasFocus(aim, in: app) { return .failed("another window has the focus now, so nothing was typed. Look again.") }
+        var outcome = try now.perform()
+        if let aim {
+            let stayed = hasFocus(aim, in: app)
+            if outcome.ok, !stayed { outcome = ExecOutcome(ok: false, error: "moved", via: outcome.via) }
+            if !outcome.ok { typedInto = nil } else if case .type = resolved.action { typedInto = (request, aim.number) }
+        }
+        let result = finish(outcome, told, context, reply: card)
+        if case .done(let text) = result { return .done(text + pass.hint) }
+        return result
+    }
+
+    private func deny(_ resolved: Resolved, _ app: AppContext, for request: String?) -> StepResult {
+        log.write(app: app.name, step: resolved.says, verdict: "denied", detail: Self.claudeThere)
+        refuse(resolved.action, app, Self.claudeThere, for: request)
+        return .failed("not allowed: \(Self.claudeThere). Do not try another way.")
     }
 
     /// macOS opens a new window on the person's screen, and shows a hidden app again for it. Moving it away afterwards is too late.
@@ -585,57 +756,112 @@ public final class Hands {
         return canLeaveWindow(role: node.role, subrole: node.subrole, shortcut: node.string("AXMenuItemCmdChar"), modifiers: node.attr("AXMenuItemCmdModifiers") as? Int, isInMenuBar: isInMenuBar)
     }
 
+    /// The item of a grant that a step relies on, the window as it was judged and the kinds that the grant covers. All have to
+    /// be so still when the step is made.
+    final class Pass {
+        var (item, window): (UUID?, String?)
+        var needs: Set<Gate.Risk> = []
+        /// What the reply adds about a kind that nothing covers.
+        var hint = ""
+    }
+
     /// Nil when it may go ahead. `drawn`: see `Gate.judge`. `look` is only called if the person is asked, and says what to show them of the picture.
+    /// `told`: the step as the brain and the log have it, if not as the card does. `running`: the app that is acted on.
+    /// `consents`: false out of sight, where what was allowed counts for nothing.
     func permit(
-        _ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, drawn: String? = nil, doubt: Doubt? = nil,
-        outOfSight: NSRunningApplication? = nil, for request: String?,
+        _ action: Action, _ target: ActionTarget?, _ app: AppContext, says: String, told: String? = nil, drawn: String? = nil, doubt: Doubt? = nil,
+        outOfSight: NSRunningApplication? = nil, running: NSRunningApplication? = nil, spot: Spot? = nil, consents: Bool = true, pass: Pass? = nil, for request: String?,
         look: @MainActor () async -> Question.Drawing? = { nil }
     ) async throws(HandsError) -> StepResult? {
         // What the person's conversation has read says nothing about one from outside, which cannot read the history.
-        var verdict = Gate.judge(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: drawn)
+        var opens: AppContext?
+        var opening: Consent.App?
+        if case .open(let what) = action {
+            opens = openedContext(what)
+            if consents, !allowed(for: request).isEmpty { opening = opened(what) }
+        }
+        let access = consents ? access(to: running, opening: opening, at: spot, for: request) : nil
+        let decision = Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: drawn, outside: isOutside, opens: opens, access: access)
+        var verdict = decision.verdict
         if let doubt { verdict = doubt.added(to: verdict) }
-        if isOutside, let why = startsAutomation(action, app) { verdict = .deny(why) }
+        let told = told ?? says
+        // It is taken up only when the step is made. See `spend`.
+        func goAhead() {
+            pass?.item = decision.relied
+            pass?.window = access?.window
+            pass?.needs = decision.needs
+        }
+        // In a password manager, a dialog's words can hold a secret, so the log does not get them.
+        func logged(_ why: String) -> String {
+            guard Gate.holdsSecrets(app.bundleID ?? ""), let quote = why.range(of: "the dialog says") else { return why }
+            return why[..<quote.upperBound] + " something"
+        }
         // The log names a model that wanted the step.
         let by = doubt.map { ", wanted by \($0.who)" } ?? ""
         switch verdict {
-        case .allow: return nil
+        case .allow:
+            goAhead()
+            return nil
         case .deny(let why):
-            log.write(app: app.name, step: says, verdict: "denied", detail: why + by)
+            log.write(app: app.name, step: told, verdict: "denied", detail: logged(why) + by)
             refuse(action, app, why, for: request)
-            return .failed("not allowed: \(why). Do not try another way.")
+            let offers = consents && decision.isOpenable && offers(opens ?? app, for: request)
+            return .failed("not allowed: \(why). \(offers ? Self.offer : "Do not try another way.")")
         case .ask(let why):
             let shown = await look()
             // The request can end while the picture is read.
             try check(request)
             var question = Question(app: app.name, what: says, why: why, drawn: shown)
+            // What the picture just showed counts by its kind too.
+            let kinds = drawn != nil || shown == nil ? decision.kinds
+                : Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: shown?.text, outside: isOutside, opens: opens, access: access).kinds
+            let offer = consents && doubt == nil ? taskOffer(action, target, app, kinds: kinds, drawn: drawn ?? shown?.text, running: running, spot: spot, for: request) : nil
+            question.offer = offer?.line
             question.model = doubt?.who
+            question.isPrivate = Gate.holdsSecrets(app.bundleID ?? "")
             if let outOfSight {
                 question.isOutOfSight = true
                 let picture = try? await photograph(outOfSight, .largestWindow, request)
                 question.picture = picture.flatMap { NSBitmapImageRep(cgImage: $0.image).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) }
                 try check(request)
             }
-            let yes = await approve(question)
-            log.write(app: app.name, step: says, verdict: yes ? "approved" : "declined", detail: why + by)
+            // Whatever ends a grant while the card is up takes its offer too, and the card with it.
+            if offer != nil {
+                listen()
+                consent.waits(session: session ?? "", isOutside: isOutside)
+            }
+            let answer = await approve(question)
+            var yes = answer == .yes
+            if answer == .forTask, let offer { yes = await grant(offer, for: request) }
+            if answer == .forTask, offer != nil { onForTask(yes) }
+            if offer != nil { consent.stopsWaiting() }
+            log.write(app: app.name, step: told, verdict: yes ? "approved" : "declined", detail: logged(why) + by)
             // A yes is for the request that asked, and does not outlive it.
             try check(request)
-            return yes ? nil : .failed("the person did not approve: \(says). Do not try another way. Tell them what is left.")
+            if yes { goAhead() }
+            if answer == .forTask, yes, let offer {
+                pass?.item = offer.item.id
+                pass?.window = offer.window
+                pass?.needs = offer.item.may
+            }
+            let hint = consents && doubt == nil && answer != .forTask ? hint(app, kinds: kinds, running: running) : ""
+            pass?.hint = hint
+            return yes ? nil : .failed("the person did not approve: \(told). Do not try another way. Tell them what is left.\(hint)")
         }
     }
 
     /// Why the running request may not look at that app.
     func offLimits(_ app: AppContext) -> String? { Gate.offLimits(app) ?? (isOutside ? Gate.startsAutomation(app) : nil) }
 
-    /// For a request from outside. What is opened is looked up as the executor will, since it may not be running yet.
-    private func startsAutomation(_ action: Action, _ app: AppContext) -> String? {
-        guard case .open(let what) = action else { return Gate.startsAutomation(app) }
+    /// What is opened, looked up as the executor will, since it may not be running yet.
+    private func openedContext(_ what: String) -> AppContext {
         let path: String? =
             switch executor.resolveOpen(what.trimmingCharacters(in: .whitespacesAndNewlines)) {
             case .app(let path), .folder(let path): path
             case .link, nil: nil
             }
         let id = path.flatMap { Bundle(url: URL(filePath: $0))?.bundleIdentifier }
-        return Gate.startsAutomation(AppContext(name: what, bundleID: id))
+        return AppContext(name: what, bundleID: id)
     }
 
     /// Reports only. What is to be opened can be a whole address, so only its place goes out.
@@ -651,9 +877,11 @@ public final class Hands {
         onRefusal(request ?? "", kind, name, why)
     }
 
-    private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext) -> StepResult {
+    /// `reply`: the step as the brain is told of it, if not as the log has it.
+    private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext, reply: String? = nil) -> StepResult {
         log.write(app: app.name, step: says, verdict: outcome.ok ? "done" : "failed", detail: outcome.error ?? outcome.via)
-        if outcome.ok { return .done(outcome.via == "ax-select" ? "selected the row of " + says.dropFirst("press ".count) : says) }
+        let says = reply ?? says
+        if outcome.ok { return .done(outcome.via == "ax-select" && says.hasPrefix("press ") ? "selected the row of " + says.dropFirst("press ".count) : says) }
         switch outcome.error {
         case "secure_field": return .failed("that is a password field, or the focus cannot be read. The person has to type there.")
         case "stale_target", "off_target_element": return .failed("that control has changed. Look again.")
@@ -661,6 +889,7 @@ public final class Hands {
         case "another_control": return .failed("another control is in the middle of it. Press that one by its own id, if it is the right one.")
         case "ax_focus_failed": return .failed("that control did not say that it took it. Look before you try again.")
         case "no_focus": return .failed("the cursor did not go to that field, so nothing was typed. Look again.")
+        case "moved": return .failed("the window with the focus changed, so what was typed may have gone elsewhere. Look before you do anything else.")
         case let error: return .failed("it did not work (\(error ?? "unknown")). Look again, or try another control.")
         }
     }
@@ -720,11 +949,12 @@ public final class Hands {
             guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
             let target = Self.target(node, isBlind: isBlind)
             let shown = text.count > 200 ? text.prefix(200) + "…" : text
-            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name)) { [self] () async throws(HandsError) in
+            func cursor() async throws(HandsError) -> ExecOutcome { try await focus(node, snapshot, for: request) }
+            var ready: (@MainActor () async throws(HandsError) -> ExecOutcome)?
+            if id != nil { ready = cursor }
+            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name), field: node, ready: ready) { [self] () throws(HandsError) in
                 var snapshot = snapshot
                 if id != nil {
-                    let focus = try await focus(node, snapshot, for: request)
-                    guard focus.ok else { return focus }
                     // The field may have scrolled into view.
                     guard let now = ElementReader.snapshot(node), now.role == snapshot.role, now.name == snapshot.name else { throw .gone }
                     snapshot = now
@@ -925,7 +1155,8 @@ public final class Hands {
 
     func open(_ what: String, show: Bool, doubt: Doubt?, for request: String?) async throws(HandsError) -> StepResult {
         let context = AppContext(name: what, bundleID: nil)
-        if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", doubt: doubt, for: request) { return refusal }
+        let pass = Pass()
+        if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", doubt: doubt, pass: pass, for: request) { return refusal }
         executor.targetApp = nil
         // A visible open would bring what is worked in out of sight onto the person's screen.
         var found = shownByOpening(what)
@@ -936,7 +1167,8 @@ public final class Hands {
             return .failed("that app is being worked in out of sight, or was until just now. Only the person brings it into view. Tell them.")
         }
         // An app that is off limits stays so under any name.
-        if let app = app(named: what), let why = offLimits(Self.context(app)) {
+        // Unless it is the very app that they allowed to be opened.
+        if let app = app(named: what), let why = offLimits(app, for: request), pass.item == nil || identify(app) != opened(what) {
             refuse(.open(what), context, why, for: request)
             return .failed("not allowed: \(why).")
         }
@@ -947,6 +1179,7 @@ public final class Hands {
         defer { onStep(request ?? "", note, true) }
         // Nothing may come between this and the step.
         try check(request)
+        guard spend(pass, in: nil, context) else { return .failed(Self.accessGone) }
         return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
     }
 
@@ -968,7 +1201,7 @@ public final class Hands {
     /// Judged and logged like any open. Where it cannot be done out of sight, it is not done at all.
     func openHidden(_ what: String, doubt: Doubt? = nil, for request: String?) async throws(HandsError) -> StepResult {
         let says = "open \(what) out of sight"
-        if let refusal = try await permit(.open(what), nil, AppContext(name: what, bundleID: nil), says: says, doubt: doubt, for: request) { return refusal }
+        if let refusal = try await permit(.open(what), nil, AppContext(name: what, bundleID: nil), says: says, doubt: doubt, consents: false, for: request) { return refusal }
         let name = what.trimmingCharacters(in: .whitespacesAndNewlines)
         var url: URL?
         if let fixture = hidden.fixture, name == "SkymacFixture" {
@@ -1023,7 +1256,7 @@ public final class Hands {
     // MARK: The person comes first
 
     /// Work in an app waits while the person is using that same app.
-    private func waitForPerson(in app: NSRunningApplication, for request: String?) async throws(HandsError) -> StepResult? {
+    func waitForPerson(in app: NSRunningApplication, for request: String?) async throws(HandsError) -> StepResult? {
         for _ in 0..<40 {
             try check(request)
             if !isInUse(app) { return nil }

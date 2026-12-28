@@ -104,17 +104,22 @@ struct NowState: Equatable {
     var canStop = false
     /// The app that is worked in out of sight.
     var away: String?
+    /// "Extra access: Shortcuts, 24 min", as long as it lasts.
+    var access: String?
 
     init(cursor: SkyState = .idle, sentence: String = "Nothing is running.", canStop: Bool = false, away: String? = nil) {
         (self.cursor, self.sentence, self.canStop, self.away) = (cursor, sentence, canStop, away)
     }
 
-    init(_ island: Island) {
+    init(_ island: Island, now: Date = .now) {
+        // Worked out anew: the island may be off, and then nothing wakes it.
+        let access = island.access.flatMap { $0.until > now ? $0.line(at: now) : nil }
         let who = island.place == QuickWork.place ? "skymac" : island.place == Agent.outsidePlace ? "Claude Code" : "Claude"
         let sentence: String
         switch island.mood {
         case nil, .done, .stopped, .failed:
             self.init()
+            self.access = access
             return
         case .listening: sentence = "The microphone is open."
         case .thinking: sentence = "\(who) is thinking."
@@ -127,6 +132,7 @@ struct NowState: Equatable {
         // A card and the microphone say more.
         let away = [.needsYou, .listening].contains(island.mood) ? nil : island.awayLine.map { $0 + "." }
         self.init(cursor: island.cursor, sentence: away ?? sentence, canStop: island.canStop, away: island.away)
+        self.access = access
     }
 }
 

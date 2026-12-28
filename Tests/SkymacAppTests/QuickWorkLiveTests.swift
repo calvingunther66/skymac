@@ -64,7 +64,7 @@ struct QuickWorkLiveTests {
             let card = stage.cards.removeFirst()
             #expect(card.question.who == "your model “mine”" && card.question.why == "no rule could tell which control you meant")
             #expect(!fixture.printed.contains("count-button"))
-            card.answer.resume(returning: isAllowed)
+            card.answer.resume(returning: isAllowed ? .yes : .no)
             try await stage.until { stage.agent.current == nil }
         }
         #expect(stage.ending?.how == .done(isSilent: true, says: "Pressed what your model picked in SkymacFixture."))
@@ -106,7 +106,7 @@ struct QuickWorkLiveTests {
             let card = stage.cards.removeFirst()
             #expect(card.question.who == "Apple's model on this Mac" && card.question.why == "no rule could tell which control you meant")
             #expect(!fixture.printed.contains("count-button"))
-            card.answer.resume(returning: isAllowed)
+            card.answer.resume(returning: isAllowed ? .yes : .no)
             try await stage.until { stage.agent.current == nil }
         }
         #expect(stage.ending?.how == .done(isSilent: true, says: "Pressed what Apple's model picked in SkymacFixture."))
@@ -169,7 +169,7 @@ struct QuickWorkLiveTests {
                 try await stage.until { !stage.cards.isEmpty }
                 let card = stage.cards.removeFirst()
                 #expect(card.question.who == "skymac" && !fixture.printed.contains(button))
-                card.answer.resume(returning: isAllowed)
+                card.answer.resume(returning: isAllowed ? .yes : .no)
                 try await stage.until { stage.agent.current == nil }
                 if isAllowed {
                     try await stage.until { fixture.printed.contains(button) }

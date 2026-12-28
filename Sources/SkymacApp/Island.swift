@@ -1,11 +1,40 @@
 import Foundation
 import SkymacControl
+import SkymacCore
 
 /// What skymac is doing, for the pill below the menu bar. Facts go in, and what is shown follows from them.
 ///
 /// It has no clock: `now` is passed in. Claude's answer, what it says or asks on the way, what is typed, keys, words
 /// that are searched for and Claude's error output have no way in. What a rule did on this Mac has: those are skymac's own words.
 struct Island: Equatable {
+    /// What the person has open beyond the gate, for as long as it lasts: which apps, and until when.
+    struct Access: Equatable {
+        var apps: [String]
+        var until: Date
+
+        init(apps: [String], until: Date) { (self.apps, self.until) = (apps, until) }
+
+        /// Nil with nothing open. Only app names, never what is in an item.
+        init?(_ grants: [Consent.Grant]) {
+            guard let until = grants.map(\.until).max() else { return nil }
+            var apps: [String] = []
+            for item in grants.flatMap(\.items) {
+                let name = item.app?.name ?? "an address or file"
+                if !apps.contains(name) { apps.append(name) }
+            }
+            self.init(apps: apps, until: until)
+        }
+
+        func minutes(at now: Date) -> Int { max(Int((until.timeIntervalSince(now) / 60).rounded(.up)), 1) }
+
+        func line(at now: Date) -> String {
+            var names = apps.count > 3 ? apps.prefix(2).joined(separator: ", ") + " and \(apps.count - 2) more" : apps.joined(separator: ", ")
+            // The pill has one line, and the minutes must not be what is cut off.
+            if names.count > 28, let first = apps.first { names = (first.count > 18 ? first.prefix(18) + "…" : first) + (apps.count > 1 ? " and \(apps.count - 1) more" : "") }
+            return "Extra access: \(names), \(minutes(at: now)) min"
+        }
+    }
+
     /// `needsYou` is never drawn: the approval card is the question.
     enum Mood: CaseIterable { case listening, thinking, remembering, acting, needsYou, watching, speaking, done, stopped, failed }
     enum Shape { case none, pill, peek, open }
@@ -15,7 +44,7 @@ struct Island: Equatable {
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String) }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -31,6 +60,8 @@ struct Island: Equatable {
         case stop(Target), finish
         /// The app that is worked in out of sight, or nil once that is over. And "Bring it here", pressed.
         case away(String?), bring
+        /// What is open beyond the gate, or nil once that is over. And its End, pressed.
+        case access(Access?), endAccess
     }
 
     /// Seconds. The hold bridges the short wait between two steps.
@@ -60,6 +91,10 @@ struct Island: Equatable {
     private var isRecording = false
     private var lesson: Teacher.Lesson?
     private(set) var away: String?
+    private(set) var access: Access?
+    /// As of the last event, and when its minutes change next.
+    private(set) var accessLine: String?
+    private var accessTick: Date?
 
     /// Stays until the peek is over.
     private var request: Request?
@@ -87,7 +122,7 @@ struct Island: Equatable {
     // MARK: Facts
 
     mutating func take(_ event: Event, at now: Date) -> [Effect] {
-        let before = (isOpen: isOpen, target: target, away: away)
+        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps)
         // First what is due, so that nothing old comes back after it was hidden.
         var effects = expire(now)
         let wasOpen = isOpen
@@ -143,6 +178,8 @@ struct Island: Equatable {
         case .stop(let target): if target == self.target, mayPress(now) { effects.append(.stop(target)) }
         case .away(let app): away = app
         case .bring: if canBring, mayPress(now) { effects.append(.bring) }
+        case .access(let access): self.access = access
+        case .endAccess: if access != nil, mayPress(now) { effects.append(.endAccess) }
         case .finish:
             guard target == .lesson, mayPress(now) else { break }
             // It was open for a while, or never: what they did until now belonged to the task.
@@ -150,9 +187,12 @@ struct Island: Equatable {
             effects.append(.finish)
         }
         if isOpen, !wasOpen { effects += turn(now) }
+        if let access, now >= access.until { self.access = nil }
+        accessLine = access?.line(at: now)
+        accessTick = access.map { $0.until - Double($0.minutes(at: now) - 1) * 60 }
         // After a card or a full-screen app it comes back as a pill.
         if shape == .none { (isInside, isOpen, isPinned, opensAt, closesAt) = (false, false, false, nil, nil) }
-        if target != before.target || away != before.away || isOpen && !before.isOpen { buttonsSince = now }
+        if target != before.target || away != before.away || access?.apps != before.apps || isOpen && !before.isOpen { buttonsSince = now }
         return effects
     }
 
@@ -226,17 +266,20 @@ struct Island: Equatable {
     }
 
     var shape: Shape {
-        guard isOn, !isCovered, !isAsking, let mood else { return .none }
+        guard isOn, !isCovered, !isAsking, !isIdle else { return .none }
         if isOpen { return .open }
-        return [.done, .stopped, .failed].contains(mood) ? .peek : .pill
+        return mood.map { [.done, .stopped, .failed].contains($0) } == true ? .peek : .pill
     }
+
+    /// Nothing to show: nothing happens, and nothing is open.
+    var isIdle: Bool { mood == nil && access == nil }
 
     /// When to send the next tick. Nil when nothing is due. Below a full-screen app only the end of
     /// a request counts, so that nobody goes on looking for a change of Space after it.
     var wake: Date? {
-        guard isOn, !isAsking, mood != nil else { return nil }
+        guard isOn, !isAsking, !isIdle else { return nil }
         let ends = [speech?.deadline, peekEnds]
-        return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt]).compactMap(\.self).min()
+        return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt, accessTick]).compactMap(\.self).min()
     }
 
     // MARK: Words
@@ -253,7 +296,7 @@ struct Island: Equatable {
         case .done: isSilent ? "Done" : "Finished"
         case .stopped: "Stopped"
         case .failed: "Didn’t work"
-        case nil: ""
+        case nil: access == nil ? "" : "Idle"
         }
     }
 

@@ -457,7 +457,7 @@ final class PretendScreens: HiddenSystem {
     // MARK: Through Hands
 
     private func hands(_ answer: @escaping @MainActor (Question) -> Bool = { _ in false }) -> Hands {
-        let hands = Hands(log: ActionLog(nil)) { answer($0) }
+        let hands = Hands(log: ActionLog(nil)) { answer($0) ? .yes : .no }
         hands.startTap = { false }
         hands.hidden = hidden
         return hands

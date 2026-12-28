@@ -9,6 +9,7 @@ struct IslandView: View {
     var stop: () -> Void = {}
     var finish: () -> Void = {}
     var bring: () -> Void = {}
+    var endAccess: () -> Void = {}
 
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -48,6 +49,7 @@ struct IslandView: View {
                     if island.canFinish { Button("Finish watching", action: finish) }
                     if island.canStop { Button(stopLabel, action: stop) }
                     if island.canBring { Button("Bring it here", action: bring) }
+                    if island.access != nil { Button("End extra access", action: endAccess) }
                 }
         }
     }
@@ -55,12 +57,13 @@ struct IslandView: View {
     /// What was done without Claude, once it is over.
     private var sentence: String? { island.shape == .peek ? island.says : nil }
 
-    /// While an app is worked in out of sight, the pill says so in place of its one word.
-    private var away: String? { island.shape == .pill && island.mood != .listening ? island.awayLine : nil }
+    /// While an app is worked in out of sight, or more than usual is open, the pill says so in place of its one word.
+    private var away: String? { island.shape == .pill && island.mood != .listening ? island.awayLine ?? island.accessLine : nil }
 
     private var hint: String {
         if island.canFinish { return "Shows Finish and Discard" }
         if island.mood == .listening { return "Shows Stop" }
+        if island.mood == nil { return "Shows End" }
         return island.canStop ? "Shows the request and Stop" : "Shows the request"
     }
 
@@ -106,6 +109,15 @@ struct IslandView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     if island.canBring { Button("Bring it here", action: bring).fixedSize() }
+                }
+                .buttonStyle(IslandButton())
+            }
+            if let line = island.accessLine {
+                HStack(spacing: 8) {
+                    Text(verbatim: line).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("End", action: endAccess).accessibilityLabel("End extra access").fixedSize()
                 }
                 .buttonStyle(IslandButton())
             }

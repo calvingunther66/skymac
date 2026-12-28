@@ -528,6 +528,22 @@ import Testing
             }
         }
         #expect(Journal.code("TELLTALE") == "other")
+        // Those that only come up with something allowed.
+        func opened(_ name: String, _ id: String, _ role: String, _ control: String, window: String = "") -> Verdict {
+            let app = Consent.App(name: name, bundleID: id, path: "/Applications/\(name).app", signer: "apple")
+            let access = Consent.Access(items: [Consent.Item(kind: .use, app: app)], app: app, window: window)
+            return Gate.judge(.press, on: ActionTarget(role: role, names: [control]), in: AppContext(name: name, bundleID: id), outside: true, access: access)
+        }
+        for verdict in [
+            opened("Passwords", "com.apple.passwords", "AXButton", "Copy"), opened("System Settings", "com.apple.systempreferences", "AXCheckBox", "x", window: "General"),
+            opened("System Settings", "com.apple.systempreferences", "AXCheckBox", "x", window: "Camera"), opened("Shortcuts", "com.apple.shortcuts", "AXButton", "Run"),
+        ] {
+            switch verdict {
+            case .allow: Issue.record("expected a question or a no")
+            case .ask(let why), .deny(let why): #expect(Journal.code(why) != "other", "\(why)")
+            }
+        }
+        #expect(Journal.code("no field that holds a secret is typed into") == "secretTyping")
     }
 
     // MARK: Every end of a request

@@ -54,6 +54,46 @@ extension Island {
     private let press = StepNote(kind: .press, name: "Send", app: "Mail")
     private let lesson = Teacher.Lesson(name: nil, start: Island.start)
 
+    @Test func extraAccessStaysUpWithEndForAsLongAsItLasts() {
+        var island = Island()
+        let access = Island.Access(apps: ["Shortcuts"], until: Island.start + 30 * 60)
+        island.take(.access(access), at: 0)
+        #expect(island.shape == .pill && island.mood == nil && island.word == "Idle" && island.cursor == .idle)
+        #expect(island.accessLine == "Extra access: Shortcuts, 30 min")
+        // It wakes when the minutes change, and no sooner.
+        #expect(island.wake == Island.start + 60)
+        island.take(.tick, at: 6 * 60)
+        #expect(island.accessLine == "Extra access: Shortcuts, 24 min")
+        // It stays through a request and after it.
+        island.take(.began(id: "one", text: "go", place: "Claude"), at: 6 * 60)
+        #expect(island.accessLine != nil && island.mood == .thinking)
+        island.take(.ended(id: "one", .done(isSilent: true), speech: nil), at: 6 * 60)
+        island.take(.tick, at: 7 * 60)
+        #expect(island.shape == .pill && island.mood == nil && island.accessLine == "Extra access: Shortcuts, 23 min")
+        // End, not at once after it appears.
+        island.take(.clicked, at: 8 * 60)
+        #expect(island.shape == .open)
+        #expect(island.take(.endAccess, at: 8 * 60 + 0.1) == [])
+        #expect(island.take(.endAccess, at: 8 * 60 + 1) == [.endAccess])
+        island.take(.access(nil), at: 8 * 60 + 1)
+        #expect(island.shape == .none && island.isIdle && island.wake == nil)
+        // Nor past its time, whoever forgets to say so.
+        island.take(.access(access), at: 0)
+        island.take(.tick, at: 30 * 60)
+        #expect(island.access == nil && island.shape == .none)
+        // Switched off, the Now page still says it.
+        island.take(.on(false), at: 0)
+        island.take(.access(access), at: 0)
+        #expect(island.shape == .none && island.wake == nil)
+        #expect(NowState(island, now: Island.start).access == "Extra access: Shortcuts, 30 min")
+        #expect(NowState(island, now: Island.start + 3600).access == nil)
+        #expect(Island.Access(apps: ["A", "B", "C", "D"], until: Island.start + 60).line(at: Island.start) == "Extra access: A, B and 2 more, 1 min")
+        // Long names are cut, so that the minutes stay.
+        let long = Island.Access(apps: ["System Settings", "Terminal", "Shortcuts"], until: Island.start + 24 * 60)
+        #expect(long.line(at: Island.start) == "Extra access: System Settings and 2 more, 24 min")
+        #expect(Island.Access([]) == nil)
+    }
+
     @Test func nothingHappeningMeansNoWindowAndNoTimer() {
         func isAtRest(_ island: Island) -> Bool { island.mood == nil && island.shape == .none && island.wake == nil }
         #expect(isAtRest(Island()))

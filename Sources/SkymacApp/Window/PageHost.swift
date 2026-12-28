@@ -37,6 +37,10 @@ struct WindowServices {
     /// The person's "Bring it here", and their turning off of work out of sight.
     var bringHere: () -> Void = {}
     var stopWorkingOutOfSight: () -> Void = {}
+    /// The person's End of extra access, and their switch for asking for more.
+    var endAccess: () -> Void = {}
+    var asksForMore: () -> Bool = { true }
+    var setAsksForMore: (Bool) -> Void = { _ in }
 }
 
 private struct ClaudeHost: View {
@@ -44,6 +48,7 @@ private struct ClaudeHost: View {
     var target: String?
     @State private var isOn = false
     @State private var wasOn = false
+    @State private var asks = true
     @State private var stays = false
 
     var body: some View {
@@ -58,6 +63,11 @@ private struct ClaudeHost: View {
             keepOutside: {
                 defer { refresh() }
                 return await services.keepOutside()
+            },
+            asksForMore: asks,
+            setAsksForMore: {
+                services.setAsksForMore($0)
+                refresh()
             }
         )
         .task {
@@ -71,7 +81,9 @@ private struct ClaudeHost: View {
         .onAppear { refresh() }
     }
 
-    private func refresh() { (isOn, wasOn, stays) = (services.letsOutside(), services.remindsOfOutside(), services.staysOutside()) }
+    private func refresh() {
+        (isOn, wasOn, asks, stays) = (services.letsOutside(), services.remindsOfOutside(), services.asksForMore(), services.staysOutside())
+    }
 }
 
 /// The page that is shown, and only that one, so that nothing runs for the others.
@@ -126,6 +138,10 @@ private struct NowHost: View {
             },
             bringHere: {
                 services.bringHere()
+                state = NowState(services.island())
+            },
+            endAccess: {
+                services.endAccess()
                 state = NowState(services.island())
             }
         )

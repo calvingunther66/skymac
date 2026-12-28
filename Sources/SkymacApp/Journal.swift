@@ -32,6 +32,15 @@ final class Journal {
             var answer: Answer
             var seconds: Double
         }
+        /// What was asked for beyond the gate and what became of it: kinds and app names, never what it says.
+        struct Access: Codable, Sendable, Equatable {
+            enum What: String, Codable, Sendable { case asked, allowed, refused, used, ended }
+            var what: What
+            var app: String?
+            var kind: String
+            /// Why it ended.
+            var ending: String?
+        }
         var id: UUID
         var started: Date
         var ended: Date
@@ -52,6 +61,7 @@ final class Journal {
         /// Only in the file. A skymac that does not know an origin would drop the whole line, so "outside"
         /// is written here, and the origin as "typed".
         var from: String? = nil
+        var access: [Access]? = nil
 
         var written: Entry {
             var entry = self
@@ -139,6 +149,18 @@ final class Journal {
         prune()
         save()
         if entries.count < count { Task { await pruneSessions() } }
+    }
+
+    /// What happened later to something that was allowed in that request: it was used, or it ended.
+    func add(_ access: [Entry.Access], to id: UUID) {
+        if !isLoaded { take(Self.read(file)) }
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let before = entries[index].access ?? []
+        // That it was used is said once.
+        let access = access.filter { $0.what != .used || !before.contains($0) }
+        guard !access.isEmpty else { return }
+        entries[index].access = Array((before + access).suffix(RequestNotes.mostAccess))
+        save()
     }
 
     /// Removes what is too old. At launch, when the length changes and once a day.
@@ -337,6 +359,8 @@ final class Journal {
     /// The gate's reason as a code. Its sentences can quote the screen, so none is kept.
     nonisolated static func code(_ why: String) -> String {
         if why.hasPrefix("the dialog says:") { return "dialog" }
+        // It carries the app's name.
+        if why.hasPrefix("it may take a secret out of ") { return "takeSecret" }
         if why.hasPrefix("what is drawn on it says that it may ") {
             return codes.first { why.contains($0.words) }?.code ?? "other"
         }
@@ -370,12 +394,21 @@ final class Journal {
         case "file": "it opens a file or folder"
         case "address": "the address is not an ordinary one"
         case "skill": "it changes your skills"
+        case "takeSecret": "it may take a secret out of a password manager"
+        case "setting": "it may change a setting"
+        case "runs": "it may run a shortcut or a script"
+        case "privacyPane": "that pane takes only exact steps that you ticked"
+        case "secretTyping": "nothing is typed into a field that holds a secret"
         default: "of one of skymac’s rules"
         }
     }
 
     nonisolated private static let codes: [(words: String, code: String)] = [
         ("skymac and Claude do not control themselves", "ownApp"),
+        ("it may change a setting", "setting"),
+        ("it may run a shortcut or a script", "runs"),
+        ("in Privacy & Security, and in panes that skymac does not know, only the exact steps that the person ticked are taken", "privacyPane"),
+        ("no field that holds a secret is typed into", "secretTyping"),
         ("macOS's own permission and password prompts are for the person", "systemPrompt"),
         ("System Settings is for the person", "systemSettings"),
         ("password managers are off limits", "passwordManager"),
@@ -432,8 +465,14 @@ final class RequestNotes {
         var cards: [Int: (app: String?, kind: String, asked: Date, limit: Double, isSecond: Bool)] = [:]
     }
 
+    /// Lines of extra access that one request keeps.
+    nonisolated static let mostAccess = 200
+
     private let journal: Journal?
     private var running: Running?
+    /// Which entry each card was asked in and each item allowed in, so that what comes later is written there.
+    private var cardsOfAccess: [UUID: UUID] = [:]
+    private var granted: [UUID: UUID] = [:]
     private var cards = 0
     /// Whether this is the name of an app. Anything else that is opened is not kept by name.
     var isApp: (String) -> Bool = { _ in false }
@@ -455,8 +494,11 @@ final class RequestNotes {
 
     /// The same entry again, for a connection that goes on. False if it is no longer kept.
     func goOn(_ kept: (entry: Journal.Entry, details: Details), id: String) -> Bool {
-        guard journal?.entries.contains(where: { $0.id == kept.entry.id }) == true else { return false }
-        running = Running(id: id, entry: kept.entry, details: kept.details, keepsSession: false)
+        guard let stored = journal?.entries.first(where: { $0.id == kept.entry.id }) else { return false }
+        var entry = kept.entry
+        // What came later, such as the end of what was allowed, is only in the stored one.
+        entry.access = stored.access
+        running = Running(id: id, entry: entry, details: kept.details, keepsSession: false)
         return true
     }
 
@@ -515,6 +557,49 @@ final class RequestNotes {
         // The card says only yes or no. A no that took all of its time was no answer.
         let answer: Journal.Entry.Approval.Answer = yes ? .allowed : waiting.isSecond ? .dismissed : seconds >= waiting.limit - 0.5 ? .timedOut : .declined
         running?.entry.approvals.append(Journal.Entry.Approval(app: waiting.app, kind: waiting.kind, answer: answer, seconds: seconds))
+    }
+
+    /// What was asked, ticked, refused, used and when it ended. By name it is only kept sealed, while the request runs.
+    func consent(_ event: Hands.ConsentEvent) {
+        switch event {
+        case .asked(let request):
+            guard let entry = running?.entry.id else { return }
+            cardsOfAccess[request.id] = entry
+            access(.asked, request.items, in: entry)
+        case .answered(let request, let allowed):
+            // A Stop closes the entry before the card goes.
+            guard let entry = cardsOfAccess.removeValue(forKey: request.id) else { return }
+            for item in allowed { granted[item.id] = entry }
+            access(.allowed, allowed, in: entry)
+            access(.refused, request.items.filter { item in !allowed.contains { $0.id == item.id } }, in: entry)
+        case .used(let item):
+            if let entry = granted[item.id] { access(.used, [item], in: entry) }
+        case .ended(let grants, let why):
+            for item in grants.flatMap(\.items) {
+                if let entry = granted.removeValue(forKey: item.id) { access(.ended, [item], in: entry, ending: why.rawValue) }
+            }
+        }
+    }
+
+    private func access(_ what: Journal.Entry.Access.What, _ items: [Consent.Item], in entry: UUID, ending: String? = nil) {
+        guard let journal, !items.isEmpty else { return }
+        let lines = items.map { Journal.Entry.Access(what: what, app: $0.app?.name, kind: $0.kind.rawValue, ending: ending) }
+        guard running?.entry.id == entry else { return journal.add(lines, to: entry) }
+        let before = running?.entry.access ?? []
+        // That it was used is said once, or the lines that matter would be pushed out.
+        running?.entry.access = Array((before + lines.filter { what != .used || !before.contains($0) }).suffix(Self.mostAccess))
+        // What was only asked about was not worked in.
+        if what == .used { for app in items.compactMap(\.app?.name) { use(app) } }
+        let word =
+            switch what {
+            case .asked: "Asked"
+            case .allowed: "Allowed"
+            case .refused: "Not allowed"
+            case .used: "Used"
+            case .ended: "Ended"
+            }
+        let said = running?.details.access ?? []
+        running?.details.access = said + items.map { "\(word): \($0.words)" }.filter { what != .used || !said.contains($0) }
     }
 
     func skill(_ id: String) {

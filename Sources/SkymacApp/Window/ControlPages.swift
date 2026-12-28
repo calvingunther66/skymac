@@ -55,6 +55,7 @@ struct VoiceRows: View {
 
 struct ClaudePage: View {
     static let outsideLabel = "Let Claude Code and the command line use skymac"
+    static let asksLabel = "Let it ask for more"
 
     /// The line that adds skymac to Claude Code. A path with more than plain characters is quoted for the shell.
     static func addLine(_ path: String) -> String {
@@ -74,6 +75,8 @@ struct ClaudePage: View {
     var staysOutside = false
     var keepOutside: () async -> Bool = { false }
     var command = Agent.commandLine.path
+    var asksForMore = true
+    var setAsksForMore: (Bool) -> Void = { _ in }
     @AppStorage(MemoryTools.historyKey) private var usesHistory = true
     @State private var hasFailed = false
     /// macOS's question is on the screen, or its answer was not a yes.
@@ -98,9 +101,27 @@ struct ClaudePage: View {
                 Text("skymac’s own tools to look, act, speak, listen and remember, web search, and reading the Agent Hub. It has no shell and no tools for files.")
                     .fixedSize(horizontal: false, vertical: true)
                 SettingToggle("Let Claude look in the history", id: "claude.history", isOn: $usesHistory)
+                asking
             }
             PageSection(title: "Claude Code and the command line") { outside }
         }
+    }
+
+    /// On by a real click, off by any.
+    @ViewBuilder private var asking: some View {
+        SettingRow(
+            Self.asksLabel,
+            help: "Claude can then show one card for a whole task, such as working in Shortcuts or System Settings without a card for each step. You untick what it may not do. It lasts at most 30 minutes. A card for one step can offer the same for the rest of the task.",
+            id: "claude.asks"
+        ) {
+            if asksForMore {
+                Button("Turn Off") { setAsksForMore(false) }
+            } else {
+                RealClickButton(title: "Turn On", label: "Turn on: \(Self.asksLabel)") { setAsksForMore(true) }
+                    .frame(width: 110, height: 30)
+            }
+        }
+        SettingNote("Claude Code from outside can ask only while you also let it use skymac, below.")
     }
 
     private func keep() {
@@ -181,12 +202,19 @@ struct SafetyPage: View {
             .id("safety.asks")
             PageSection(title: "What is never done") {
                 lines(
-                    "Using password managers, System Settings, or macOS’s own prompts",
+                    "Using macOS’s own prompts or the login window",
                     "Typing into password fields",
                     "Force Quit, locking or logging out",
                     "skymac or Claude controlling themselves")
             }
             .id("safety.never")
+            PageSection(title: "Closed unless you allow it") {
+                lines(
+                    "Password managers and System Settings",
+                    "Shortcuts, scripts and Spotlight, for Claude Code from outside")
+                SettingNote("Claude can ask for these with a card, on which you can untick what it may not do. It still asks before it spends money or uses sign-in details. See “\(ClaudePage.asksLabel)” under Claude.")
+            }
+            .id("safety.closed")
             PageSection(title: "The card") {
                 Text("Only your own click says yes. A card waits \(Int(ApprovalCard.seconds)) seconds, or \(Int(ApprovalCard.readingSeconds)) seconds when there is something long to read. No answer means no.")
                     .fixedSize(horizontal: false, vertical: true)

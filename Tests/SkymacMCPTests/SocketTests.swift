@@ -22,7 +22,10 @@ import Testing
         try process.run()
         try input.fileHandleForWriting.write(contentsOf: Data(lines.utf8))
         try input.fileHandleForWriting.close()
-        return await Task.detached { String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }.value
+        // On a thread of its own: Swift's are as few as the cores, and other tests need them to answer.
+        return await withCheckedContinuation { done in
+            Thread.detachNewThread { done.resume(returning: String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)) }
+        }
     }
 
     @Test func theHelperSaysWhichRequestItIsFor() async throws {

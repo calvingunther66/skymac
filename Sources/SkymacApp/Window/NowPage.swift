@@ -23,6 +23,7 @@ struct NowPage: View {
     var isHeld = false
     var letGoOn: () -> Void = {}
     var bringHere: () -> Void = {}
+    var endAccess: () -> Void = {}
 
     var body: some View {
         PageScroll("Now") {
@@ -32,6 +33,13 @@ struct NowPage: View {
                 Spacer(minLength: 12)
                 if state.away != nil { Button("Bring it here", action: bringHere) }
                 if state.canStop { Button("Stop", action: stop) }
+            }
+            if let access = state.access {
+                HStack(spacing: 12) {
+                    Text(verbatim: access).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 12)
+                    Button("End", action: endAccess).accessibilityLabel("End extra access")
+                }
             }
             if isHeld {
                 HStack(spacing: 12) {

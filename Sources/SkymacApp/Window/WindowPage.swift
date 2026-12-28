@@ -66,10 +66,10 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .voice:
             "keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
         case .claude:
-            "claude code model installed let claude look in the history what it may use tools let claude code and the command line use skymac other programs outside terminal mcp copy"
+            "claude code model installed let claude look in the history what it may use tools let claude look in the history let it ask for more extra access consent let claude code and the command line use skymac other programs outside terminal mcp copy"
         case .models: "apple's model apple intelligence offline without internet this mac your own model add python connect compare choose plan agree remove key claude"
         case .safety:
-            "what asks first what is never done the card ask approve approval password gate experimental let skymac work in small apps out of sight hidden display calculator textedit"
+            "what asks first what is never done closed unless you allow it consent password manager system settings the card ask approve approval password gate experimental let skymac work in small apps out of sight hidden display calculator textedit"
         case .permissions: "microphone accessibility screen recording input monitoring allow grant permission"
         case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
             SettingsCatalog.rows.filter { $0.tab == recorderTab }.map { ($0.label + " " + $0.words).lowercased() }.joined(separator: " ")
@@ -103,11 +103,13 @@ enum SettingsSearch {
         (Hit(page: .voice, id: "voice.openAtLogin", label: "Open at login"), "launch at login startup start automatically"),
         (Hit(page: .claude, id: "claude.program", label: "Claude Code"), "installed model"),
         (Hit(page: .claude, id: "claude.history", label: "Let Claude look in the history"), "what it may use tools"),
+        (Hit(page: .claude, id: "claude.asks", label: "Let it ask for more"), "extra access consent allow permission card shortcuts system settings terminal password manager"),
         (Hit(page: .claude, id: "claude.outside", label: "Let Claude Code and the command line use skymac"), "other programs outside terminal mcp"),
         (Hit(page: .models, id: "models.apple", label: "Apple's model"), "apple intelligence offline without internet this mac"),
         (Hit(page: .models, id: "models.own", label: "Your own model"), "add python connect compare use"),
         (Hit(page: .safety, id: "safety.asks", label: "What asks first"), "approve"),
         (Hit(page: .safety, id: "safety.never", label: "What is never done"), "password"),
+        (Hit(page: .safety, id: "safety.closed", label: "Closed unless you allow it"), "extra access consent password manager system settings shortcuts"),
         (Hit(page: .safety, id: "safety.card", label: "The card"), "approve approval gate"),
         (Hit(page: .safety, id: "safety.outOfSight", label: "Let skymac work in small apps out of sight"), "experimental hidden display calculator textedit"),
     ]

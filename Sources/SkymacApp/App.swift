@@ -103,8 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         // Before the journal is read. It holds them also when skymac's tools do not start, so that no key goes too early.
         journal.sessions = SessionFiles.standard(seal: journal.details)
-        do { agent = try Agent(journal: journal, models: models, apple: apple) } catch { NSLog("skymac's tools did not start: \(error)") }
+        do {
+            agent = try Agent(journal: journal, models: models, apple: apple, consent: ConsentCard.ask, prove: ConsentCard.prove)
+        } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
+        WaysIn.agent = agent
         agent?.isRecording = { RecorderHost.shared.isRecording && !RecorderHost.shared.isInterrupted }
         NotificationCenter.default.addObserver(forName: .skymacSettingsWereReset, object: nil, queue: .main) { [weak self, journal = journal] _ in
             MainActor.assumeIsolated {
@@ -128,7 +131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu = StatusMenu(opened: { [weak self] in self?.agent?.teacher.personTurnedHere() }) { [weak self] in self?.choose($0) }
         island = IslandPanel(
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
-            stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() })
+            stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() },
+            endAccess: { [weak self] in self?.agent?.hands.endConsent() })
         island?.send(.on(IslandPanel.isWanted))
         window = MainWindow(
             WindowServices(
@@ -148,7 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 isOutsideHeld: { [weak self] in self?.agent?.isOutsideHeld == true },
                 letOutsideGoOn: { [weak self] in self?.agent?.letOutsideGoOn() },
                 bringHere: { [weak self] in self?.agent?.bringHere() },
-                stopWorkingOutOfSight: { [weak self] in self?.agent?.stopWorkingOutOfSight() }))
+                stopWorkingOutOfSight: { [weak self] in self?.agent?.stopWorkingOutOfSight() },
+                endAccess: { [weak self] in self?.agent?.hands.endConsent() },
+                asksForMore: { [weak self] in self?.agent?.mayAskForMore ?? true },
+                setAsksForMore: { [weak self] in self?.agent?.setMayAskForMore($0) }))
         if let wanted { window?.open(wanted) }
         // At launch, and then once a day.
         Task { [journal = journal] in
@@ -203,7 +210,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// skymac://timeline and the like.
-    func application(_: NSApplication, open urls: [URL]) { urls.forEach(RecorderHost.shared.open) }
+    func application(_: NSApplication, open urls: [URL]) {
+        guard (try? WaysIn.check()) != nil else { return }
+        urls.forEach(RecorderHost.shared.open)
+    }
 
     private func showRecording() { island?.send(.recording(RecorderHost.shared.isRecording && !RecorderHost.shared.isInterrupted)) }
 

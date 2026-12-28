@@ -21,7 +21,7 @@ import Testing
         var answer = false
         let hands = Hands(log: ActionLog(nil)) {
             questions.append($0)
-            return answer
+            return answer ? .yes : .no
         }
         hands.startTap = { true }
         let request = hands.begin()

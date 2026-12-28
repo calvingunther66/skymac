@@ -53,7 +53,13 @@ private final class Client {
     }
 
     /// The next message, or nothing once skymac has hung up.
-    func next() -> JSON? {
+    /// It waits on a thread of its own: Swift has only as many as the Mac has cores, and the hub needs one to answer.
+    func next() async -> JSON? {
+        nonisolated(unsafe) let client = self
+        return await withCheckedContinuation { done in Thread.detachNewThread { done.resume(returning: client.nextLine()) } }
+    }
+
+    private func nextLine() -> JSON? {
         var buffer = [UInt8](repeating: 0, count: 65536)
         while true {
             if let end = pending.firstIndex(of: 10) {
@@ -84,12 +90,12 @@ private func connected(_ timing: Timing = Timing(refusal: 0.05), jobs: [JSON] = 
     let socket = folder.appending(path: "models.sock")
     let first = try Client(socket)
     first.send(try hello(file, jobs: jobs))
-    #expect(first.next()?["code"] == "card")
-    #expect(first.next() == nil)
+    #expect(await first.next()?["code"] == "card")
+    #expect(await first.next() == nil)
     try hub.agree("mine", to: try #require(hub.models()[0].card))
     let client = try Client(socket)
     client.send(try hello(file, jobs: jobs))
-    #expect(client.next()?["type"] == "welcome")
+    #expect(await client.next()?["type"] == "welcome")
     return (hub, client, folder)
 }
 
@@ -142,7 +148,7 @@ private func mode(_ url: URL) throws -> Int { try FileManager.default.attributes
     // A card with more in it is refused until it was agreed to, and an earlier yes does not count for it.
     let bigger = try Client(folder.appending(path: "models.sock"))
     bigger.send(try hello(info.file, jobs: ["choose"], senses: ["elements", "image"]))
-    #expect(bigger.next()?["code"] == "card")
+    #expect(await bigger.next()?["code"] == "card")
     let asked = try #require(again.models()[0].card)
     #expect(again.models()[0].state == .wantsIn && asked.senses == [.elements, .image])
     #expect(throws: ModelError.cardChanged) { try again.agree("mine", to: info.card!) }
@@ -183,17 +189,17 @@ private func mode(_ url: URL) throws -> Int { try FileManager.default.attributes
     let wrong = try Client(socket)
     let began = ContinuousClock.now
     wrong.send(try hello(file, key: String(repeating: "0", count: 64)))
-    let answer = try #require(wrong.next())
+    let answer = try #require(await wrong.next())
     #expect(answer["code"] == "key" && ContinuousClock.now - began >= .seconds(0.5))
-    #expect(wrong.next() == nil)
+    #expect(await wrong.next() == nil)
     #expect(hub.models()[0].state == .neverConnected)
 
     // Four that say nothing, and the fifth is closed at once. The four are closed when the time for a hello is up.
     let silent = try (0..<4).map { _ in try Client(socket) }
     let fifth = try Client(socket)
     let start = ContinuousClock.now
-    #expect(fifth.next() == nil && ContinuousClock.now - start < .seconds(0.5))
-    for client in silent { #expect(client.next() == nil) }
+    #expect(await fifth.next() == nil && ContinuousClock.now - start < .seconds(0.5))
+    for client in silent { #expect(await client.next() == nil) }
     #expect(ContinuousClock.now - start >= .seconds(0.5))
 }
 
@@ -202,55 +208,55 @@ private func mode(_ url: URL) throws -> Int { try FileManager.default.attributes
     defer { hub.stop(); try? FileManager.default.removeItem(at: folder) }
 
     async let answer = hub.choose("mine", goal: "archive this message", screen: screen())
-    let opened = try #require(client.next())
+    let opened = try #require(await client.next())
     #expect(opened["job"] == "choose" && opened["goal"] == "archive this message" && opened["time_limit"]?.number == 5)
-    let seen = try #require(client.next())
+    let seen = try #require(await client.next())
     #expect(seen["options"] == ["e1", "e2", "none"])
     let password = seen["elements"]!.array![2]
     #expect(password["value"] == nil && password["frame"]!.array!.allSatisfy { (0...1).contains($0.number!) })
     client.send(["type": "output", "session": opened["session"]!, "n": 1, "seen": 1, "scores": ["e2": .double(0.9), "e1": .double(0.1)]])
     #expect(await answer == .pick("e2"))
-    #expect(client.next()?["reason"] == "finished")
+    #expect(await client.next()?["reason"] == "finished")
 
     // A second program with the same key cannot take its place.
     let second = try Client(folder.appending(path: "models.sock"))
     second.send(try hello(hub.models()[0].file))
-    #expect(second.next()?["code"] == "busy")
+    #expect(await second.next()?["code"] == "busy")
 
     async let none = hub.choose("mine", goal: "x", screen: screen())
-    var next = try #require(client.next())
-    _ = client.next()
+    var next = try #require(await client.next())
+    _ = await client.next()
     client.send(["type": "output", "session": next["session"]!, "n": 1, "seen": 1, "pick": "none"])
     #expect(await none == ModelAnswer.none)
-    _ = client.next()
+    _ = await client.next()
 
     async let wrong = hub.choose("mine", goal: "x", screen: screen())
-    next = try #require(client.next())
-    _ = client.next()
+    next = try #require(await client.next())
+    _ = await client.next()
     client.send(["type": "output", "session": next["session"]!, "n": 1, "seen": 1, "pick": "e3"])
     #expect(await wrong == .noAnswer)
-    #expect(client.next()?["code"] == "bad_message")
-    #expect(client.next()?["reason"] == "bad_output")
+    #expect(await client.next()?["code"] == "bad_message")
+    #expect(await client.next()?["reason"] == "bad_output")
 
     async let slow = hub.choose("mine", goal: "x", screen: screen(), timeLimit: 0.3)
-    _ = (client.next(), client.next())
+    _ = (await client.next(), await client.next())
     #expect(await slow == .noAnswer)
-    #expect(client.next()?["reason"] == "time_limit")
+    #expect(await client.next()?["reason"] == "time_limit")
 
     let task = Task { await hub.choose("mine", goal: "x", screen: screen()) }
-    _ = (client.next(), client.next())
+    _ = (await client.next(), await client.next())
     task.cancel()
     #expect(await task.value == .noAnswer)
-    #expect(client.next()?["reason"] == "cancelled")
+    #expect(await client.next()?["reason"] == "cancelled")
 
     async let stopped = hub.choose("mine", goal: "x", screen: screen())
-    _ = (client.next(), client.next())
+    _ = (await client.next(), await client.next())
     hub.closeSessions(.stopped)
     #expect(await stopped == .noAnswer)
-    #expect(client.next()?["reason"] == "stopped")
+    #expect(await client.next()?["reason"] == "stopped")
 
     async let gone = hub.choose("mine", goal: "x", screen: screen())
-    _ = (client.next(), client.next())
+    _ = (await client.next(), await client.next())
     shutdown(client.descriptor, SHUT_RDWR)
     #expect(await gone == .noAnswer)
     try await until { hub.models()[0].state == .notConnected }
@@ -261,11 +267,11 @@ private func mode(_ url: URL) throws -> Int { try FileManager.default.attributes
     let (hub, client, folder) = try await connected()
     defer { hub.stop(); try? FileManager.default.removeItem(at: folder) }
     let plan = try #require(hub.plan("mine", goal: "archive this message"))
-    let session = try #require(client.next())["session"]!
+    let session = try #require(await client.next())["session"]!
     // As many looks as a long request has. The model answers each of them, and each step is skipped.
     for n in 1...40 {
         plan.show(screen(nil))
-        let seen = try #require(client.next())
+        let seen = try #require(await client.next())
         #expect(seen["n"] == .int(n) && seen["options"] == nil)
         #expect(seen["results"]?.array == (n == 1 ? nil : [["output": .int(n - 1), "result": "skipped"]]))
         client.send(["type": "output", "session": session, "n": .int(n), "seen": .int(n), "propose": ["press": "e2"]])
@@ -279,7 +285,7 @@ private func mode(_ url: URL) throws -> Int { try FileManager.default.attributes
     }
     #expect(plan.isOpen)
     plan.close()
-    #expect(client.next()?["reason"] == "finished")
+    #expect(await client.next()?["reason"] == "finished")
     try await until { !plan.isOpen }
 
     try hub.set(.off, for: .plan, of: "mine")
@@ -290,9 +296,9 @@ private func mode(_ url: URL) throws -> Int { try FileManager.default.attributes
     let (hub, client, folder) = try await connected(Timing(refusal: 0.05, write: 1))
     defer { hub.stop(); try? FileManager.default.removeItem(at: folder) }
     let plan = try #require(hub.plan("mine", goal: "x"))
-    let session = try #require(client.next())["session"]!
+    let session = try #require(await client.next())["session"]!
     plan.show(screen(nil))
-    _ = client.next()
+    _ = await client.next()
     client.send(["type": "output", "session": session, "n": 1, "seen": 1, "propose": ["press": "e2"]])
     try await until { plan.takeProposal() != nil }
 
@@ -304,7 +310,7 @@ private func mode(_ url: URL) throws -> Int { try FileManager.default.attributes
     var numbers: [Int] = []
     var results = 0
     plan.show(screen(nil, name: "last"))
-    while let seen = client.next() {
+    while let seen = await client.next() {
         numbers.append(seen["n"]!.int!)
         results += seen["results"]?.array?.count ?? 0
         if seen["elements"]!.array![1]["name"] == "last" { break }

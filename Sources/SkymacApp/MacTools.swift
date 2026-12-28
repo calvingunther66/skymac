@@ -1,4 +1,5 @@
 import AppKit
+import SkymacCore
 import SkymacControl
 import SkymacMCP
 
@@ -22,7 +23,10 @@ final class MacTools: ToolHost {
     /// What a request from outside skymac does not get: the history, skills, the voice and the microphone.
     private static let own: Set<String> = ["recall", "learn", "skill", "say", "listen"]
 
-    func hidden(for request: String?) -> Set<String> { hands.isOutside && request == hands.request ? Self.own : [] }
+    func hidden(for request: String?) -> Set<String> {
+        let isOutside = hands.isOutside && request == hands.request
+        return (isOutside ? Self.own : []).union(hands.mayAskConsent(isOutside) ? [] : ["consent"])
+    }
 
     /// Only for the request that is running now. An old one gets nothing done and sees nothing.
     func call(_ tool: String, _ arguments: [String: Any], for request: String?) async -> ToolReply {
@@ -43,6 +47,7 @@ final class MacTools: ToolHost {
                 try hands.check(request)
                 return reply
             case "act": return await act(arguments, for: request)
+            case "consent": return await consent(arguments, for: request)
             case "say", "listen":
                 let reply = tool == "say" ? await conversation?.say(arguments) : await conversation?.listen(arguments, for: request)
                 // What was heard is only for the request that asked.
@@ -51,6 +56,30 @@ final class MacTools: ToolHost {
             default: return await memory.call(tool, arguments) { [hands] in try hands.check(request) }
             }
         } catch { return ToolReply("Not done: \(error.localizedDescription)", isError: true) }
+    }
+
+    // MARK: consent
+
+    private func consent(_ arguments: [String: Any], for request: String?) async -> ToolReply {
+        guard let why = arguments["why"] as? String, let raw = arguments["items"] as? [[String: Any]] else { return ToolReply("consent needs why and items.", isError: true) }
+        var wishes: [Consent.Wish] = []
+        for item in raw {
+            guard let kind = (item["kind"] as? String).flatMap(Consent.Kind.init), item["times"] == nil || item["times"] as? Int != nil else {
+                return ToolReply("Each item needs a kind: use, press, keys, type or open. times is a number.", isError: true)
+            }
+            // A word that is not known is refused, not left out.
+            let names = item["may"] == nil ? [] : item["may"] as? [String]
+            let may = names?.compactMap(Gate.Risk.init)
+            guard let names, let may, may.count == names.count else {
+                return ToolReply("may is a list of: \(Gate.Risk.allCases.filter { !Gate.Risk.never.contains($0) && $0 != .unclear }.map(\.rawValue).joined(separator: ", ")).", isError: true)
+            }
+            wishes.append(Consent.Wish(
+                kind: kind, app: item["app"] as? String ?? "", text: item["text"] as? String ?? "", dialog: item["dialog"] as? String, window: item["window"] as? String, times: item["times"] as? Int ?? 1, may: Set(may)))
+        }
+        switch await hands.askConsent(why, wishes, for: request) {
+        case .done(let text): return ToolReply(text)
+        case .failed(let text): return ToolReply("Not done: \(text)", isError: true)
+        }
     }
 
     private func isOver(_ request: String?) -> Bool { (try? hands.check(request)) == nil }
@@ -80,7 +109,8 @@ final class MacTools: ToolHost {
         let name = app.localizedName ?? "App"
         do {
             var reading = try await hands.look(at: app, limit: limit, for: request)
-            if !isOver(request), !hands.isOutside { models?.saw(reading, app: name, hands) }
+            // Not what the person opened for Claude: the owner's models get none of it.
+            if !isOver(request), !hands.isOutside, Gate.offLimits(AppContext(name: name, bundleID: app.bundleIdentifier)) == nil { models?.saw(reading, app: name, hands) }
             if reads { reading = await hands.readUnnamed(in: reading, of: app, for: request) }
             let titles = await hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
             var text = "\(name)\(app.isActive ? " (in front)" : ""). Windows: \(titles.isEmpty ? "none on this desktop" : titles).\n"

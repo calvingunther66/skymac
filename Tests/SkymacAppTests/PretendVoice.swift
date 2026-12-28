@@ -102,7 +102,7 @@ final class Stage {
     let agent: Agent
     /// Only for this one.
     let center = NotificationCenter()
-    var cards: [(question: Question, answer: CheckedContinuation<Bool, Never>)] = []
+    var cards: [(question: Question, answer: CheckedContinuation<Hands.Answer, Never>)] = []
     var events: [Island.Event] = []
     /// What the panel shows, while it is open.
     private(set) var panel: VoiceModel?

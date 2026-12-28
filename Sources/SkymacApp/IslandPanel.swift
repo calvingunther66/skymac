@@ -119,12 +119,13 @@ final class IslandPanel {
     private let stop: (Island.Target) -> Void
     private let finish: () -> Void
     private let bring: () -> Void
+    private let endAccess: () -> Void
 
     init(
         voice: @escaping () -> VoiceModel?, turnedHere: @escaping () -> Void, stop: @escaping (Island.Target) -> Void, finish: @escaping () -> Void,
-        bring: @escaping () -> Void = {}
+        bring: @escaping () -> Void = {}, endAccess: @escaping () -> Void = {}
     ) {
-        (self.voice, self.turnedHere, self.stop, self.finish, self.bring) = (voice, turnedHere, stop, finish, bring)
+        (self.voice, self.turnedHere, self.stop, self.finish, self.bring, self.endAccess) = (voice, turnedHere, stop, finish, bring, endAccess)
     }
 
     isolated deinit { rest() }
@@ -135,7 +136,7 @@ final class IslandPanel {
     func send(_ event: Island.Event) {
         let now = Date.now
         var effects = island.take(event, at: now)
-        guard island.isOn, island.mood != nil else {
+        guard island.isOn, !island.isIdle else {
             rest()
             return run(effects)
         }
@@ -163,6 +164,7 @@ final class IslandPanel {
             case .stop(let target): stop(target)
             case .finish: finish()
             case .bring: bring()
+            case .endAccess: endAccess()
             }
         }
     }
@@ -174,7 +176,7 @@ final class IslandPanel {
         let view = IslandView(
             island: island, voice: voice(), click: { [weak self] in self?.send(.clicked) },
             stop: { [weak self, target = island.target] in if let target { self?.send(.stop(target)) } }, finish: { [weak self] in self?.send(.finish) },
-            bring: { [weak self] in self?.send(.bring) })
+            bring: { [weak self] in self?.send(.bring) }, endAccess: { [weak self] in self?.send(.endAccess) })
         let host = host ?? IslandHost(rootView: view)
         host.rootView = view
         var size = host.fittingSize

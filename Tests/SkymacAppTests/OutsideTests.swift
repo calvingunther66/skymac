@@ -226,7 +226,7 @@ import Testing
         let hello = try await client.send("initialize")
         let words = (hello["result"] as? [String: Any])?["instructions"] as? String
         #expect(words?.contains("outside") == false && words?.contains("recall") == false)
-        #expect(try await client.tools() == ["look", "act", "ask", "status", "stop"])
+        #expect(try await client.tools() == ["look", "act", "consent", "ask", "status", "stop"])
         for tool in ["recall", "learn", "skill", "say", "listen"] {
             #expect(try await client.call(tool).contains("no tool of that name"), "\(tool)")
         }
@@ -751,12 +751,12 @@ final class Command: @unchecked Sendable {
     }
 
     func result() async -> Result {
-        await Task.detached { [self] in
+        await blocking { [self] in
             let out = output.fileHandleForReading.readDataToEndOfFile()
             let err = errors.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             return Result(code: process.terminationStatus, output: String(decoding: out, as: UTF8.self), errors: String(decoding: err, as: UTF8.self))
-        }.value
+        }
     }
 
     func write(_ method: String, _ params: [String: Any] = [:]) throws {
@@ -767,7 +767,7 @@ final class Command: @unchecked Sendable {
 
     /// The next line that comes back.
     func read() async throws -> [String: Any] {
-        let line = await Task.detached { [self] in
+        let line = await blocking { [self] in
             while true {
                 if let end = pending.firstIndex(of: 10) {
                     let line = Data(pending[..<end])
@@ -778,7 +778,7 @@ final class Command: @unchecked Sendable {
                 if more.isEmpty { return Data() }
                 pending.append(more)
             }
-        }.value
+        }
         return try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
     }
 
