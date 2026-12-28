@@ -151,6 +151,26 @@ final class NeverShownLiveTests {
         }
     }
 
+    /// Digital Color Meter is not on the list. It is refused until the second switch is on, here only in this test's own settings.
+    @Test func oneThatIsNotOnTheListNeedsTheSecondSwitch() async throws {
+        let (name, id) = ("Digital Color Meter", "com.apple.DigitalColorMeter")
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { try Test.cancel("\(name) is running, so it is left alone.") }
+        try await watched([name]) {
+            var request = hands.begin()
+            let refused = await hands.run(.openHidden(name), in: nil, for: request)
+            guard case .failed(let why) = refused else {
+                Issue.record("\(refused)")
+                return
+            }
+            #expect(why.contains("has not checked") && NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty)
+            hands.hidden.defaults?.set(true, forKey: HiddenDisplay.uncheckedKey)
+            request = hands.begin()
+            let app = try await open(name, request)
+            print("\(name): \(try await hands.look(at: app, for: request).lines.count) controls")
+            #expect(hands.hidden.defaults?.string(forKey: HiddenDisplay.cameIntoSightKey) == nil)
+        }
+    }
+
     @Test func calculatorOnItsDisplayBesideDictionary() async throws {
         try await watched(["Calculator", "Dictionary"]) {
             let request = hands.begin()
