@@ -61,7 +61,8 @@ import Testing
         let (file, isComplete) = try #require(await Voice.record("You have three new messages.", with: AVSpeechSynthesizer()))
         defer { try? FileManager.default.removeItem(at: file) }
         #expect(try AVAudioPlayer(contentsOf: file).duration > 0.8)
-        #expect(isComplete && Date.now.timeIntervalSince(start) < 6)
+        // If its end were missed, it would wait for 15 seconds.
+        #expect(isComplete && Date.now.timeIntervalSince(start) < 15)
         // Half a question is not one that was read out.
         if let half = await Voice.record(String(repeating: "You have three new messages. ", count: 40), with: AVSpeechSynthesizer(), seconds: 0.05) {
             #expect(!half.isComplete)

@@ -118,6 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Delete All Data quits right after. What runs ends first, so that it leaves nothing behind.
         AppData.delete = { [weak self, journal = journal, models = models] in
+            // Also their yes for after a restart.
+            self?.agent?.setLetsOutside(false)
             self?.agent?.close()
             models.deleteEverything()
             await journal.deleteEverything()
@@ -141,6 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 letsOutside: { [weak self] in self?.agent?.letsOutside == true },
                 remindsOfOutside: { [weak self] in self?.agent?.remindsOfOutside == true },
                 setLetsOutside: { [weak self] in self?.agent?.setLetsOutside($0) ?? false },
+                staysOutside: { [weak self] in self?.agent?.staysOutside == true },
+                keepOutside: { [weak self] in await self?.agent?.keepOutside() ?? false },
                 isOutsideHeld: { [weak self] in self?.agent?.isOutsideHeld == true },
                 letOutsideGoOn: { [weak self] in self?.agent?.letOutsideGoOn() },
                 bringHere: { [weak self] in self?.agent?.bringHere() },
@@ -161,6 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         agent?.conversation.panel = Conversation.Panel(
             show: { [weak self] in self?.present($0, settings: nil, takesKeys: false) }, close: { [weak self] in if self?.model === $0 { self?.dismiss() } },
             isTaken: { [weak self] in self?.model.map { $0.question == nil } ?? false })
+        agent?.lastingYes = .standard
+        agent?.resumeOutside()
         let recorder = RecorderHost.shared
         recorder.onChange = { [weak self] in
             self?.statusMenu?.showRecording()

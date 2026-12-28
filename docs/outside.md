@@ -4,8 +4,14 @@ Claude Code, or a script of yours, can use skymac. It is **off until you turn it
 **Let Claude Code and the command line use skymac**. Turning it on takes a real mouse click. Turning it off takes any click,
 and so does **Reset All**. While it is off there is no socket for it.
 
-**It is off again each time skymac starts.** Any program that runs as you can write an app's settings, so skymac does not trust a stored
-"on": it only reminds you, on the Now page and beside the switch, and one click turns it on again.
+**It is off again when skymac next starts, unless you keep it on.** Any program that runs as you can write an app's settings, so skymac
+does not trust a stored "on": it only reminds you, on the Now page and beside the switch, and one click turns it on again.
+
+**Keep It On**, also a real click, ends that. macOS asks for your password once, and skymac never sees it. It makes an empty file that
+belongs to root, `/Library/Application Support/skymac/outside-<your user number>`. No program that runs as you can make or replace that
+file, only delete it. While it is there, outside use is on again after a restart or an update. Turning the switch off, or **Reset All**,
+deletes it, and then keeping it on asks for the password again. A Stop goes on holding outside use back over a restart.
+That is for Claude Code and the like, and no lock: a program that wants to can write that setting, too.
 
 While it is on, **any program that runs as you** can ask skymac to work, not only Claude Code: read the windows of your apps and press
 ordinary buttons, with skymac's permissions. It still asks you before risky steps. Turn it off when you do not need it.
