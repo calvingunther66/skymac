@@ -37,7 +37,7 @@ public struct Question: Equatable, Sendable {
     /// What it says can hold a secret, so it is not said aloud.
     public var isPrivate = false
     /// Set where the card may offer "Allow for This Task": what that covers, in words.
-    public var task: String?
+    public var offer: String?
     /// Then: the window, as a JPEG with password fields black. Nil if none could be taken.
     public var picture: Data?
 
@@ -107,7 +107,7 @@ public final class Hands {
     /// What the person clicked. `true` is a yes to this one step, and `false` is no.
     public enum Answer: Sendable, Equatable, ExpressibleByBooleanLiteral {
         case no, yes
-        /// This step, and the rest of its kinds in this app. Only where `Question.task` offered it.
+        /// This step, and the rest of its kinds in this app. Only where `Question.offer` says so.
         case forTask
 
         public init(booleanLiteral yes: Bool) { self = yes ? .yes : .no }
@@ -151,6 +151,32 @@ public final class Hands {
     public var onWithdraw: @MainActor () -> Void = {}
     /// What became of an Allow for This Task: a refused Touch ID makes it a no.
     public var onForTask: @MainActor (Bool) -> Void = { _ in }
+    /// The window of the last field that was typed into in a terminal, and for which request. See `unnamed`.
+    var typedInto: (request: String?, window: CGWindowID)?
+    // What is asked of macOS about windows and steps. A test puts its own in these places.
+    lazy var trusted: @MainActor () -> Bool = { AXPermission.trusted }
+    lazy var describe: @MainActor (NSRunningApplication) -> AppContext = { Hands.context($0) }
+    lazy var isFirstCopy: @MainActor (NSRunningApplication) -> Bool = { app in
+        (app.bundleIdentifier ?? app.localizedName).flatMap { Apps.find($0) }?.processIdentifier == app.processIdentifier
+    }
+    lazy var resolving: @MainActor (Step, NSRunningApplication, Bool, String?) async throws(HandsError) -> Resolved = {
+        [unowned self] (step, app, isBlind, request) async throws(HandsError) -> Resolved in try await resolve(step, in: app, isBlind: isBlind, for: request)
+    }
+    lazy var windows: @MainActor (NSRunningApplication) -> [Pane] = { Hands.standardWindows(of: $0) }
+    lazy var focusedPane: @MainActor (NSRunningApplication) -> Pane? = { Terminals.focusedWindow(of: $0).map { Pane($0) } }
+    lazy var paneAround: @MainActor (Spot?) -> Pane? = { Hands.window(around: $0).map { Pane($0) } }
+    /// It changes which window of that app is in front, and not which app.
+    lazy var makeMain: @MainActor (Pane) -> Void = { pane in
+        if let node = pane.node { AXUIElementSetAttributeValue(node.element, kAXMainAttribute as CFString, kCFBooleanTrue) }
+    }
+    /// What runs in the terminal that a window of Terminal shows. Nil if that cannot be told.
+    lazy var programs: @MainActor (NSRunningApplication, Pane) -> [Terminals.Program]? = { app, pane in
+        guard app.bundleIdentifier == "com.apple.Terminal", let device = Terminals.device(of: pane.number, in: app.processIdentifier) else { return nil }
+        return Terminals.programs(on: device)
+    }
+    lazy var shownFields: @MainActor (NSRunningApplication) -> [String] = { [unowned self] in textFields(of: $0) }
+    /// Whether a key was pressed just now, in any app.
+    lazy var isTyping: @MainActor () -> Bool = { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) <= 0.8 }
     var isAskingConsent = false
     var expiry: Task<Void, Never>?
     var ends: [(NotificationCenter, any NSObjectProtocol)] = []
@@ -413,7 +439,7 @@ public final class Hands {
         return expected.isMet(by: sight)
     }
 
-    private func pause(_ seconds: Double, for request: String?) async throws(HandsError) {
+    func pause(_ seconds: Double, for request: String?) async throws(HandsError) {
         try check(request)
         do { try await Task.sleep(for: .seconds(seconds)) } catch { throw .over }
         try check(request)
@@ -507,7 +533,7 @@ public final class Hands {
 
     // MARK: Acting
 
-    private struct Resolved {
+    struct Resolved {
         let action: Action
         let target: ActionTarget?
         /// For the card and the log. Typed text is not in the log.
@@ -519,7 +545,10 @@ public final class Hands {
         var spot: Spot?
         /// The field that is typed into. Nothing is read of it in a picture, but it says which window the step is in.
         var field: AXNode?
-        let perform: @MainActor () async throws(HandsError) -> ExecOutcome
+        /// What has to be waited for before the step, such as the cursor in the field.
+        var ready: (@MainActor () async throws(HandsError) -> ExecOutcome)?
+        /// The step itself. Nothing waits in it.
+        let perform: @MainActor () throws(HandsError) -> ExecOutcome
         var within: Spot? { spot ?? field.map { .control($0, .null) } }
     }
 
@@ -547,7 +576,7 @@ public final class Hands {
             }
             return .done("waited")
         }
-        guard AXPermission.trusted else { throw .needsAccessibility }
+        guard trusted() else { throw .needsAccessibility }
         listen()
         if case .open(let what, let show) = step { return try await open(what, show: show, doubt: doubt, for: request) }
         if case .openHidden(let what) = step { return try await openHidden(what, doubt: doubt, for: request) }
@@ -561,10 +590,29 @@ public final class Hands {
             default: false
             }
         if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
-        let resolved = try await resolve(step, in: app, isBlind: isBlind, for: request)
+        let context = describe(app)
+        let isTerminal = Gate.isTerminal(context)
+        if isTerminal, let why = unnamed(step, in: app, for: request) { return .failed(why) }
+        let resolved = try await resolving(step, app, isBlind, request)
         try check(request)
         if away, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
-        let context = Self.context(app)
+        // The window of a terminal that this goes to. Where a Claude surely runs, that is the end of it, whatever was allowed.
+        var aim: Pane?
+        if isTerminal, Gate.types(resolved.action, on: resolved.target) {
+            aim = paneAround(resolved.within) ?? focusedPane(app)
+            if let pane = aim {
+                if runsClaude(pane, in: app) { return deny(resolved, context, for: request) }
+                if !hasFocus(pane, in: app) {
+                    // Only a named field says which window was meant.
+                    guard case .type(_, .some, _) = step else { return .failed("that window does not have the focus, so nothing was typed. Look again.") }
+                    if let why = try await bringForward(pane, in: app, away: away, for: request) { return .failed(why) }
+                }
+            } else if !windows(app).isEmpty || !Self.opensAWindow(resolved.action) {
+                // Accessibility that does not answer looks like no window. Only the keys that open one need none.
+                return .failed("which window would get it cannot be told, so nothing was typed. Look again.")
+            }
+        }
+        let card = aim.map { Self.says(resolved.action, resolved.says, in: $0) }
         // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
         var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
         var wasAsked = false
@@ -580,7 +628,7 @@ public final class Hands {
         let hides = Gate.holdsSecrets(context.bundleID ?? "")
         let told = hides ? "that step in \(context.name)" : resolved.says
         let pass = Pass()
-        let refusal = try await permit(resolved.action, resolved.target, context, says: resolved.says, told: told, drawn: drawn?.text, doubt: doubt, outOfSight: away ? app : nil, running: app, spot: resolved.within, consents: !away, pass: pass, for: request) { [self] in
+        let refusal = try await permit(resolved.action, resolved.target, context, says: card ?? resolved.says, told: told, drawn: drawn?.text, doubt: doubt, outOfSight: away ? app : nil, running: app, spot: resolved.within, consents: !away, pass: pass, for: request) { [self] in
             wasAsked = true
             guard let spot = resolved.spot else { return nil }
             if resolved.action == .press || drawn != nil, !Gate.hasName(resolved.target) { drawn = await read(spot, in: app, for: request) }
@@ -588,6 +636,7 @@ public final class Hands {
             if case .place = spot { isAround = true }
             return drawn.flatMap { Question.Drawing($0.text, isAround: isAround) }
         }
+        if case .failed(let why) = refusal, let aim { return .failed("\(why) That was for \(aim.name).") }
         if let refusal { return refusal }
         if let busy = try await waitForPerson(in: app, for: request) { return busy }
         var note = Self.note(step, hides ? nil : resolved.label, context)
@@ -602,7 +651,7 @@ public final class Hands {
         // They said yes to what was drawn there. That can change while the control and its place stay the same. Two readings can differ by a
         // letter, and that is no change. If it cannot be read this time, nothing is known against it, and what is compared below decides.
         if wasAsked, let before = drawn {
-            let here = try await resolve(step, in: app, isBlind: isBlind, for: request)
+            let here = try await resolving(step, app, isBlind, request)
             if let spot = here.spot, let seen = await read(spot, in: app, asInLook: Gate.hasName(here.target), for: request), seen.isChange(from: before, at: spot, here.target) {
                 if case .control(let node, _) = spot { reader.keep(seen.text, on: node, role: here.target?.role ?? "") }
                 return .failed("what is drawn there has changed. Look again.")
@@ -612,16 +661,15 @@ public final class Hands {
 
         // The person took time to answer, or typed: it must still be the same thing.
         if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
-        let now = try await resolve(step, in: app, isBlind: isBlind, for: request)
+        let now = try await resolving(step, app, isBlind, request)
         guard now.target == resolved.target, now.says == resolved.says else {
             return .failed("what is there has changed. Look again.")
         }
         executor.targetApp = app.bundleIdentifier ?? app.localizedName
         // The executor finds the app by that name, so what is meant for a second copy would go to the first.
-        guard let name = executor.targetApp, Apps.find(name)?.processIdentifier == app.processIdentifier else {
+        guard isFirstCopy(app) else {
             return .failed("a second copy of that app is running, and skymac cannot tell them apart. Tell the person.")
         }
-        // Nothing may wait between this and the step.
         try check(request)
         if away {
             _ = try stillAway(app)
@@ -629,12 +677,44 @@ public final class Hands {
             hidden.isStepping = true
         }
         defer { if away { hidden.isStepping = false } }
+        if let ready = now.ready {
+            var outcome = try await ready()
+            // A window behind may not give its field the cursor. In a terminal it was brought forward before it was judged.
+            if ["no_focus", "ax_focus_failed"].contains(outcome.error), !isTerminal, let pane = paneAround(now.within), !hasFocus(pane, in: app) {
+                if let why = try await bringForward(pane, in: app, away: away, for: request) { return .failed(why) }
+                outcome = try await ready()
+            }
+            guard outcome.ok else { return finish(outcome, told, context) }
+        }
+        // Nothing may wait between this and the step.
+        try check(request)
+        if away { _ = try stillAway(app) }
+        if let aim {
+            guard let pane = focusedPane(app), pane.number == aim.number, hasFocus(aim, in: app) else {
+                return .failed("another window has the focus now, so nothing was typed. Look again.")
+            }
+            if runsClaude(pane, in: app) { return deny(now, context, for: request) }
+            guard pane.name == aim.name else { return .failed("what is there has changed. Look again.") }
+        }
         // Here, so that nothing that stops the step costs them one of its times.
         guard spend(pass, in: app, context, at: now.within) else { return .failed(Self.accessGone) }
-        let outcome = try await now.perform()
-        let result = finish(outcome, told, context)
+        // That can take a moment.
+        if let aim, !hasFocus(aim, in: app) { return .failed("another window has the focus now, so nothing was typed. Look again.") }
+        var outcome = try now.perform()
+        if let aim {
+            let stayed = hasFocus(aim, in: app)
+            if outcome.ok, !stayed { outcome = ExecOutcome(ok: false, error: "moved", via: outcome.via) }
+            if !outcome.ok { typedInto = nil } else if case .type = resolved.action { typedInto = (request, aim.number) }
+        }
+        let result = finish(outcome, told, context, reply: card)
         if case .done(let text) = result { return .done(text + pass.hint) }
         return result
+    }
+
+    private func deny(_ resolved: Resolved, _ app: AppContext, for request: String?) -> StepResult {
+        log.write(app: app.name, step: resolved.says, verdict: "denied", detail: Self.claudeThere)
+        refuse(resolved.action, app, Self.claudeThere, for: request)
+        return .failed("not allowed: \(Self.claudeThere). Do not try another way.")
     }
 
     /// macOS opens a new window on the person's screen, and shows a hidden app again for it. Moving it away afterwards is too late.
@@ -734,7 +814,7 @@ public final class Hands {
             let kinds = drawn != nil || shown == nil ? decision.kinds
                 : Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: shown?.text, outside: isOutside, opens: opens, access: access).kinds
             let offer = consents && doubt == nil ? taskOffer(action, target, app, kinds: kinds, drawn: drawn ?? shown?.text, running: running, spot: spot, for: request) : nil
-            question.task = offer?.line
+            question.offer = offer?.line
             question.model = doubt?.who
             question.isPrivate = Gate.holdsSecrets(app.bundleID ?? "")
             if let outOfSight {
@@ -795,8 +875,10 @@ public final class Hands {
         onRefusal(request ?? "", kind, name, why)
     }
 
-    private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext) -> StepResult {
+    /// `reply`: the step as the brain is told of it, if not as the log has it.
+    private func finish(_ outcome: ExecOutcome, _ says: String, _ app: AppContext, reply: String? = nil) -> StepResult {
         log.write(app: app.name, step: says, verdict: outcome.ok ? "done" : "failed", detail: outcome.error ?? outcome.via)
+        let says = reply ?? says
         if outcome.ok { return .done(outcome.via == "ax-select" && says.hasPrefix("press ") ? "selected the row of " + says.dropFirst("press ".count) : says) }
         switch outcome.error {
         case "secure_field": return .failed("that is a password field, or the focus cannot be read. The person has to type there.")
@@ -805,6 +887,7 @@ public final class Hands {
         case "another_control": return .failed("another control is in the middle of it. Press that one by its own id, if it is the right one.")
         case "ax_focus_failed": return .failed("that control did not say that it took it. Look before you try again.")
         case "no_focus": return .failed("the cursor did not go to that field, so nothing was typed. Look again.")
+        case "moved": return .failed("the window with the focus changed, so what was typed may have gone elsewhere. Look before you do anything else.")
         case let error: return .failed("it did not work (\(error ?? "unknown")). Look again, or try another control.")
         }
     }
@@ -864,11 +947,12 @@ public final class Hands {
             guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
             let target = Self.target(node, isBlind: isBlind)
             let shown = text.count > 200 ? text.prefix(200) + "…" : text
-            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name), field: node) { [self] () async throws(HandsError) in
+            func cursor() async throws(HandsError) -> ExecOutcome { try await focus(node, snapshot, for: request) }
+            var ready: (@MainActor () async throws(HandsError) -> ExecOutcome)?
+            if id != nil { ready = cursor }
+            return Resolved(action: .type(text), target: target, says: "type “\(shown)” into \(Self.name(target))", frame: Self.frame(snapshot), label: Self.label(target, snapshot.name), field: node, ready: ready) { [self] () throws(HandsError) in
                 var snapshot = snapshot
                 if id != nil {
-                    let focus = try await focus(node, snapshot, for: request)
-                    guard focus.ok else { return focus }
                     // The field may have scrolled into view.
                     guard let now = ElementReader.snapshot(node), now.role == snapshot.role, now.name == snapshot.name else { throw .gone }
                     snapshot = now
@@ -1170,7 +1254,7 @@ public final class Hands {
     // MARK: The person comes first
 
     /// Work in an app waits while the person is using that same app.
-    private func waitForPerson(in app: NSRunningApplication, for request: String?) async throws(HandsError) -> StepResult? {
+    func waitForPerson(in app: NSRunningApplication, for request: String?) async throws(HandsError) -> StepResult? {
         for _ in 0..<40 {
             try check(request)
             if !isInUse(app) { return nil }

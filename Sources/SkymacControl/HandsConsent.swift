@@ -240,7 +240,7 @@ extension Hands {
         return Self.window(around: spot) ?? Terminals.focusedWindow(of: app)
     }
 
-    private static func window(around spot: Spot?) -> AXNode? {
+    static func window(around spot: Spot?) -> AXNode? {
         guard case .control(let node, _) = spot, let window = node.attr(kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
         return AXNode(window as! AXUIElement)
     }

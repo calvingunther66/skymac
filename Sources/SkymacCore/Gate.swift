@@ -257,7 +257,9 @@ public enum Gate {
             judged = inSettings(action, target, window: access.window, core)
         } else if holdsSecrets(app.bundleID ?? "") {
             // What skymac cannot tell may be the very thing that copies or shows a secret, so no `use` spares it.
-            if core.kinds.union(more.kinds).contains(.unclear) || takesOut(action, target, drawn: drawn) {
+            // So is agreeing to a dialog that only warns: it counts as `delete`, but what it would do is not told.
+            let warned = core.isAsk && onlyWarns(target)
+            if core.kinds.union(more.kinds).contains(.unclear) || warned || takesOut(action, target, drawn: drawn) {
                 judged = core.isAsk ? Judged(verdict: core.verdict, kinds: core.kinds.union([.secret])) : .ask("it may take a secret out of \(app.name)", [.secret])
             }
         } else if core.verdict == .allow, startsAutomation(app) != nil, mayRun(action, target, app) {
@@ -309,7 +311,7 @@ public enum Gate {
             }
         }
         if let dialog = target.dialog, !target.names.contains(where: { Words($0).backsOut }) {
-            kinds.formUnion(Words(dialog).kinds)
+            kinds.formUnion(Words(dialog).dialogKinds)
             if Words(dialog).namesSecret { kinds.insert(.secret) }
         }
         return kinds
@@ -321,6 +323,15 @@ public enum Gate {
         if isSettings(app) { return "System Settings is for the person" }
         if secrets.contains(where: { app.bundleID?.lowercased().hasPrefix($0) == true }) { return "password managers are off limits" }
         return nil
+    }
+
+    /// Whether this puts text or keys into whatever window has them. `look` and `scroll` do not.
+    public static func types(_ action: Action, on target: ActionTarget?) -> Bool {
+        switch action {
+        case .type, .keys: true
+        case .press: ((target?.names ?? []) + [target?.identifier ?? ""]).contains { Words($0).containsAny(["paste"]) }
+        case .scroll, .open: false
+        }
     }
 
     // MARK: What the person can allow
@@ -399,6 +410,13 @@ public enum Gate {
             return .deny("in Privacy & Security, and in panes that skymac does not know, only the exact steps that the person ticked are taken")
         }
         return core.isAsk ? Judged(verdict: core.verdict, kinds: core.kinds.union([.settings])) : .ask("it may change a setting", [.settings])
+    }
+
+    /// In a dialog that warns and names no kind of risk, on what does not back out of it.
+    private static func onlyWarns(_ target: ActionTarget?) -> Bool {
+        guard let target, let dialog = target.dialog, !target.names.contains(where: { Words($0).backsOut }) else { return false }
+        let words = Words(dialog)
+        return words.warns && words.kinds.isEmpty
     }
 
     /// Copying or showing what a password manager holds, by the control's names and what is drawn on it.
@@ -553,7 +571,7 @@ public enum Gate {
         if let dialog = target.dialog, Words(dialog).risk != nil || Words(dialog).warns,
             !names.contains(where: \.backsOut)
         {
-            let kinds = Words(dialog).kinds
+            let kinds = Words(dialog).dialogKinds
             return .ask("the dialog says: \(dialog.prefix(160))", kinds.isEmpty ? [.unclear] : kinds)
         }
         return .allow
@@ -740,7 +758,11 @@ struct Words {
             return speaks(self) && !names.contains(where: speaks)
         }?.1
     }
-    var warns: Bool { has(["cannot be undone", "cant be undone", "permanently", "are you sure", "unsaved", "will be lost"]) }
+    var warns: Bool { isForGood || has(["are you sure", "unsaved"]) }
+    /// It says that something is gone for good.
+    private var isForGood: Bool { has(["cannot be undone", "cant be undone", "permanent", "permanently", "will be lost"]) }
+    /// What a dialog is about. One that only says that something is gone for good is about deleting.
+    var dialogKinds: Set<Gate.Risk> { kinds.isEmpty && isForGood ? [.delete] : kinds }
     var backsOut: Bool { has(["cancel", "dont allow", "not now", "keep", "go back", "no", "close", "dismiss", "later", "abbrechen", "cancelar", "annuler"]) }
     var namesSecret: Bool {
         containsAny(["password", "passcode", "passwort", "contrasena", "pin", "otp", "cvv", "cvc", "ssn", "iban"])

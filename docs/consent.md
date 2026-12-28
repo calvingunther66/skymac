@@ -35,11 +35,13 @@ or more of these kinds, and all that apply must be covered:
 | `spend`, `secret`, `terminal`, `history` | Money; payment or sign-in details; a terminal; passing your screen history on | never covered |
 
 **Buttons that skymac cannot identify are covered.** `unclear` is a control without a name, a shortcut that skymac does not
-know or one of a single letter, a place without a control, a dialog that warns but names nothing else, and in Shortcuts and
-the like anything that only might run something (a row, a picture, a button such as Edit, Return in a name field). A button
+know or one of a single letter, a place without a control, a dialog that only asks whether you are sure or speaks of something
+unsaved (one that says something cannot be undone, is permanent or will be lost, and names no other kind, is `delete`), and in
+Shortcuts and the like anything that only might run something (a row, a picture, a button such as Edit, Return in a name field). A button
 like that can do anything, so allow an app only for a task that you would let it do there. What is drawn on an unnamed
 control is read first, if a picture can be read, and counts by its kind. A password manager is the exception: there a step that
-skymac cannot identify is always asked about, since it may copy or show a secret, and so are Command-C, X, P and R, and a press,
+skymac cannot identify is always asked about, since it may copy or show a secret, as is agreeing to a dialog that only
+warns, and so are Command-C, X, P and R, and a press,
 Return or Space on what says copy, show, reveal, fill or the like, by its name or by what is drawn on it. In an app for messages, a Command shortcut that is
 not known also counts as `send`.
 
@@ -96,6 +98,35 @@ terminal. Without that only the first holds. skymac asks Terminal for nothing el
 What a line does that you allowed is yours to judge: it is on the card as it will be typed. In a terminal each line is an item of
 its own, so that the first one cannot start something that gets the next.
 
+## Which terminal window
+
+A terminal window in which a Claude surely runs gets no text, no keys and no paste. They are refused, not asked about, and
+no grant and no **Allow** changes that. It is sure where the window's title names Claude, which needs no permission, or where
+Terminal says which terminal the window shows and a program there is called Claude or was started with it in its words. What
+is not sure, such as `ssh`, asks as above.
+
+The card and the reply name the window by its title, on one line and cut at 80 characters. The log does not get the title,
+which can hold a path or a command.
+
+Where Accessibility gives no window at all, which can also be a terminal that does not answer, only Command-N goes through.
+
+With more than one window of a terminal (standard windows that are not minimised):
+
+- Text must name its field with `into`. Without it the step is refused, with the fields that the last look found.
+- Keys name no field. They go only to the window of the field that this request typed into last, while that window has the
+  focus.
+- A named field in a window behind: skymac makes that window the main one in Terminal, checks within half a second that it
+  has the focus, and only then judges the step there. It does not do that while you type or use Terminal, or out of sight,
+  and it brings no app to the front.
+
+The window is looked at again right before typing, with nothing in between. If another one has the focus, or the title has
+changed, nothing is typed. If another one has it right after, the step counts as failed and says that the text may have gone
+elsewhere. In any other app, a field in a window behind that does not take the cursor gets its window made the main one first,
+on the same terms.
+
+A terminal that you cannot see, on the hidden display, is not possible with Terminal: it is running already, and the hidden
+display takes a whole app. A shell of skymac's own could be one later.
+
 In System Settings, `settings` covers changes in the panes that skymac knows by name, and without it each change asks. In
 Privacy & Security, and in other panes (also Bluetooth and Focus, which are names in both places), only exact steps are
 taken. The pane names are English.
@@ -136,3 +167,15 @@ Run that worked once and then asked again as it should, and access gone when the
 
 None of those three has been tried on a real screen yet. They are tested with a pretended card, Touch ID and apps, and the
 two cards were drawn off screen.
+
+Later on 27 December 2026, with several Terminal windows, one of them with a Claude Code session:
+
+- Text without `into` went to Terminal's focused field, which was the Claude session's. The line landed there, and the card
+  said only: into “shell”.
+- Text with `into` for a window behind was asked about although it had been allowed, since the check wants the window that
+  has the focus. Then the cursor did not go there, and nothing was typed.
+- In a second try (03:06:05Z) the plain window was in front just before and just after. skymac still asked, and the line did
+  not land there. Why is not proven.
+
+That led to "Which terminal window" above. It is tested with pretended windows and programs only. Making a window behind the
+main one has not been tried on a real screen.

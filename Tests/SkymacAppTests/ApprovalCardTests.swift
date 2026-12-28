@@ -30,7 +30,7 @@ import Testing
     private static func forTask() -> Question {
         var question = Question(app: "Shortcuts", what: "press “Run”", why: "it may run a shortcut or a script")
         question.who = "Claude Code"
-        question.task = "Also other steps in Shortcuts that may run a shortcut or a script, and ones skymac cannot identify, such as unknown shortcuts and Are you sure buttons, until 7:20 PM"
+        question.offer = "Also other steps in Shortcuts that may run a shortcut or a script, and ones skymac cannot identify, such as unknown shortcuts and Are you sure buttons, until 7:20 PM"
         return question
     }
 
@@ -44,7 +44,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(100))
         let buttons = views(in: host).compactMap { $0 as? RealButtonView }
         try #require(buttons.map(\.title) == ["Don’t Allow", "Allow for This Task", "Allow"])
-        #expect(buttons[1].accessibilityHelp() == Self.forTask().task && buttons[1].toolTip == Self.forTask().task)
+        #expect(buttons[1].accessibilityHelp() == Self.forTask().offer && buttons[1].toolTip == Self.forTask().offer)
         for button in buttons {
             #expect(button.accessibilityPerformPress() == false)
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {

@@ -440,7 +440,7 @@ import Testing
         let id = hands.begin(session: "a")
         let pass = Hands.Pass()
         #expect(try await forTask("Delete", in: "Mail", for: id, pass: pass) == nil)
-        #expect(questions.first?.task?.hasPrefix("Also other steps in Mail that may delete something, and ones skymac cannot identify, such as unknown shortcuts and Are you sure buttons, until ") == true)
+        #expect(questions.first?.offer?.hasPrefix("Also other steps in Mail that may delete something, and ones skymac cannot identify, such as unknown shortcuts and Are you sure buttons, until ") == true)
         #expect(spend(pass, "Mail"))
         // Mail takes no Touch ID, and no card of the other kind was shown.
         #expect(proofs == 0 && cards.isEmpty)
@@ -496,7 +496,7 @@ import Testing
         _ = try await hands.permit(.press, button("Delete"), context("Mail"), says: "press", running: .current, consents: false, for: id)
         id = hands.begin()
         _ = try await forTask("Delete", in: "Mail", for: id)
-        #expect(questions.count == 7 && questions.allSatisfy { $0.task == nil } && hands.openGrants.isEmpty)
+        #expect(questions.count == 7 && questions.allSatisfy { $0.offer == nil } && hands.openGrants.isEmpty)
     }
 
     @Test func anExactStepInAClosedAppIsNotOfferedAsTheUseOfIt() async throws {
@@ -506,7 +506,7 @@ import Testing
         answer = .forTask
         // What is read on it adds a question to the step that they ticked.
         let result = try await hands.permit(.press, button("Delete"), context("Passwords"), says: "press Delete", drawn: "Send", running: .current, for: id)
-        #expect(result != nil && questions.count == 1 && questions.first?.task == nil && hands.openGrants.count == 1)
+        #expect(result != nil && questions.count == 1 && questions.first?.offer == nil && hands.openGrants.count == 1)
     }
 
     @Test func whatBecameOfForThisTaskIsToldAfterTouchID() async throws {

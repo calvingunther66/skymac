@@ -119,15 +119,15 @@ struct CardView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                RealButton(title: "Don’t Allow", prominent: false) { answer(.no) }.frame(width: question.task == nil ? 120 : 110, height: 34)
-                if let task = question.task {
-                    RealButton(title: Self.forTask, prominent: false, help: task) { answer(.forTask) }.frame(width: 170, height: 34)
+                RealButton(title: "Don’t Allow", prominent: false) { answer(.no) }.frame(width: question.offer == nil ? 120 : 110, height: 34)
+                if let offer = question.offer {
+                    RealButton(title: Self.forTask, prominent: false, help: offer) { answer(.forTask) }.frame(width: 170, height: 34)
                 }
-                RealButton(title: "Allow", prominent: true) { answer(.yes) }.frame(width: question.task == nil ? 100 : 90, height: 34)
+                RealButton(title: "Allow", prominent: true) { answer(.yes) }.frame(width: question.offer == nil ? 100 : 90, height: 34)
             }
-            if let task = question.task {
+            if let offer = question.offer {
                 // The button says it to VoiceOver.
-                Text(verbatim: "\(Self.forTask): \(task).").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
+                Text(verbatim: "\(Self.forTask): \(offer).").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
                     .fixedSize(horizontal: false, vertical: true).accessibilityHidden(true)
             }
         }

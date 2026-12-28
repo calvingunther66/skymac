@@ -102,7 +102,7 @@ final class Agent {
             let card = notes.asking(question, isSecond: questions.open > 1)
             let answer = await ask(question)
             // Allow for This Task is not yet a yes: Touch ID may follow. See `onForTask`.
-            if answer == .forTask, question.task != nil { questions.forTask = card } else { notes.answered(card, answer == .yes) }
+            if answer == .forTask, question.offer != nil { questions.forTask = card } else { notes.answered(card, answer == .yes) }
             return answer
         }
         hands = Hands(log: log, approve: approve)

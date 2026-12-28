@@ -92,6 +92,17 @@ import Testing
         #expect(decide(.keys(["return"]), button("New Item"), passwords).verdict == .allow)
     }
 
+    @Test func inAPasswordManagerADialogThatOnlyWarnsIsNeverSpared() {
+        for words in ["This cannot be undone.", "This action is permanent.", "Your changes will be lost.", "Are you sure?"] {
+            for (action, target) in [(Action.press, button("OK", dialog: words)), (.keys(["return"]), field(dialog: words))] {
+                let decision = decide(action, target, passwords, may: [.delete])
+                if case .keys = action, words == "Are you sure?" { continue }
+                #expect(asks(decision) && decision.kinds.contains(.secret), "\(action) \(words)")
+            }
+            #expect(decide(.press, button("Cancel", dialog: words), passwords, may: [.delete]).verdict == .allow)
+        }
+    }
+
     @Test func returnInAFieldForPaymentOrSignInDetailsIsNeverSpared() {
         for name in ["Security code", "Card number"] {
             var web = field(name)
