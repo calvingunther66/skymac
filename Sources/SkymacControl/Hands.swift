@@ -166,7 +166,9 @@ public final class Hands {
     /// The app that is worked in out of sight.
     public var hiddenApp: NSRunningApplication? { hidden.pid.flatMap { NSRunningApplication(processIdentifier: $0) } }
     /// Set by Stop, and only cleared by the person: a new request of theirs, or letting outside go on.
-    public private(set) var isStopped = false
+    public private(set) var isStopped = false { didSet { if isStopped != oldValue { onHold(isStopped) } } }
+    /// A Stop holds now, or no longer.
+    public var onHold: @MainActor (Bool) -> Void = { _ in }
     /// The request that runs came from outside skymac.
     public var isOutside: Bool { work?.isOutside ?? false }
     public var onStop: () -> Void = {}

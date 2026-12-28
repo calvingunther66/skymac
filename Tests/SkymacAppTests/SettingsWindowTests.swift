@@ -40,6 +40,7 @@ import Testing
                 shortcut: .constant(.optionShiftSpace), sendsOnPause: .constant(true), showsIsland: .constant(true), opensAtLogin: .constant(false)))),
             ("claude", AnyView(ClaudePage(program: "/usr/local/bin/claude", command: Self.command).defaultAppStorage(defaults))),
             ("claude-outside", AnyView(ClaudePage(program: "/usr/local/bin/claude", letsOutside: true, command: Self.command).defaultAppStorage(defaults))),
+            ("claude-outside-stays", AnyView(ClaudePage(program: "/usr/local/bin/claude", letsOutside: true, staysOutside: true, command: Self.command).defaultAppStorage(defaults))),
             ("claude-outside-was-on", AnyView(ClaudePage(program: "/usr/local/bin/claude", outsideWasOn: true, command: Self.command).defaultAppStorage(defaults))),
             ("claude-no-asking", AnyView(ClaudePage(program: "/usr/local/bin/claude", command: Self.command, asksForMore: false).defaultAppStorage(defaults))),
             ("safety", AnyView(SafetyPage().defaultAppStorage(defaults))),

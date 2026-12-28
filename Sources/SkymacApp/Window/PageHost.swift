@@ -28,6 +28,9 @@ struct WindowServices {
     var remindsOfOutside: () -> Bool = { false }
     /// Turns outside use on or off. False if it could not be turned on.
     var setLetsOutside: (Bool) -> Bool = { _ in false }
+    /// Whether it is on again after the next start, and the person's "Keep It On". False if it was not kept on.
+    var staysOutside: () -> Bool = { false }
+    var keepOutside: () async -> Bool = { false }
     /// Whether a Stop holds back what comes from outside, and the person's "Let it go on".
     var isOutsideHeld: () -> Bool = { false }
     var letOutsideGoOn: () -> Void = {}
@@ -49,6 +52,7 @@ private struct ClaudeHost: View {
     @State private var isOn = false
     @State private var wasOn = false
     @State private var asks = true
+    @State private var stays = false
 
     var body: some View {
         ClaudePage(
@@ -57,6 +61,11 @@ private struct ClaudeHost: View {
             setOutside: {
                 defer { refresh() }
                 return services.setLetsOutside($0)
+            },
+            staysOutside: stays,
+            keepOutside: {
+                defer { refresh() }
+                return await services.keepOutside()
             },
             asksForMore: asks,
             setAsksForMore: {
@@ -75,7 +84,9 @@ private struct ClaudeHost: View {
         .onAppear { refresh() }
     }
 
-    private func refresh() { (isOn, wasOn, asks) = (services.letsOutside(), services.remindsOfOutside(), services.asksForMore()) }
+    private func refresh() {
+        (isOn, wasOn, asks, stays) = (services.letsOutside(), services.remindsOfOutside(), services.asksForMore(), services.staysOutside())
+    }
 }
 
 /// The page that is shown, and only that one, so that nothing runs for the others.
