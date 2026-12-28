@@ -40,10 +40,13 @@ What is off limits or asks first in sight does so out of sight too.
   front, and two seconds since that step. Otherwise it is hidden at once and the work ends. That version of that app is then not used again,
   unless you may have asked for it: it came forward after such a click, with no step under way. Settings lists these, with a button that
   clears the list. The log says when and why.
-- New, Open and Settings work, and are judged like any step. Not done: minimising, zooming, full screen, Hide, Show All, Bring All to Front,
+- New, Open and Settings work, and are judged like any step. Not done: Print and Page Setup, minimising, zooming, full screen, Hide, Show All, Bring All to Front,
   the Help menu, pressing a link to another app, clicking by place, scrolling and dragging.
 - No menu is opened, also not a pop-up button, a menu button, the list of a combo box or a colour well, since it is not measured that such
   a menu stays off the screen. A command in the menu bar can only be run by its shortcut.
+- For macOS none of its windows is open. So an app that quits after its last window closes, such as Dictionary, quits when it opens a sheet,
+  and the work ends. A dialog in a window of its own did not do that, nor did a sheet in an app without that habit.
+- The Fonts and Colors panels stay out of sight too, but the list of controls does not have them, so nothing can be chosen there.
 - If another app comes forward right after a step and you did not do it, the work ends.
 - There is often no picture, since the window has never been on a screen. The list of controls is what there is, and a card says that there
   is no picture and why. A picture is only of the window that accessibility has as main, or for a card, of the window of the step.
@@ -149,6 +152,17 @@ Chess 14 s. Nothing of theirs was on the real screen in 541 looks, and the memor
 
 One app that is not on the list was tried on 2026-12-28, Digital Color Meter. It was refused until the second switch was on, then opened and read,
 and it did not come into sight. That says little about any other app. Not tried: longer work in most of those that are on the list.
+
+Print, Fonts and Colors on 2026-12-28, in a small app of our own and in Dictionary, looking every 3 ms at every window that was new on the real
+screen, whoever owned it:
+
+- Print as a sheet and as a dialog, Page Setup, Fonts, Colors, an alert and a plain sheet: no window of the app came into sight. Page Setup was
+  only tried in an app that does not quit after its last window.
+- Print looks for printers on the network. For the test app macOS then asked, on the real screen, whether it may find devices there. For
+  Dictionary it did not ask.
+- Dictionary quit as its Print sheet came up. The test app did the same with a plain sheet, but only if it was made to quit after its last window.
+- Escape, sent to the hidden app, did not close a sheet there. Pressing its button did.
+- Nothing was printed. Since then Print and Page Setup are refused in an app that is never shown (`printIsRefusedAndTheAppGoesOn`).
 
 **One display.**
 

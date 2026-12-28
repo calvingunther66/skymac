@@ -103,8 +103,15 @@ final class NeverShownLiveTests {
 
     private func dictionary(_ request: String) async throws {
         let app = try await open("Dictionary", request)
-        let field = try await id(app, request) { $0.localizedCaseInsensitiveContains("search") && $0.contains("field") }
-        await done(.type("window", id: field, replacing: true), app, request)
+        // It puts the word of last time into the field a moment after it opens. The answer is then to look again, as Claude does.
+        var typed = StepResult.failed("")
+        for _ in 0..<3 {
+            let field = try await id(app, request) { $0.localizedCaseInsensitiveContains("search") && $0.contains("field") }
+            typed = await hands.run(.type("window", id: field, replacing: true), in: app, for: request)
+            guard case .failed(let why) = typed, why.contains("Look again") else { break }
+            try await Task.sleep(for: .seconds(1))
+        }
+        if case .failed(let why) = typed { Issue.record("Dictionary: \(why)") }
         await done(.keys(["return"]), app, request)
         try await Task.sleep(for: .seconds(2))
         let lines = try await hands.look(at: app, limit: 400, for: request).lines
@@ -168,6 +175,18 @@ final class NeverShownLiveTests {
             let app = try await open(name, request)
             print("\(name): \(try await hands.look(at: app, for: request).lines.count) controls")
             #expect(hands.hidden.defaults?.string(forKey: HiddenDisplay.cameIntoSightKey) == nil)
+        }
+    }
+
+    /// Print would end Dictionary, since a hidden app has no window that macOS counts as open. It is refused, and the app goes on.
+    @Test func printIsRefusedAndTheAppGoesOn() async throws {
+        try await watched(["Dictionary"]) {
+            let request = hands.begin()
+            let app = try await open("Dictionary", request)
+            #expect(await hands.run(.keys(["cmd", "p"]), in: app, for: request) == .failed(Hands.printsIt))
+            try await Task.sleep(for: .seconds(2))
+            #expect(!app.isTerminated)
+            #expect(try await !hands.look(at: app, for: request).lines.isEmpty)
         }
     }
 

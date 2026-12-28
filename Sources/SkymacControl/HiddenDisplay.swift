@@ -547,7 +547,8 @@ public final class HiddenDisplay {
     /// `sweep`, for an app that is never shown.
     private func look(_ run: Run) {
         guard let pid = run.pid else { return }
-        guard system.startTime(pid) == run.started else { return end(.lost("the app quit")) }
+        // None of its windows counts as open. One that quits after its last window does so when a sheet comes up.
+        guard system.startTime(pid) == run.started else { return end(.lost("the app quit, as some do when they open a sheet out of sight")) }
         let isFront = system.isFront(pid)
         // While it starts it may not yet say that it is hidden.
         if !system.shown(pid).isEmpty || work != nil && (isFront || !system.isHidden(pid)) { return surfaced(run, isFront: isFront) }

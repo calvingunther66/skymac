@@ -1377,6 +1377,9 @@ public final class Hands {
 
     /// macOS keeps its windows off the screen, also new ones and sheets. So New, Open and Settings are judged like any step. These are not done.
     nonisolated static let showsIt = "that would minimise or resize its window, hide or show apps, or open the Help menu. It is not done out of sight."
+    /// Measured on 2026-12-28: Dictionary quit when its Print sheet came up hidden, and macOS asked on the real screen whether another app
+    /// may look for devices on the network.
+    nonisolated static let printsIt = "that would open Print or Page Setup, which is not done out of sight: macOS may ask the person something on their screen, and the app may quit. Tell the person what is left to print."
     nonisolated static let needsScreen = "its window is never on a screen, so there is no clicking by place, scrolling or dragging. Use the list of controls: press, or type into a field."
     nonisolated static let leavesByLink = "that opens a link in another app, which would come forward. It is not done out of sight. Tell the person the address instead."
     nonisolated static let opensAMenu = "that would open a menu, which is not done out of sight. Use the command's keyboard shortcut, or a control in the window."
@@ -1388,6 +1391,19 @@ public final class Hands {
         if pressed.contains("fn") || pressed.contains("help") { return true }
         guard pressed.contains("cmd") else { return false }
         return !pressed.isDisjoint(with: ["m", "h"]) || pressed.contains("control") && pressed.contains("f") || pressed.contains("shift") && pressed.contains("/")
+    }
+
+    /// Print and Page Setup, by the shortcut.
+    nonisolated static func printsIt(keys: [String]) -> Bool {
+        let pressed = Set(keys.compactMap(Keys.parseCombo).flatMap(\.self).map { $0 == "rightcmd" ? "cmd" : $0 })
+        return pressed.isSuperset(of: ["cmd", "p"])
+    }
+
+    /// The same for a menu item or a button, by selector, shortcut or English name.
+    nonisolated static func printsIt(identifier: String, title: String, shortcut: String?, modifiers: Int) -> Bool {
+        if ["print:", "printDocument:", "runPageLayout:"].contains(identifier) { return true }
+        if modifiers & 8 == 0, shortcut?.lowercased() == "p" { return true }
+        return ["print", "page setup"].contains(title.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".… ")))
     }
 
     /// A menu item, by the selector that AppKit names it after, its shortcut and its English name. `modifiers`: 2 is Option,
@@ -1428,6 +1444,7 @@ public final class Hands {
         case .press: break
         case .keys(let pressed):
             if showsIt(keys: pressed) { return showsIt }
+            if printsIt(keys: pressed) { return printsIt }
             keys = Set(pressed.compactMap(Keys.parseCombo).flatMap(\.self))
         // Without a field it goes to what has the cursor, and a space or a new line presses what is no field.
         case .type(let text, nil, _) where !AXNode.textRoles.contains(chain.first?.role ?? ""):
@@ -1445,6 +1462,7 @@ public final class Hands {
         // A text in a link is pressed as the link is.
         if chain.contains(where: { isOutward($0.url, isLink: $0.role == "AXLink") }) { return leavesByLink }
         if node.role == "AXMenuBarItem" { return opensAMenu }
+        if printsIt(identifier: node.identifier, title: node.title, shortcut: node.shortcut, modifiers: node.modifiers) { return printsIt }
         if showsIt(subrole: node.subrole, identifier: node.identifier, title: node.title, shortcut: node.shortcut, modifiers: node.modifiers, app: app) { return showsIt }
         return node.role == "AXMenuItem" && node.isInHelpMenu ? showsIt : nil
     }
