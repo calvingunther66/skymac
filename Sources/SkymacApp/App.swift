@@ -265,10 +265,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// `open -g Skymac.app --args --quiet`, for the start after an update: nothing comes up over what the person does.
+    private static var startsQuietly: Bool { CommandLine.arguments.contains("--quiet") }
+
     /// Opened by a person, and not to run a shortcut, at login or after a crash. It shows its window and never listens by itself:
     /// that takes the shortcut or Talk in the menu.
     func applicationOpenUntitledFile(_: NSApplication) -> Bool {
-        guard !launchedAtLogin, !RecorderHost.isStartAfterCrash else { return true }
+        guard !launchedAtLogin, !RecorderHost.isStartAfterCrash, !Self.startsQuietly else { return true }
         // The first time, say what is needed before macOS asks for it. Without Accessibility nothing can be done.
         if UserDefaults.standard.bool(forKey: "sawPermissions"), Permission.accessibility.isGranted {
             open(.now)

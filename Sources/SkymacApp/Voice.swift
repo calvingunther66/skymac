@@ -54,6 +54,7 @@ final class Voice: Speaker {
         let speaker = AVSpeechSynthesizer()
         self.speaker = speaker
         Task {
+            defer { Self.letGo(speaker) }
             guard let (file, isComplete) = await Self.record(plain, with: speaker) else { return finish(id) }
             defer { try? FileManager.default.removeItem(at: file) }
             // Something newer may have been said, or silence asked for, in the meantime.
@@ -65,6 +66,16 @@ final class Voice: Speaker {
             if player.play() { onSpeech(id, .began(seconds: player.duration)) } else { finish(id) }
         }
         return id
+    }
+
+    /// The end of the system's voice waits for its audio service. If that does not answer, no window and no Stop may wait too, so
+    /// the last one to hold it is a thread of its own.
+    private static func letGo(_ speaker: AVSpeechSynthesizer) {
+        nonisolated(unsafe) var last: AVSpeechSynthesizer? = speaker
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 1)
+            last = nil
+        }
     }
 
     /// Only the first end of what is being said counts.
@@ -84,6 +95,7 @@ final class Voice: Speaker {
 
     func quiet() {
         speaker?.stopSpeaking(at: .immediate)
+        speaker.map(Self.letGo)
         speaker = nil
         player?.stop()
         (player, watch) = (nil, nil)
