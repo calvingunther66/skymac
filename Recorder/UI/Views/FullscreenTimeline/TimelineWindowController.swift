@@ -121,6 +121,7 @@ public class TimelineWindowController: NSObject {
     @MainActor
     final class HideCompletionCoordinator {
         private var continuations: [CheckedContinuation<Bool, Never>] = []
+        var waiting: Int { continuations.count }
 
         func wait() async -> Bool {
             await withCheckedContinuation { continuation in

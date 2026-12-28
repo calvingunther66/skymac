@@ -6,7 +6,32 @@ cd "$(dirname "$0")/.."
 log="${RUNNER_TEMP:-$(mktemp -d)}/test.log"
 again="$log.again"
 
+# Every process below one.
+below() { for child in $(pgrep -P "$1"); do echo "$child"; below "$child"; done; }
+
+# A test that hangs says nothing until GitHub stops the job, and its last lines are lost. After ten quiet minutes this shows where
+# the tests are and ends them. Only processes that this script started.
+watch_for_a_hang() {
+  while sleep "${HANG_CHECK:-30}"; do
+    [ $(($(date +%s) - $(stat -f %m "$log"* | sort -n | tail -1))) -ge "${HANG_AFTER:-600}" ] || continue
+    for pid in $(below $$); do
+      case "$(ps -o comm= -p "$pid")" in *xctest | *swiftpm-testing-helper) ;; *) continue ;; esac
+      echo "The tests hang. Process $pid:" | tee "$log.hung"
+      { sample "$pid" 3 -mayDie -file "$log.sample" || sudo -n sample "$pid" 3 -mayDie -file "$log.sample"; } > /dev/null 2>&1
+      sed '/^Binary Images/,$d' "$log.sample" 2> /dev/null | head -600
+      kill -9 "$pid"
+    done
+  done
+}
+
+rm -f "$log.hung"
+: > "$log"
+watch_for_a_hang &
+watcher=$!
+trap 'kill "$watcher" 2> /dev/null' EXIT
+
 scripts/test.sh "$@" 2>&1 | tee "$log" && exit 0
+[ ! -f "$log.hung" ] || { echo "A test hung, so nothing is tried again. Where it was is above." >&2; exit 1; }
 
 fail() { echo "$1" >&2; exit 1; }
 grep -qE "Fatal error|unexpected signal|Restarting after unexpected exit|error: fatalError" "$log" && fail "A test crashed, so nothing is tried again."

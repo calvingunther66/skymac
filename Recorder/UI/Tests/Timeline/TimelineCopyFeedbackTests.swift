@@ -6,8 +6,17 @@ import RecorderCore
 
 @MainActor
 final class TimelineCopyFeedbackTests: XCTestCase {
+    /// Not the person's, which a run of the tests would overwrite.
+    private let pasteboard = NSPasteboard.withUniqueName()
+
+    override func tearDown() {
+        pasteboard.releaseGlobally()
+        super.tearDown()
+    }
+
     func testCopySelectedTextShowsToast() {
         let viewModel = SimpleTimelineViewModel(coordinator: AppCoordinator())
+        viewModel.pasteboard = pasteboard
         viewModel.ocrNodes = [
             makeNode(id: 1, text: "Alpha", x: 0.10, y: 0.10, width: 0.18, height: 0.08),
             makeNode(id: 2, text: "Beta", x: 0.32, y: 0.10, width: 0.16, height: 0.08)
@@ -17,12 +26,14 @@ final class TimelineCopyFeedbackTests: XCTestCase {
 
         viewModel.copySelectedText()
 
+        XCTAssertEqual(pasteboard.string(forType: .string), "Alpha Beta")
         XCTAssertEqual(viewModel.toastMessage, "Text copied")
         XCTAssertEqual(viewModel.toastIcon, "doc.on.doc.fill")
     }
 
     func testCopyZoomedRegionTextShowsToast() {
         let viewModel = SimpleTimelineViewModel(coordinator: AppCoordinator())
+        viewModel.pasteboard = pasteboard
         viewModel.ocrNodes = [
             makeNode(id: 1, text: "Alpha", x: 0.10, y: 0.10, width: 0.18, height: 0.08),
             makeNode(id: 2, text: "Beta", x: 0.62, y: 0.10, width: 0.16, height: 0.08)
@@ -32,17 +43,20 @@ final class TimelineCopyFeedbackTests: XCTestCase {
 
         viewModel.copyZoomedRegionText()
 
+        XCTAssertEqual(pasteboard.string(forType: .string), "Alpha")
         XCTAssertEqual(viewModel.toastMessage, "Text copied")
         XCTAssertEqual(viewModel.toastIcon, "doc.on.doc.fill")
     }
 
     func testCopyCurrentFrameImageShowsToastInLiveMode() {
         let viewModel = SimpleTimelineViewModel(coordinator: AppCoordinator())
+        viewModel.pasteboard = pasteboard
         viewModel.isInLiveMode = true
         viewModel.liveScreenshot = makeImage(size: NSSize(width: 12, height: 12))
 
         viewModel.copyCurrentFrameImageToClipboard()
 
+        XCTAssertTrue(pasteboard.canReadObject(forClasses: [NSImage.self]))
         XCTAssertEqual(viewModel.toastMessage, "Image copied")
         XCTAssertEqual(viewModel.toastIcon, "checkmark.circle.fill")
     }
