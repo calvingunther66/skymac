@@ -182,13 +182,21 @@ struct ClaudePage: View {
 }
 
 struct SafetyPage: View {
-    static let outOfSightLabel = "Let skymac work in small apps out of sight"
+    static let outOfSightLabel = "Let skymac work in apps out of sight"
+    static let uncheckedLabel = "Also try apps that skymac has not checked"
+    static let tasksLabel = "Tasks at once"
 
     var target: String?
     /// They turned work out of sight off here.
     var turnedOff: () -> Void = {}
     @AppStorage(HiddenDisplay.key) private var worksOutOfSight = false
     @AppStorage(HiddenDisplay.offBecauseKey) private var offBecause = ""
+    @AppStorage(HiddenDisplay.uncheckedKey) private var triesUnchecked = false
+    @AppStorage(HiddenDisplay.cameIntoSightKey) private var cameIntoSight = ""
+    /// 0 is Automatic.
+    @AppStorage(Hands.tasksKey) private var tasks = 0
+    /// What fits this Mac.
+    var automatic = Hands.automaticTasks()
 
     var body: some View {
         SettingsScroll("Safety", target: target) {
@@ -220,25 +228,75 @@ struct SafetyPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .id("safety.card")
-            PageSection(title: "Experimental") { outOfSight }
+            PageSection(title: "Experimental") {
+                outOfSight
+                unchecked
+                tasksAtOnce
+            }
         }
     }
 
     /// On only by a real click, as outside use is. Off by any.
     @ViewBuilder private var outOfSight: some View {
-        SettingRow(Self.outOfSightLabel, help: "Calculator or TextEdit, if it is not open yet, on a display that you do not see.", id: "safety.outOfSight") {
+        SettingRow(Self.outOfSightLabel, help: "Calculator, TextEdit, Dictionary, Preview, Pages, Calendar and others like them, if the app is not open yet.", id: "safety.outOfSight") {
             if worksOutOfSight {
                 Button("Turn Off") {
-                    worksOutOfSight = false
+                    (worksOutOfSight, triesUnchecked) = (false, false)
                     turnedOff()
                 }
             } else {
-                RealClickButton(title: "Turn On", label: "Turn on: \(Self.outOfSightLabel)") { (offBecause, worksOutOfSight) = ("", true) }
+                RealClickButton(title: "Turn On", label: "Turn on: \(Self.outOfSightLabel)") { (offBecause, worksOutOfSight, triesUnchecked) = ("", true, false) }
                     .frame(width: 110, height: 30)
             }
         }
         SettingNote("It takes memory. It uses a part of macOS that Apple does not document, so an update of macOS can break it. Sound and the clipboard are shared with what you do.")
         if !worksOutOfSight, !offBecause.isEmpty { SettingNote("skymac turned it off, since a check failed twice in a row: \(offBecause).") }
+    }
+
+    /// The second switch, which needs the first. On only by a real click too.
+    @ViewBuilder private var unchecked: some View {
+        SettingRow(Self.uncheckedLabel, help: "A window of such an app can show for a moment. skymac then ends the work and does not use that app again.", id: "safety.unchecked") {
+            if worksOutOfSight, triesUnchecked {
+                Button("Turn Off") {
+                    triesUnchecked = false
+                    turnedOff()
+                }
+            } else {
+                RealClickButton(title: "Turn On", label: "Turn on: \(Self.uncheckedLabel)", isEnabled: worksOutOfSight) { triesUnchecked = true }
+                    .frame(width: 110, height: 30)
+            }
+        }
+        if !cameIntoSight.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                SettingNote("Not used again, since a window came into sight: \(Self.names(cameIntoSight)).")
+                Spacer(minLength: 12)
+                Button("Clear the List") { cameIntoSight = "" }
+            }
+        }
+    }
+
+    /// Each line is an identifier and a version.
+    static func names(_ lines: String) -> String {
+        lines.split(separator: "\n").map { line in
+            let parts = line.split(separator: " ")
+            let id = String(parts.first ?? "")
+            let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.deletingPathExtension().lastPathComponent ?? id
+            return parts.count > 1 ? "\(name) \(parts[1])" : name
+        }
+        .joined(separator: ", ")
+    }
+
+    /// Work out of sight beside the request in the front. It opens nothing, so any click sets it.
+    @ViewBuilder private var tasksAtOnce: some View {
+        SettingRow(Self.tasksLabel, help: "How many apps skymac may work in out of sight at the same time.", id: "safety.tasks") {
+            Picker(Self.tasksLabel, selection: $tasks) {
+                Text("Automatic (\(automatic))").tag(0)
+                ForEach(1...Hands.mostTasks, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .labelsHidden().fixedSize()
+        }
+        if tasks > automatic { SettingNote("More than \(automatic) may be slow or end early on this Mac.") }
+        SettingNote("A task starts only while memory allows it, and the newest ends first when memory is critically short.")
     }
 
     private func lines(_ lines: String...) -> some View {

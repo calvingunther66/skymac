@@ -216,7 +216,7 @@ final class ScreenReader {
             if role == "AXWebArea" { web = true }
             if role == "AXGroup", !web, depth <= 12 { around += [parent.title, parent.label].filter { !$0.isEmpty } }
             // A page's own dialogs too.
-            if dialog == nil, ElementContext.isDialog(role: role, subrole: parent.subrole, title: "") {
+            if dialog == nil, ElementContext.isDialog(role: role, subrole: subrole(of: parent), title: "") {
                 dialog = ([parent.title] + texts(in: parent, nodes: 80)).filter { !$0.isEmpty }.joined(separator: " ")
             }
             isAtTop = role == "AXWindow" || role == "AXApplication"
@@ -228,6 +228,16 @@ final class ScreenReader {
         return ActionTarget(
             role: ownRole, names: names, identifier: node.identifier, dialog: dialog, around: web && !node.isPressable && !node.isText ? around : [],
             isSecure: node.isSecure, isInWebPage: web)
+    }
+
+    /// While an app is hidden, macOS says of each of its windows that it is a dialog. One that can be minimised and holds nothing
+    /// else up is an ordinary window. An alert or a sheet is not, and stays what it is.
+    nonisolated static func subrole(of node: AXNode, role: String? = nil, says: String? = nil) -> String {
+        let says = says ?? node.subrole
+        guard says == "AXDialog", (role ?? node.role) == "AXWindow", node.attr(kAXMinimizeButtonAttribute) != nil, node.attr(kAXModalAttribute) as? Bool == false else { return says }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(node.element, &pid) == .success, AXNode.application(pid: pid).attr(kAXHiddenAttribute) as? Bool == true else { return says }
+        return "AXStandardWindow"
     }
 
     /// What a person can call it.

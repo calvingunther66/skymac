@@ -15,7 +15,7 @@ public enum Step: Equatable, Sendable {
     case scroll(id: String?, down: Int, right: Int)
     case wait(seconds: Double)
     case open(String, show: Bool)
-    /// An app from a short list, to be worked in on a display that nobody sees. See `HiddenDisplay`.
+    /// An app to be worked in out of sight. See `HiddenDisplay`.
     case openHidden(String)
 }
 
@@ -32,8 +32,16 @@ public struct Question: Equatable, Sendable {
     public var who = "Claude"
     /// The owner's own model, if it is the one that wants it.
     public var model: String?
-    /// It is on the hidden display, so the person cannot see what is asked about.
+    /// The id of the task beside the others that asks. Nil for the foreground one.
+    public var task: String?
+    /// Which task asks, such as "Task 2, Calculator". Nil while only one runs.
+    public var from: String?
+    /// It is out of sight, so the person cannot see what is asked about.
     public var isOutOfSight = false
+    /// Out of sight by never having been shown, and not on the hidden display.
+    public var isNeverShown = false
+    /// Why there is no picture of it, where it is out of sight.
+    public var noPicture: PictureError?
     /// What it says can hold a secret, so it is not said aloud.
     public var isPrivate = false
     /// Set where the card may offer "Allow for This Task": what that covers, in words.
@@ -121,13 +129,48 @@ public final class Hands {
     public lazy var hidden = HiddenDisplay(system: MacSystem())
     private let approve: Approver
     let log: ActionLog
-    private let tap = UserInputTap(clock: SessionClock())
+    let tap = UserInputTap(clock: SessionClock())
     private var tapping = false
     /// Without the permission macOS would ask for another one here. A test puts its own in this place.
     lazy var startTap: @MainActor () -> Bool = { [tap] in AXPermission.trusted && tap.start() }
 
-    /// The one request that may look and act. Nil between requests, and then nothing may.
-    public private(set) var request: String?
+    /// The task in the foreground. Nil between requests.
+    var work: Work?
+    public var request: String? { work?.id }
+    /// The tasks beside it, by id. See `Tasks.swift`.
+    var beside: [String: Work] = [:]
+    /// The apps of tasks beside that ended, and why they are still left alone.
+    var gone: [pid_t: String] = [:]
+    /// Settings, "Tasks at once".
+    public var tasksAtOnce: () -> Int = { Hands.automaticTasks() }
+    /// A task beside the others ended, however it did: its id and why.
+    public var onTaskEnd: (String, String) -> Void = { _, _ in }
+    /// The hidden display of a new task beside. A test puts its own in this place.
+    lazy var makeDisplay: @MainActor () -> HiddenDisplay = { HiddenDisplay(system: MacSystem()) }
+    /// The pressure and the free level, before a task beside. A test puts its own in this place.
+    lazy var memory: @MainActor () -> (pressure: Int, level: Int) = { [unowned self] in (hidden.system.pressure, hidden.system.freeLevel) }
+    let turns = Turns()
+    var startCount = 0
+    var shed: ContinuousClock.Instant?
+    var shedAgain = Duration.seconds(3)
+    var screensChanged: ContinuousClock.Instant?
+    /// The requests whose question is with the person, in the order asked.
+    var askingFor: [String] = []
+    /// Whether that task's question still waits for its turn, so that no card of its is up. See `Questions`.
+    public var isQueued: @MainActor (String) -> Bool = { _ in false }
+    /// Serials of displays that skymac stopped, until macOS has taken them off. They take no place.
+    var going: Set<UInt32> = []
+    /// Where the app of that name is. A test puts its own in this place.
+    lazy var appURL: @MainActor (String) -> URL? = { [weak self] name in
+        guard let self else { return nil }
+        if let fixture = hidden.fixture, name == "SkymacFixture" { return fixture }
+        // By its name alone, Music is the folder.
+        if case .app(let path) = executor.resolveOpen(name.lowercased().hasSuffix(".app") ? name : name + ".app") { return URL(filePath: path) }
+        // Numbers can be installed as “Numbers Creator Studio”.
+        guard !name.isEmpty else { return nil }
+        return HiddenDisplay.neverShown.sorted().lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            .first { $0.lastPathComponent.lowercased().hasPrefix(name.lowercased() + " ") }
+    }
     /// The app that is worked in out of sight.
     public var hiddenApp: NSRunningApplication? { hidden.pid.flatMap { NSRunningApplication(processIdentifier: $0) } }
     /// Set by Stop, and only cleared by the person: a new request of theirs, or letting outside go on.
@@ -135,10 +178,10 @@ public final class Hands {
     /// A Stop holds now, or no longer.
     public var onHold: @MainActor (Bool) -> Void = { _ in }
     /// The request that runs came from outside skymac.
-    public private(set) var isOutside = false
+    public var isOutside: Bool { work?.isOutside ?? false }
     public var onStop: () -> Void = {}
-    /// Where the running request belongs: skymac's conversation, or the connection from outside. Nil for what a rule does.
-    public private(set) var session: String?
+    /// Where the running request belongs. See `Work.session`.
+    public var session: String? { work?.session }
     /// What the person allowed beyond the gate. Only `HandsConsent.swift` and what is here change it.
     public internal(set) var consent = Consent()
     /// The card. Until there is one, nobody answers, which is no.
@@ -170,6 +213,10 @@ public final class Hands {
     /// It changes which window of that app is in front, and not which app.
     lazy var makeMain: @MainActor (Pane) -> Void = { pane in
         if let node = pane.node { AXUIElementSetAttributeValue(node.element, kAXMainAttribute as CFString, kCFBooleanTrue) }
+    }
+    /// Only for an app that is never shown. There the main window cannot be chosen, but one can be put before the others, which shows nothing.
+    lazy var raise: @MainActor (Pane) -> Void = { pane in
+        if let node = pane.node { AXUIElementPerformAction(node.element, kAXRaiseAction as CFString) }
     }
     /// What runs in the terminal that a window of Terminal shows. Nil if that cannot be told.
     lazy var programs: @MainActor (NSRunningApplication, Pane) -> [Terminals.Program]? = { app, pane in
@@ -216,8 +263,10 @@ public final class Hands {
     public var onStep: @MainActor (String, StepNote, Bool) -> Void = { _, _, _ in }
     /// A step that may not be taken: request, kind, app or what was to be opened, and why. It only reports.
     public var onRefusal: @MainActor (String, StepNote.Kind, String, String) -> Void = { _, _, _, _ in }
-    /// The brain has read the screen history in this conversation. See `Gate.judge`.
-    public var knowsHistory = false
+    /// The brain has read the screen history in the person's conversation, which outlasts a request. A request from outside does not take it up.
+    public var knowsHistory = false {
+        didSet { if !isOutside { work?.knowsHistory = knowsHistory } }
+    }
     /// Whether the person is using that app now. A test puts its own in this place.
     lazy var isInUse: @MainActor (NSRunningApplication) -> Bool = {
         Apps.frontmost?.processIdentifier == $0.processIdentifier
@@ -227,6 +276,9 @@ public final class Hands {
     /// The running app that an open by this name would show. A test puts its own in this place.
     lazy var shownByOpening: @MainActor (String) -> NSRunningApplication? = { [weak self] in self?.app(named: $0) }
 
+    /// The app that a link opens in. A test puts its own in this place.
+    lazy var handler: @MainActor (URL) -> URL? = { [weak self] in self?.executor.defaultHandler($0) }
+
     /// Where pictures come from. A test puts its own in this place.
     lazy var photograph: @MainActor (NSRunningApplication, Spot, String?) async throws -> MaskedPicture = { [weak self] app, spot, request in
         guard let self else { throw HandsError.over }
@@ -234,14 +286,6 @@ public final class Hands {
     }
     /// Asked before Vision is loaded for one. A test puts its own in this place, too.
     lazy var mayPhotograph: @MainActor (NSRunningApplication, String?) throws -> Void = { [weak self] in try self?.allowPicture(of: $0, for: $1) }
-    /// Apps where a look could not read a picture in time, or none was allowed. The next one would only wait again, so this request tries no more.
-    var unread: Set<pid_t> = []
-
-    /// The apps that were asked for their web page in this request. Once is enough.
-    private var asked: Set<pid_t> = []
-    /// Those of them where skymac turned the setting on, and no one else can count on it. The recorder also needs it, in an
-    /// app that the person uses, and asks each app only once. So an app that comes to the front is taken out and keeps it.
-    private var woken: [NSRunningApplication] = []
     private var fronts: (any NSObjectProtocol)?
     /// Where it was turned off, and when. The app may take a moment.
     private var putBack: [pid_t: ContinuousClock.Instant] = [:]
@@ -257,11 +301,14 @@ public final class Hands {
             guard decision == .killAll, let self else { return }
             tap.resetKillSwitch()
             // With nothing at work, what was allowed still ends.
-            if request != nil { stop() } else if !consent.grants.isEmpty { endConsent(.stopped) }
+            if request != nil || !beside.isEmpty { stop() } else if !consent.grants.isEmpty { endConsent(.stopped) }
         }
         fronts = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
-            MainActor.assumeIsolated { self?.woken.removeAll { $0.processIdentifier == pid } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for task in [self.work].compactMap(\.self) + Array(self.beside.values) { task.woken.removeAll { $0.processIdentifier == pid } }
+            }
         }
         watchEnds(NSWorkspace.shared.notificationCenter, DistributedNotificationCenter.default())
     }
@@ -280,9 +327,13 @@ public final class Hands {
     /// every step has to bring. A request that was still running may do nothing more.
     public func begin(session: String? = nil) -> String {
         hidden.end()
-        letPagesGo()
+        letPagesGo(work)
+        gone = [:]
+        // Their own tasks beside go on. Those from outside give way if no place is free.
+        if !beside.isEmpty, placesUsed(except: nil) >= tasksAllowed { endTasks(why: "the person asked for something, and there was no free place") { $0 } }
         let id = UUID().uuidString
-        (request, isStopped, isOutside, self.session) = (id, false, false, session)
+        isStopped = false
+        work = Work(id: id, isOutside: false, session: session, knowsHistory: knowsHistory)
         // An Escape from before does not count as the first of two.
         tap.resetKillSwitch()
         listen()
@@ -293,29 +344,35 @@ public final class Hands {
     public func beginOutside(session: String? = nil) -> String? {
         guard request == nil, !isStopped else { return nil }
         hidden.end()
-        letPagesGo()
+        letPagesGo(work)
+        gone = [:]
         let id = UUID().uuidString
-        (request, isOutside, self.session) = (id, true, session)
+        work = Work(id: id, isOutside: true, session: session)
         tap.resetKillSwitch()
         listen()
         return id
     }
 
     /// The running request is part of that conversation or connection: it may use what was allowed there.
-    public func join(_ session: String) { if request != nil { self.session = session } }
+    public func join(_ session: String) { work?.session = session }
 
     /// The person lets outside go on after a Stop. Nothing while a request runs.
     public func liftStop() { if request == nil { isStopped = false } }
 
     /// The request is done or given up. What it still has under way may do nothing more.
     public func end() {
-        (request, isOutside, session) = (nil, false, nil)
+        let done = work
+        work = nil
         hidden.end()
-        letPagesGo()
+        letPagesGo(done)
     }
 
     /// Throws if this request may not go on. To be asked again after every wait.
     public func check(_ request: String?) throws(HandsError) {
+        if let request, beside[request] != nil {
+            if isStopped { throw .stopped }
+            return
+        }
         // An old request learns that it is over, also while a Stop holds.
         if let current = self.request, current != request { throw .over }
         if isStopped { throw .stopped }
@@ -333,8 +390,9 @@ public final class Hands {
     public func stop() {
         isStopped = true
         executor.releaseAll()
+        endTasks(why: "the person pressed Stop")
         hidden.end()
-        letPagesGo()
+        letPagesGo(work)
         endConsent(.stopped)
         onStop()
     }
@@ -366,6 +424,7 @@ public final class Hands {
         let last = ContinuousClock.now + .seconds(Self.quickly)
         let hides = Gate.holdsSecrets(app.bundleIdentifier ?? "")
         func read() async -> Reading {
+            let reader = reader(for: request)
             guard quickly else { return await reader.read(app, limit: limit, hidesSecrets: hides) }
             return await reader.read(app, limit: limit, seconds: max(ContinuousClock.now.duration(to: last) / .seconds(1), 0), inFront: true, hidesSecrets: hides)
         }
@@ -458,6 +517,7 @@ public final class Hands {
     private func hasPage(_ app: NSRunningApplication, for request: String?) async throws(HandsError) -> Bool {
         // What is off limits is refused by the gate, and is not looked at here.
         guard Gate.offLimits(Self.context(app)) == nil, await engine(of: app) != nil else { return true }
+
         return try await look(at: app, for: request).hasPage
     }
 
@@ -468,8 +528,8 @@ public final class Hands {
     /// True if it asked just now.
     private func askForPage(_ app: NSRunningApplication, for request: String?) async -> Bool {
         let pid = app.processIdentifier
-        guard (try? check(request)) != nil, Gate.offLimits(Self.context(app)) == nil, !asked.contains(pid), let engine = await engine(of: app),
-            (try? check(request)) != nil, asked.insert(pid).inserted
+        guard (try? check(request)) != nil, Gate.offLimits(Self.context(app)) == nil, task(request)?.asked.contains(pid) == false, let engine = await engine(of: app),
+            (try? check(request)) != nil, task(request)?.asked.insert(pid).inserted == true
         else { return false }
         // Google Chrome needs only this: a question about the app itself, not about its windows. It changes no setting,
         // so there is nothing to put back. `AXEnhancedUserInterface` would do it too, but changes how windows move.
@@ -479,7 +539,7 @@ public final class Hands {
         // If someone else turned it on, they count on it. If the app does not say, that may be so too.
         let was = await away { AXNode.application(pid: pid).attr(Self.pageSetting) as? Bool }
         guard was != true, (try? check(request)) != nil else { return true }
-        if was == false, Apps.frontmost?.processIdentifier != pid { woken.append(app) }
+        if was == false, Apps.frontmost?.processIdentifier != pid { task(request)?.woken.append(app) }
         await setPage(true, [app], for: request).value
         return true
     }
@@ -495,7 +555,7 @@ public final class Hands {
                     let app = AXNode.application(pid: pid)
                     return app.set(Self.pageSetting, isOn ? kCFBooleanTrue : kCFBooleanFalse) || app.attr(Self.pageSetting) as? Bool == isOn
                 }
-                if isOn, !isSet { woken.removeAll { $0.processIdentifier == pid } }
+                if isOn, !isSet { task(request)?.woken.removeAll { $0.processIdentifier == pid } }
             }
         }
         waking = task
@@ -503,13 +563,15 @@ public final class Hands {
     }
 
     /// A page's description costs its app memory. What was read in pictures goes too.
-    private func letPagesGo() {
-        reader.forgetDrawn()
-        (asked, unread) = ([], [])
+    func letPagesGo(_ task: Work?) {
+        (task?.reader ?? reader).forgetDrawn()
+        let woken = task?.woken ?? []
+        task?.asked = []
+        task?.woken = []
+        task?.unread = []
         guard !woken.isEmpty else { return }
         _ = setPage(false, woken)
         for app in woken { putBack[app.processIdentifier] = .now }
-        woken = []
     }
 
     public func windowTitles(of app: NSRunningApplication) async -> [String] {
@@ -578,12 +640,24 @@ public final class Hands {
             }
             return .done("waited")
         }
+        if case .open = step, isBeside(request) {
+            return .failed("a task beside the others works only out of sight. Open its app with hidden, or leave this for the person's own request.")
+        }
         guard trusted() else { throw .needsAccessibility }
         listen()
         if case .open(let what, let show) = step { return try await open(what, show: show, doubt: doubt, for: request) }
         if case .openHidden(let what) = step { return try await openHidden(what, doubt: doubt, for: request) }
         guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
-        let away = try stillAway(app)
+        if let why = taken(app, for: request) { throw .offLimits(why) }
+        let away = try stillAway(app, for: request)
+        let unseen = away && display(for: request).isNeverShown
+        // Its windows are on no screen, so no place in them can be aimed at.
+        if unseen {
+            switch step {
+            case .click, .scroll: return .failed(Self.needsScreen)
+            default: break
+            }
+        }
 
         // In a page that sleeps, nothing says what has the cursor or what is at a place.
         let isBlind =
@@ -597,7 +671,8 @@ public final class Hands {
         if isTerminal, let why = unnamed(step, in: app, for: request) { return .failed(why) }
         let resolved = try await resolving(step, app, isBlind, request)
         try check(request)
-        if away, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
+        if away, !unseen, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
+        if unseen, let why = Self.refusedUnseen(step, resolved.within, app: context.name) { return .failed(why) }
         // The window of a terminal that this goes to. Where a Claude surely runs, that is the end of it, whatever was allowed.
         var aim: Pane?
         if isTerminal, Gate.types(resolved.action, on: resolved.target) {
@@ -616,7 +691,7 @@ public final class Hands {
         }
         let card = aim.map { Self.says(resolved.action, resolved.says, in: $0) }
         // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
-        var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
+        var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader(for: request).drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
         var wasAsked = false
         // What has no name may be spared its question by a `use`. What is drawn on it counts by its kind, so it is read first.
         if drawn == nil, !away, Gate.presses(resolved.action), resolved.target?.isText != true, !Gate.hasName(resolved.target),
@@ -655,12 +730,17 @@ public final class Hands {
         if wasAsked, let before = drawn {
             let here = try await resolving(step, app, isBlind, request)
             if let spot = here.spot, let seen = await read(spot, in: app, asInLook: Gate.hasName(here.target), for: request), seen.isChange(from: before, at: spot, here.target) {
-                if case .control(let node, _) = spot { reader.keep(seen.text, on: node, role: here.target?.role ?? "") }
+                if case .control(let node, _) = spot { reader(for: request).keep(seen.text, on: node, role: here.target?.role ?? "") }
                 return .failed("what is drawn there has changed. Look again.")
             }
             if let busy = try await waitForPerson(in: app, for: request) { return busy }
         }
 
+        // One task at a time acts, from here until its step is made.
+        await takeTurn(for: request)
+        defer { turns.give() }
+        // With other tasks the turn can take a while, and they may have turned to this app meanwhile.
+        if !beside.isEmpty, isInUse(app) { return .failed("the person is using that app. Wait a little, then look again.") }
         // The person took time to answer, or typed: it must still be the same thing.
         if let seen, !(try await isStill(seen, in: app, for: request)) { return .failed("what is there has changed. Look again.") }
         let now = try await resolving(step, app, isBlind, request)
@@ -673,12 +753,16 @@ public final class Hands {
             return .failed("a second copy of that app is running, and skymac cannot tell them apart. Tell the person.")
         }
         try check(request)
+        let display = display(for: request)
         if away {
-            _ = try stillAway(app)
-            if Self.canLeaveWindow(step, now.spot) { return .failed(Self.staysInWindow) }
-            hidden.isStepping = true
+            _ = try stillAway(app, for: request)
+            if !unseen, Self.canLeaveWindow(step, now.spot) { return .failed(Self.staysInWindow) }
+            if unseen, let why = Self.refusedUnseen(step, now.within, app: context.name) { return .failed(why) }
+            if let request, isBeside(request), Self.usesClipboard(step, now.spot) { return .failed(Self.clipboardIsTheirs) }
         }
-        defer { if away { hidden.isStepping = false } }
+        if away { display.isStepping = true }
+        defer { if away { display.isStepping = false } }
+        let front = unseen ? display.frontmost : nil
         if let ready = now.ready {
             var outcome = try await ready()
             // A window behind may not give its field the cursor. In a terminal it was brought forward before it was judged.
@@ -690,7 +774,7 @@ public final class Hands {
         }
         // Nothing may wait between this and the step.
         try check(request)
-        if away { _ = try stillAway(app) }
+        if away { _ = try stillAway(app, for: request) }
         if let aim {
             guard let pane = focusedPane(app), pane.number == aim.number, hasFocus(aim, in: app) else {
                 return .failed("another window has the focus now, so nothing was typed. Look again.")
@@ -709,6 +793,11 @@ public final class Hands {
             if !outcome.ok { typedInto = nil } else if case .type = resolved.action { typedInto = (request, aim.number) }
         }
         let result = finish(outcome, told, context, reply: card)
+        if unseen, let why = await display.lookAfterStep(front: front) {
+            return .failed("the step was made, and then the work out of sight in that app ended: \(why). Do not go on there. Tell the person.")
+        }
+        // A press without one of its own is a click by place.
+        if unseen, outcome.error == "no window of that app is there" { return .failed(Self.needsScreen) }
         if case .done(let text) = result { return .done(text + pass.hint) }
         return result
     }
@@ -781,7 +870,9 @@ public final class Hands {
             if consents, !allowed(for: request).isEmpty { opening = opened(what) }
         }
         let access = consents ? access(to: running, opening: opening, at: spot, for: request) : nil
-        let decision = Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: drawn, outside: isOutside, opens: opens, access: access)
+        let isOutside = isOutside(request)
+        let knows = task(request)?.knowsHistory ?? knowsHistory
+        let decision = Gate.decide(action, on: target, in: app, knowsHistory: knows, drawn: drawn, outside: isOutside, opens: opens, access: access)
         var verdict = decision.verdict
         if let doubt { verdict = doubt.added(to: verdict) }
         let told = told ?? says
@@ -814,15 +905,22 @@ public final class Hands {
             var question = Question(app: app.name, what: says, why: why, drawn: shown)
             // What the picture just showed counts by its kind too.
             let kinds = drawn != nil || shown == nil ? decision.kinds
-                : Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: shown?.text, outside: isOutside, opens: opens, access: access).kinds
+                : Gate.decide(action, on: target, in: app, knowsHistory: knows, drawn: shown?.text, outside: isOutside, opens: opens, access: access).kinds
             let offer = consents && doubt == nil ? taskOffer(action, target, app, kinds: kinds, drawn: drawn ?? shown?.text, running: running, spot: spot, for: request) : nil
             question.offer = offer?.line
             question.model = doubt?.who
+            question.task = isBeside(request) ? request : nil
             question.isPrivate = Gate.holdsSecrets(app.bundleID ?? "")
             if let outOfSight {
                 question.isOutOfSight = true
-                let picture = try? await photograph(outOfSight, .largestWindow, request)
-                question.picture = picture.flatMap { NSBitmapImageRep(cgImage: $0.image).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) }
+                question.isNeverShown = display(for: request).isNeverShown
+                // Without a screen, the largest window can be one that was closed. The step's own window is the one to show.
+                var shows = Spot.largestWindow
+                if question.isNeverShown, case .control(let node, _) = spot { shows = .window(of: node) }
+                do {
+                    let picture = try await photograph(outOfSight, shows, request)
+                    question.picture = NSBitmapImageRep(cgImage: picture.image).representation(using: .jpeg, properties: [.compressionFactor: 0.7])
+                } catch { question.noPicture = error as? PictureError }
                 try check(request)
             }
             // Whatever ends a grant while the card is up takes its offer too, and the card with it.
@@ -830,7 +928,9 @@ public final class Hands {
                 listen()
                 consent.waits(session: session ?? "", isOutside: isOutside)
             }
+            askingFor.append(request ?? "")
             let answer = await approve(question)
+            if let index = askingFor.firstIndex(of: request ?? "") { askingFor.remove(at: index) }
             var yes = answer == .yes
             if answer == .forTask, let offer { yes = await grant(offer, for: request) }
             if answer == .forTask, offer != nil { onForTask(yes) }
@@ -851,7 +951,7 @@ public final class Hands {
     }
 
     /// Why the running request may not look at that app.
-    func offLimits(_ app: AppContext) -> String? { Gate.offLimits(app) ?? (isOutside ? Gate.startsAutomation(app) : nil) }
+    func offLimits(_ app: AppContext, for request: String? = nil) -> String? { Gate.offLimits(app) ?? (isOutside(request) ? Gate.startsAutomation(app) : nil) }
 
     /// What is opened, looked up as the executor will, since it may not be running yet.
     private func openedContext(_ what: String) -> AppContext {
@@ -929,7 +1029,7 @@ public final class Hands {
         let pid = app.processIdentifier
         switch step {
         case .press(let id):
-            let item = try find(id, in: app)
+            let item = try find(id, in: app, for: request)
             return press(item.node, item.snapshot)
         case .click(let point):
             // What is pressed is what was judged: the control under the point, not the point.
@@ -944,7 +1044,7 @@ public final class Hands {
         case .type(let text, let id, let replacing):
             let app = AXNode.application(pid: app.processIdentifier)
             let node: AXNode
-            if let id { node = try find(id, in: app.pid).node } else if let focused = app.focused { node = focused } else { throw .noFocus }
+            if let id { node = try find(id, in: app.pid, for: request).node } else if let focused = app.focused { node = focused } else { throw .noFocus }
             guard node.isText || node.isSecure || id == nil else { throw .notAField }
             guard let snapshot = ElementReader.snapshot(node) else { throw .gone }
             let target = Self.target(node, isBlind: isBlind)
@@ -978,7 +1078,7 @@ public final class Hands {
             }
         case .scroll(let id, let down, let right):
             var frame: CGRect?
-            if let id { frame = try find(id, in: app).node.frame } else {
+            if let id { frame = try find(id, in: app, for: request).node.frame } else {
                 let node = AXNode.application(pid: app.processIdentifier)
                 frame = node.windows.first?.frame
             }
@@ -1054,12 +1154,12 @@ public final class Hands {
         return false
     }
 
-    private func find(_ id: String, in app: NSRunningApplication) throws(HandsError) -> ScreenReader.Known {
-        try find(id, in: app.processIdentifier)
+    private func find(_ id: String, in app: NSRunningApplication, for request: String?) throws(HandsError) -> ScreenReader.Known {
+        try find(id, in: app.processIdentifier, for: request)
     }
 
-    private func find(_ id: String, in pid: pid_t) throws(HandsError) -> ScreenReader.Known {
-        guard let item = reader.element(id), item.node.pid == pid else { throw .unknown(id) }
+    private func find(_ id: String, in pid: pid_t, for request: String?) throws(HandsError) -> ScreenReader.Known {
+        guard let item = reader(for: request).element(id), item.node.pid == pid else { throw .unknown(id) }
         if ElementCheck.changed(item.snapshot, ElementReader.snapshot(item.node)) != nil { throw .gone }
         return item
     }
@@ -1157,15 +1257,10 @@ public final class Hands {
         let context = AppContext(name: what, bundleID: nil)
         let pass = Pass()
         if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", doubt: doubt, pass: pass, for: request) { return refusal }
+        await takeTurn(for: request)
+        defer { turns.give() }
         executor.targetApp = nil
-        // A visible open would bring what is worked in out of sight onto the person's screen.
-        var found = shownByOpening(what)
-        if case .app(let path) = executor.resolveOpen(what.trimmingCharacters(in: .whitespacesAndNewlines)), let id = Bundle(url: URL(filePath: path))?.bundleIdentifier {
-            found = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: isHiddenApp) ?? found
-        }
-        if let found, isHiddenApp(found) {
-            return .failed("that app is being worked in out of sight, or was until just now. Only the person brings it into view. Tell them.")
-        }
+        if let why = refusedShowing(what) { return .failed(why) }
         // An app that is off limits stays so under any name.
         // Unless it is the very app that they allowed to be opened.
         if let app = app(named: what), let why = offLimits(app, for: request), pass.item == nil || identify(app) != opened(what) {
@@ -1180,17 +1275,37 @@ public final class Hands {
         // Nothing may come between this and the step.
         try check(request)
         guard spend(pass, in: nil, context) else { return .failed(Self.accessGone) }
+        // What comes forward now does so for this, and not for a step out of sight.
+        if show { hidden.opened = .now }
         return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
+    }
+
+    /// A visible open would bring what is worked in out of sight onto the person's screen. Why it is not made.
+    func refusedShowing(_ what: String) -> String? {
+        var found = shownByOpening(what)
+        // A link opens in the app that handles it, which would show that one.
+        let name = what.trimmingCharacters(in: .whitespacesAndNewlines)
+        var opening: URL?
+        if let link = try? OpenTarget.linkURL(name) { opening = handler(link) }
+        else if case .app(let path) = executor.resolveOpen(name) { opening = URL(filePath: path) }
+        if let id = opening.flatMap({ Bundle(url: $0)?.bundleIdentifier }) {
+            if beside.values.contains(where: { $0.bundleID == id }) { return "that app is taken by another task." }
+            found = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: isHiddenApp) ?? found
+        }
+        if let url = appURL(name), let id = Bundle(url: url)?.bundleIdentifier, beside.values.contains(where: { $0.bundleID == id }) {
+            return "that app is taken by another task."
+        }
+        if let found, isHiddenApp(found) {
+            return "that app is being worked in out of sight, or was until just now. Only the person brings it into view. Tell them."
+        }
+        return nil
     }
 
     // MARK: Out of sight
 
-    private func isHiddenApp(_ app: NSRunningApplication) -> Bool {
-        hidden.pid == app.processIdentifier || hidden.ended[app.processIdentifier] != nil
-    }
-
     /// Before each step: true if the app is on the hidden display and all there is as it has to be. Throws once that has ended.
-    func stillAway(_ app: NSRunningApplication) throws(HandsError) -> Bool {
+    func stillAway(_ app: NSRunningApplication, for request: String? = nil) throws(HandsError) -> Bool {
+        let hidden = display(for: request)
         let pid = app.processIdentifier
         let was = hidden.pid == pid
         if was { hidden.sweep() }
@@ -1203,33 +1318,38 @@ public final class Hands {
         let says = "open \(what) out of sight"
         if let refusal = try await permit(.open(what), nil, AppContext(name: what, bundleID: nil), says: says, doubt: doubt, consents: false, for: request) { return refusal }
         let name = what.trimmingCharacters(in: .whitespacesAndNewlines)
-        var url: URL?
-        if let fixture = hidden.fixture, name == "SkymacFixture" {
-            url = fixture
-        } else if case .app(let path) = executor.resolveOpen(name) {
-            url = URL(filePath: path)
-        }
-        guard let url, let id = Bundle(url: url)?.bundleIdentifier else { return .failed("that is not an app on this Mac that can be worked in out of sight.") }
+        guard let url = appURL(name), let id = Bundle(url: url)?.bundleIdentifier else { return .failed("that is not an app on this Mac that can be worked in out of sight.") }
         let title = url.deletingPathExtension().lastPathComponent
         let context = AppContext(name: title, bundleID: id)
-        if let why = offLimits(context) {
+        if let why = offLimits(context, for: request) {
             refuse(.open(what), context, why, for: request)
             return .failed("not allowed: \(why).")
         }
+        guard let task = task(request) else { throw .over }
+        if isBeside(request), let own = task.bundleID, own != id { return .failed("this task works in one app, and that is another.") }
+        guard !isTaken(id, except: request) else { return .failed("that app is taken by another task.") }
+        // Reserved from here, so that no other task starts it meanwhile.
+        let had = task.bundleID
+        (task.bundleID, task.appName) = (id, title)
+        let display = display(for: request)
+        prepare(display, for: request)
         var note = StepNote(kind: .open, name: nil, app: title)
         note.isOutOfSight = true
         onStep(request ?? "", note, false)
         defer { onStep(request ?? "", note, true) }
         try check(request)
         do {
-            _ = try await hidden.start(name: title, app: url, bundleID: id) { [weak self] in (try? self?.check(request)) != nil }
+            task.pid = try await display.start(name: title, app: url, bundleID: id) { [weak self] in (try? self?.check(request)) != nil }
+            // One that a task of this request had before is this one's now.
+            if let pid = task.pid { gone[pid] = nil }
         } catch {
+            task.bundleID = had
             try check(request)
             let why = (error as? HiddenRefusal)?.why ?? error.localizedDescription
             log.write(app: title, step: says, verdict: "failed", detail: why)
             return .failed("\(why). It was not opened in sight instead, and do not do that unless the person asks for it.")
         }
-        log.write(app: title, step: says, verdict: "done", detail: "hidden display")
+        log.write(app: title, step: says, verdict: "done", detail: display.isNeverShown ? "never shown" : "hidden display")
         return .done(says)
     }
 
@@ -1250,6 +1370,139 @@ public final class Hands {
         case .app(let path): URL(filePath: path).deletingPathExtension().lastPathComponent
         case .folder(let path): URL(filePath: path).lastPathComponent
         case .link, nil: "something"
+        }
+    }
+
+    // MARK: An app that is never shown
+
+    /// macOS keeps its windows off the screen, also new ones and sheets. So New, Open and Settings are judged like any step. These are not done.
+    nonisolated static let showsIt = "that would minimise or resize its window, hide or show apps, or open the Help menu. It is not done out of sight."
+    nonisolated static let needsScreen = "its window is never on a screen, so there is no clicking by place, scrolling or dragging. Use the list of controls: press, or type into a field."
+    nonisolated static let leavesByLink = "that opens a link in another app, which would come forward. It is not done out of sight. Tell the person the address instead."
+    nonisolated static let opensAMenu = "that would open a menu, which is not done out of sight. Use the command's keyboard shortcut, or a control in the window."
+
+    nonisolated static func showsIt(keys: [String]) -> Bool {
+        let parsed = keys.map(Keys.parseCombo)
+        guard !parsed.contains(nil) else { return true }
+        let pressed = Set(parsed.compactMap(\.self).flatMap(\.self).map { $0.hasPrefix("right") && $0 != "right" ? String($0.dropFirst(5)) : $0 })
+        if pressed.contains("fn") || pressed.contains("help") { return true }
+        guard pressed.contains("cmd") else { return false }
+        return !pressed.isDisjoint(with: ["m", "h"]) || pressed.contains("control") && pressed.contains("f") || pressed.contains("shift") && pressed.contains("/")
+    }
+
+    /// A menu item, by the selector that AppKit names it after, its shortcut and its English name. `modifiers`: 2 is Option,
+    /// 4 is Control, and 8 means no Command.
+    nonisolated static func showsIt(subrole: String, identifier: String, title: String, shortcut: String?, modifiers: Int, app: String) -> Bool {
+        if ["AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"].contains(subrole) { return true }
+        let selectors = ["performMiniaturize:", "miniaturizeAll:", "performZoom:", "zoomAll:", "toggleFullScreen:", "hide:", "hideOtherApplications:", "unhideAllApplications:", "arrangeInFront:", "showHelp:"]
+        if selectors.contains(identifier) { return true }
+        if modifiers & 8 == 0, let key = shortcut?.lowercased(), key == "m" || key == "h" || key == "f" && modifiers & 4 != 0 { return true }
+        let names = ["minimize", "minimise", "minimize all", "zoom", "zoom all", "enter full screen", "exit full screen", "show all", "hide others", "hide \(app.lowercased())", "bring all to front"]
+        return names.contains(title.lowercased())
+    }
+
+    /// Another app opens it. A link stays only if its kind is known to, and other controls carry addresses of many kinds.
+    nonisolated static func isOutward(_ url: URL?, isLink: Bool = false) -> Bool {
+        guard let scheme = url?.scheme?.lowercased() else { return false }
+        if isLink { return !["file", "x-dictionary", "help"].contains(scheme) }
+        return ["http", "https", "mailto", "tel", "facetime", "facetime-audio", "sms", "imessage", "shortcuts"].contains(scheme)
+    }
+
+    /// What is asked of a control, and of each thing around it.
+    struct Part {
+        var role = ""
+        var subrole = ""
+        var url: URL?
+        var identifier = ""
+        var title = ""
+        var shortcut: String?
+        var modifiers = 0
+        var isInHelpMenu = false
+    }
+
+    /// Why this step is not taken in an app that is never shown. `chain`: the control that it goes to, then what is around it.
+    nonisolated static func refusedUnseen(_ step: Step, on chain: [Part], app: String) -> String? {
+        // Nil for a press.
+        var keys: Set<String>?
+        switch step {
+        case .press: break
+        case .keys(let pressed):
+            if showsIt(keys: pressed) { return showsIt }
+            keys = Set(pressed.compactMap(Keys.parseCombo).flatMap(\.self))
+        // Without a field it goes to what has the cursor, and a space or a new line presses what is no field.
+        case .type(let text, nil, _) where !AXNode.textRoles.contains(chain.first?.role ?? ""):
+            keys = Set((text.contains(" ") ? ["space"] : []) + (text.contains(where: \.isNewline) ? ["return"] : []))
+        default: return nil
+        }
+        guard let node = chain.first else { return nil }
+        let presses = keys.map { !$0.isDisjoint(with: ["return", "space"]) } ?? true
+        let arrows = keys.map { !$0.isDisjoint(with: ["up", "down"]) } ?? false
+        // Nothing measured says that the menu of such a control stays off the screen. In a combo box, keys other than arrows write.
+        let hasMenu = chain.contains { ["AXPopUpButton", "AXMenuButton", "AXColorWell"].contains($0.role) && (presses || arrows) }
+            || chain.contains { $0.role == "AXComboBox" && (keys == nil || arrows) }
+        if hasMenu { return opensAMenu }
+        guard presses else { return nil }
+        // A text in a link is pressed as the link is.
+        if chain.contains(where: { isOutward($0.url, isLink: $0.role == "AXLink") }) { return leavesByLink }
+        if node.role == "AXMenuBarItem" { return opensAMenu }
+        if showsIt(subrole: node.subrole, identifier: node.identifier, title: node.title, shortcut: node.shortcut, modifiers: node.modifiers, app: app) { return showsIt }
+        return node.role == "AXMenuItem" && node.isInHelpMenu ? showsIt : nil
+    }
+
+    private static func refusedUnseen(_ step: Step, _ spot: Spot?, app: String) -> String? {
+        var chain: [Part] = []
+        if case .control(let node, _) = spot {
+            var next: AXNode? = node
+            for _ in 0..<12 {
+                guard let here = next, !["AXWebArea", "AXWindow", "AXApplication", "AXMenuBar"].contains(here.role) else { break }
+                var part = Part(role: here.role, url: here.attr(kAXURLAttribute) as? URL)
+                if chain.isEmpty {
+                    (part.subrole, part.identifier, part.title) = (here.subrole, here.identifier, here.title)
+                    (part.shortcut, part.modifiers) = (here.string("AXMenuItemCmdChar"), here.attr("AXMenuItemCmdModifiers") as? Int ?? 0)
+                    part.isInHelpMenu = part.role == "AXMenuItem" && isInHelpMenu(here)
+                }
+                chain.append(part)
+                next = here.parent
+            }
+        }
+        return refusedUnseen(step, on: chain, app: app)
+    }
+
+    /// The last menu of the bar, if it is the app's Help menu.
+    private static func isInHelpMenu(_ item: AXNode) -> Bool {
+        var next = item.parent
+        for _ in 0..<12 {
+            guard let here = next else { return false }
+            if here.role == "AXMenuBarItem" {
+                guard let last = here.parent?.children.last, CFEqual(last.element, here.element) else { return false }
+                return here.title == "Help" || here.children.contains { $0.children.contains { $0.identifier == "showHelp:" } }
+            }
+            next = here.parent
+        }
+        return false
+    }
+
+    // MARK: The clipboard
+
+    /// It is one for all, and macOS does not say who put something there. So a task beside the others never uses it: it could read what the
+    /// person copied, or take its place.
+    nonisolated static let clipboardIsTheirs = "the clipboard is the person's, who works beside this task. Read the text with look, and type it."
+
+    /// Whether this step copies, cuts or pastes, by its keys, or by the shortcut, the name or what macOS calls the item that is pressed.
+    private static func usesClipboard(_ step: Step, _ spot: Spot?) -> Bool {
+        if case .keys(let keys) = step { return usesClipboard(keys: keys) }
+        guard case .control(let node, _) = spot, ["AXMenuItem", "AXButton"].contains(node.role) else { return false }
+        return usesClipboard(shortcut: node.string("AXMenuItemCmdChar"), names: [node.title, node.string("AXDescription") ?? "", node.string("AXIdentifier") ?? ""])
+    }
+
+    nonisolated static func usesClipboard(keys: [String]) -> Bool {
+        let pressed = keys.compactMap(Keys.parseCombo).flatMap(\.self)
+        return pressed.contains { $0.hasSuffix("cmd") } && !Set(pressed).isDisjoint(with: ["c", "x", "v"])
+    }
+
+    nonisolated static func usesClipboard(shortcut: String?, names: [String]) -> Bool {
+        ["c", "x", "v"].contains(shortcut?.lowercased()) || names.contains { name in
+            ["copy", "cut", "paste"].contains(String(name.lowercased().prefix(while: \.isLetter)))
         }
     }
 
@@ -1291,11 +1544,16 @@ public enum HandsError: LocalizedError, Equatable {
 /// What acts for `HiddenDisplay`. Only that calls it, and only for the app that it started itself,
 /// or for another app's window that macOS put where nobody can see it.
 private final class MacSystem: MacScreens, HiddenSystem {
-    func open(_ app: URL) async throws -> pid_t {
+    func open(_ app: URL) async throws -> pid_t { try await open(app, []) }
+
+    /// With this argument an app does not reopen the person's windows, and what macOS saved of them stays.
+    func openUnseen(_ app: URL) async throws -> pid_t { try await open(app, ["-ApplePersistenceIgnoreState", "YES"]) }
+
+    private func open(_ app: URL, _ arguments: [String]) async throws -> pid_t {
         let how = NSWorkspace.OpenConfiguration()
         (how.activates, how.hides, how.addsToRecentItems) = (false, true, false)
         // Without a document TextEdit begins with its Open panel. This makes it an empty one, for this start alone.
-        how.arguments = ["-NSShowAppCentricOpenPanelInsteadOfUntitledFile", "NO"]
+        how.arguments = ["-NSShowAppCentricOpenPanelInsteadOfUntitledFile", "NO"] + arguments
         return try await NSWorkspace.shared.openApplication(at: app, configuration: how).processIdentifier
     }
 

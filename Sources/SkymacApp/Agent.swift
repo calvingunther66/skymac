@@ -20,6 +20,12 @@ final class Agent {
     private let server: MCPServer
     private var socket: SocketServer?
     let brain: any Brain
+    /// A brain for a task beside the others.
+    let makeBrain: @MainActor () -> any Brain
+    /// The tasks beside the request. See `Tasks.swift`.
+    let side = SideTasks()
+    /// One of them began or ended. For the island and the Now page. It only reports.
+    var onTask: (SideTask) -> Void = { _ in }
     private let dismiss: @MainActor () -> Void
     let voice: any Speaker
     /// What Claude says and asks on the way.
@@ -87,7 +93,7 @@ final class Agent {
     /// the folder and the path of the socket. A test brings a voice and ears that make and hear no sound.
     init(
         name: String = "mcp", folder: URL = Agent.support, ask: @escaping Hands.Approver = ApprovalCard.ask,
-        dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @MainActor (URL, String) -> any Brain = Agent.claude,
+        dismiss: @escaping @MainActor () -> Void = ApprovalCard.dismiss, brain: @escaping @MainActor (URL, String) -> any Brain = Agent.claude,
         voice: any Speaker = Voice(), ears: Conversation.Ears = .microphone, journal: Journal? = nil, models: ModelHub? = nil,
         apple: AppleModel? = nil, defaults: UserDefaults = .standard,
         consent: @escaping Hands.Consenter = Agent.noCard, prove: @escaping @MainActor (Consent.Request) async -> Bool = { _ in false }
@@ -98,11 +104,18 @@ final class Agent {
         let notes = RequestNotes(journal)
         self.notes = notes
         let log = ActionLog(folder.appending(path: "actions.log"))
+        let side = side
         let approve: Hands.Approver = { [voice, questions, notes] question in
+            // While tasks run beside, cards come one at a time. What a card waits for is counted from when it is shown.
+            guard await questions.turn(for: question.task) else { return false }
             questions.open += 1
             defer { questions.open -= 1 }
             var question = question
-            question.who = question.model ?? questions.who
+            // A task beside has its own entry, and its own name on the card.
+            let task = side[question.task]
+            let notes = task?.notes ?? notes
+            question.who = question.model ?? task.map { $0.isOutside ? Agent.outsideName : "Claude" } ?? questions.who
+            if let task { question.from = "Task \(task.number), \(question.app)" } else if questions.hasTasks { question.from = "Task 1, \(question.app)" }
             voice.say(question.isPrivate ? "I need your OK in \(question.app)." : "I need your OK to \(question.what).")
             let card = notes.asking(question, isSecond: questions.open > 1)
             let answer = await ask(question)
@@ -111,6 +124,8 @@ final class Agent {
             return answer
         }
         hands = Hands(log: log, approve: approve)
+        questions.hands = hands
+        hands.isQueued = { [questions] in questions.isQueued($0) }
         hands.onForTask = { [questions, notes] yes in
             if let card = questions.forTask { notes.answered(card, yes) }
             questions.forTask = nil
@@ -136,9 +151,12 @@ final class Agent {
         hands.onWithdraw = dismiss
         hands.isAskingElse = { [questions] in questions.open > 0 }
         hands.hidden.isAllowed = { defaults.bool(forKey: HiddenDisplay.key) }
-        hands.hidden.onGivenUp = { why in
+        hands.hidden.defaults = defaults
+        hands.hidden.onGivenUp = { [weak hands] why in
             defaults.set(false, forKey: HiddenDisplay.key)
             defaults.set(why, forKey: HiddenDisplay.offBecauseKey)
+            defaults.set(false, forKey: HiddenDisplay.uncheckedKey)
+            hands?.endTasks(why: "working out of sight was switched off")
         }
         hands.hidden.noteURL = folder.appending(path: "hidden.json")
         hands.hidden.bringHomeAfterCrash()
@@ -149,6 +167,7 @@ final class Agent {
         server = MCPServer(host: tools)
         let path = folder.appending(path: "\(name).sock").path
         self.brain = brain(folder, path)
+        makeBrain = { brain(folder, path) }
         place = self.brain.place
         self.dismiss = dismiss
         let server = server
@@ -172,10 +191,14 @@ final class Agent {
         }
         hands.onStep = { [weak self] in
             if !$2, self?.outside?.id == $0 { self?.outside?.steps += 1 }
-            notes.step($0, $1, isOver: $2)
+            if !$2 { side[$0]?.steps += 1 }
+            (side[$0]?.notes ?? notes).step($0, $1, isOver: $2)
             self?.onIsland(.step(id: $0, $1, isOver: $2))
         }
-        hands.onRefusal = { notes.refused($0, $1, app: $2, why: $3) }
+        hands.onRefusal = { (side[$0]?.notes ?? notes).refused($0, $1, app: $2, why: $3) }
+        hands.tasksAtOnce = { Hands.tasks(chosen: defaults.integer(forKey: Hands.tasksKey)) }
+        hands.onTaskEnd = { [weak self] in self?.taskEnded($0, why: $1) }
+        tools.onTask = { [weak self] in self?.taskTool($0, $1, for: $2) ?? ToolReply("skymac is closing", isError: true) }
         notes.session = { [brain = self.brain] in brain.latestSession.flatMap(UUID.init(uuidString:)) }
         memory.onSkill = { notes.skill($0) }
         notes.isApp = { [apps = quick.apps] name in
@@ -236,7 +259,7 @@ final class Agent {
     func reads(_ request: String) -> QuickRequest? {
         guard let rule = QuickRules.read(request, apps: quick.apps.all) else { return nil }
         // While something runs, stop means Stop.
-        if rule == .stop, current != nil { return rule }
+        if rule == .stop, current != nil || !side.running.isEmpty { return rule }
         // Claude asked them something just now, or they are showing it something. Then even "open Notes" is for Claude.
         if teacher.lesson != nil || asked.map({ $0.timeIntervalSinceNow > -Self.answerTime }) == true { return nil }
         return rule
@@ -276,7 +299,11 @@ final class Agent {
     func bringHere() { hands.hidden.bringHere() }
 
     /// They turned that switch off.
-    func stopWorkingOutOfSight() { hands.hidden.switchedOff() }
+    func stopWorkingOutOfSight() {
+        for task in side.running { task.ending = .stopped }
+        hands.hidden.switchedOff()
+        hands.endTasks(why: "working out of sight was switched off")
+    }
 
     /// They turned to skymac, and will soon ask for something.
     func listenUp() { quick.apps.refresh() }
@@ -364,7 +391,7 @@ final class Agent {
     }
 
     /// For Claude's next request, so that "write a list in it" makes sense after "open Notes".
-    private func note(_ what: String) { meanwhile = meanwhile.suffix(4) + [(what, .now)] }
+    func note(_ what: String) { meanwhile = meanwhile.suffix(4) + [(what, .now)] }
 
     /// For a check from a script, which waits for the answer.
     func answer(_ request: String, onTool: @escaping @MainActor (String) -> Void = { _ in }) async throws -> String {
@@ -393,10 +420,12 @@ final class Agent {
         defer { endTalkLater() }
         let news = meanwhile.filter { $0.when.timeIntervalSinceNow > -600 }.map(\.what)
         brain.isForOutside = false
+        let sent = Date.now
         let answer = try await brain.run(Self.situation(teacher.lesson, news) + request, id: id, continuing: recent, skills: memory.skills.all(), onTool: onTool)
         // An old request must not bring its conversation back.
         if let session = answer.session, !answer.isError, hands.request == id { self.session = (session, .now) }
-        if !answer.isError, hands.request == id { meanwhile = [] }
+        // What happened while it ran, such as a task that ended, is still news.
+        if !answer.isError, hands.request == id { meanwhile.removeAll { $0.when <= sent } }
         return answer
     }
 
@@ -422,6 +451,7 @@ final class Agent {
         if teacher.lesson != nil { return ask("I’m done showing you. Make it a skill.") }
         // What they show must be theirs alone.
         giveUpWaiting()
+        hands.endTasks(why: "the person is showing skymac something") { $0 }
         if let id = outside?.id {
             halt()
             onIsland(.ended(id: id, .stopped, speech: nil))
@@ -441,7 +471,7 @@ final class Agent {
     func stop() {
         // Stop ends what was allowed, also with nothing at work.
         hands.endConsent(.stopped)
-        guard current != nil || outsideWaits != nil else { return voice.quiet() }
+        guard current != nil || outsideWaits != nil || !side.running.isEmpty else { return voice.quiet() }
         hands.stop()
         voice.say("Stopped.")
     }
@@ -453,6 +483,8 @@ final class Agent {
         talkOver?.cancel()
         keeping?.cancel()
         hands.endConsent(.quit)
+        for task in side.running { task.ending = .quit }
+        hands.endTasks(why: "skymac quit")
         halt(.quit)
         closeOutside()
         notes.flush()
@@ -464,7 +496,8 @@ final class Agent {
     func end() {
         hands.end()
         conversation.stop()
-        dismiss()
+        // The card of a task beside is not this request's to take away.
+        if !hands.isAskingBeside { dismiss() }
         pointer.hide()
     }
 
@@ -483,7 +516,8 @@ final class Agent {
     }
 }
 
-/// Counts the questions that wait for an answer: a second one is refused at once, while the first stays.
+/// Counts the questions that are with the person. A second one is refused at once, while the first stays. While tasks run
+/// beside, it waits for its turn instead.
 @MainActor
 final class Questions {
     /// Who wants to do what is asked about.
@@ -492,4 +526,28 @@ final class Questions {
     /// The journal's card that waits to hear what became of Allow for This Task. Only one card offers it at a time.
     var forTask: Int?
     var onChange: (Bool) -> Void = { _ in }
+
+    weak var hands: Hands?
+    var hasTasks: Bool { hands?.tasksBeside.isEmpty == false }
+    private var waiting: [(ticket: Int, task: String?)] = []
+    private var tickets = 0
+
+    func isQueued(_ task: String) -> Bool { waiting.contains { $0.task == task } }
+
+    /// Returns once no card is up and those asked before have had theirs. False if the one who asks is over by then:
+    /// its question is never shown. `task`: the id of a task beside, or nil for the request.
+    func turn(for task: String?) async -> Bool {
+        guard let hands, !waiting.isEmpty || open > 0 && hasTasks else { return true }
+        let request = hands.request
+        func holds() -> Bool { !Task.isCancelled && !hands.isStopped && (task.map { hands.isBeside($0) } ?? (hands.request == request)) }
+        tickets += 1
+        let ticket = tickets
+        waiting.append((ticket, task))
+        defer { waiting.removeAll { $0.ticket == ticket } }
+        while open > 0 || waiting.first?.ticket != ticket {
+            guard holds() else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return holds()
+    }
 }

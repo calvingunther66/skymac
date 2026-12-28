@@ -24,6 +24,8 @@ struct NowPage: View {
     var letGoOn: () -> Void = {}
     var bringHere: () -> Void = {}
     var endAccess: () -> Void = {}
+    var endTask: (String) -> Void = { _ in }
+    var bringTaskHere: (String) -> Void = { _ in }
 
     var body: some View {
         PageScroll("Now") {
@@ -39,6 +41,18 @@ struct NowPage: View {
                     Text(verbatim: access).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)
                     Button("End", action: endAccess).accessibilityLabel("End extra access")
+                }
+            }
+            if !state.beside.isEmpty {
+                PageSection(title: "Tasks out of sight") {
+                    ForEach(state.beside.prefix(Island.mostBeside)) { task in
+                        HStack(spacing: 10) {
+                            Text(verbatim: task.line).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 12)
+                            if task.isAway { Button("Bring it here") { bringTaskHere(task.id) }.accessibilityLabel("Bring task \(task.number) here") }
+                            Button("End") { endTask(task.id) }.accessibilityLabel("End task \(task.number)")
+                        }
+                    }
                 }
             }
             if isHeld {

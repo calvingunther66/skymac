@@ -27,6 +27,14 @@ struct Island: Equatable {
 
         func minutes(at now: Date) -> Int { max(Int((until.timeIntervalSince(now) / 60).rounded(.up)), 1) }
 
+        /// For the pill, which also has End: the minutes must not be what is cut off.
+        func brief(at now: Date) -> String {
+            let first = apps.first ?? ""
+            let room = apps.count > 1 ? 9 : 13
+            let name = first.count > room + 2 ? first.prefix(room - 1) + "…" : first
+            return "Extra access: \(name)\(apps.count > 1 ? " +\(apps.count - 1)" : ""), \(minutes(at: now)) min"
+        }
+
         func line(at now: Date) -> String {
             var names = apps.count > 3 ? apps.prefix(2).joined(separator: ", ") + " and \(apps.count - 2) more" : apps.joined(separator: ", ")
             // The pill has one line, and the minutes must not be what is cut off.
@@ -34,6 +42,22 @@ struct Island: Equatable {
             return "Extra access: \(names), \(minutes(at: now)) min"
         }
     }
+
+    /// A task beside the request, out of sight: its app and step, never its words.
+    struct Beside: Equatable, Identifiable {
+        let id: String
+        let number: Int
+        var app: String?
+        var step: StepNote?
+        /// Its app is on the hidden display, so it can be brought here.
+        var isAway = false
+        fileprivate var stepEnds: Date?
+
+        var line: String { "Task \(number): " + (step.map(Island.line) ?? app.map { "\($0), thinking." } ?? "Thinking.") }
+    }
+
+    /// The most lines of tasks.
+    static let mostBeside = 4
 
     /// `needsYou` is never drawn: the approval card is the question.
     enum Mood: CaseIterable { case listening, thinking, remembering, acting, needsYou, watching, speaking, done, stopped, failed }
@@ -43,8 +67,8 @@ struct Island: Equatable {
     enum Ending: Equatable { case done(isSilent: Bool, says: String? = nil), stopped, failed(Failure) }
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, other }
     /// What Stop and Finish act on.
-    enum Target: Equatable { case microphone, lesson, request(String) }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess }
+    enum Target: Equatable { case microphone, lesson, request(String), tasks }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, endTask(String) }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -62,6 +86,8 @@ struct Island: Equatable {
         case away(String?), bring
         /// What is open beyond the gate, or nil once that is over. And its End, pressed.
         case access(Access?), endAccess
+        /// A task beside began, or ended. And its End, pressed.
+        case beside(id: String, number: Int, app: String?), besideEnded(String), endTask(String)
     }
 
     /// Seconds. The hold bridges the short wait between two steps.
@@ -91,9 +117,11 @@ struct Island: Equatable {
     private var isRecording = false
     private var lesson: Teacher.Lesson?
     private(set) var away: String?
+    private(set) var beside: [Beside] = []
     private(set) var access: Access?
     /// As of the last event, and when its minutes change next.
     private(set) var accessLine: String?
+    private(set) var accessBrief: String?
     private var accessTick: Date?
 
     /// Stays until the peek is over.
@@ -122,7 +150,7 @@ struct Island: Equatable {
     // MARK: Facts
 
     mutating func take(_ event: Event, at now: Date) -> [Effect] {
-        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps)
+        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id))
         // First what is due, so that nothing old comes back after it was hidden.
         var effects = expire(now)
         let wasOpen = isOpen
@@ -144,6 +172,13 @@ struct Island: Equatable {
             self.tool = tool
             if tool != nil { opened = nil }
         case .step(let id, let note, let isOver):
+            if let index = beside.firstIndex(where: { $0.id == id }) {
+                beside[index].step = note
+                beside[index].stepEnds = isOver ? now + Self.stepHold : nil
+                beside[index].app = note.app
+                if isOver, note.isOutOfSight { beside[index].isAway = true }
+                break
+            }
             guard isRunning, id == request?.id else { break }
             (step, stepEnds) = (note, isOver ? now + Self.stepHold : nil)
             opened = isOver && note.kind == .open ? note.app : nil
@@ -180,6 +215,10 @@ struct Island: Equatable {
         case .bring: if canBring, mayPress(now) { effects.append(.bring) }
         case .access(let access): self.access = access
         case .endAccess: if access != nil, mayPress(now) { effects.append(.endAccess) }
+        case .beside(let id, let number, let app):
+            beside = (beside.filter { $0.id != id } + [Beside(id: id, number: number, app: app)]).sorted { $0.number < $1.number }
+        case .besideEnded(let id): beside.removeAll { $0.id == id }
+        case .endTask(let id): if beside.contains(where: { $0.id == id }), mayPress(now) { effects.append(.endTask(id)) }
         case .finish:
             guard target == .lesson, mayPress(now) else { break }
             // It was open for a while, or never: what they did until now belonged to the task.
@@ -188,11 +227,11 @@ struct Island: Equatable {
         }
         if isOpen, !wasOpen { effects += turn(now) }
         if let access, now >= access.until { self.access = nil }
-        accessLine = access?.line(at: now)
+        (accessLine, accessBrief) = (access?.line(at: now), access?.brief(at: now))
         accessTick = access.map { $0.until - Double($0.minutes(at: now) - 1) * 60 }
         // After a card or a full-screen app it comes back as a pill.
         if shape == .none { (isInside, isOpen, isPinned, opensAt, closesAt) = (false, false, false, nil, nil) }
-        if target != before.target || away != before.away || access?.apps != before.apps || isOpen && !before.isOpen { buttonsSince = now }
+        if target != before.target || away != before.away || access?.apps != before.apps || beside.map(\.id) != before.beside || isOpen && !before.isOpen { buttonsSince = now }
         return effects
     }
 
@@ -208,6 +247,7 @@ struct Island: Equatable {
     private mutating func expire(_ now: Date) -> [Effect] {
         var effects: [Effect] = []
         if let stepEnds, now >= stepEnds { (step, self.stepEnds) = (nil, nil) }
+        for index in beside.indices where beside[index].stepEnds.map({ now >= $0 }) == true { (beside[index].step, beside[index].stepEnds) = (nil, nil) }
         if let opensAt, now >= opensAt {
             (isOpen, self.opensAt) = (true, nil)
             effects += turn(now)
@@ -253,7 +293,16 @@ struct Island: Equatable {
         if speech == nil, ending != nil, endingMood != .done { return endingMood }
         if lesson != nil { return .watching }
         if let speech { return speech.hasBegun ? .speaking : .thinking }
-        return endingMood
+        return endingMood ?? besideMood
+    }
+
+    private var besideMood: Mood? { beside.isEmpty ? nil : beside.contains { $0.step != nil } ? .acting : .thinking }
+    /// Nothing else goes on than the tasks beside.
+    var isOnlyBeside: Bool { !beside.isEmpty && !isAsking && !isListening && !isRunning && speech == nil && ending == nil && lesson == nil }
+    /// For the pill, which has room for one line.
+    var besideLine: String? {
+        guard let first = beside.first else { return nil }
+        return beside.count > 1 ? "\(beside.count) tasks out of sight" : "Task \(first.number) out of sight\(first.app.map { " in \(Self.cut($0, 20))" } ?? "")"
     }
 
     private var endingMood: Mood? {
@@ -279,7 +328,7 @@ struct Island: Equatable {
     var wake: Date? {
         guard isOn, !isAsking, !isIdle else { return nil }
         let ends = [speech?.deadline, peekEnds]
-        return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt, accessTick]).compactMap(\.self).min()
+        return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt, accessTick] + beside.map(\.stepEnds)).compactMap(\.self).min()
     }
 
     // MARK: Words
@@ -320,13 +369,17 @@ struct Island: Equatable {
     var canBring: Bool { away != nil && mood != nil && mood != .needsYou }
     var awayLine: String? { away.map { "Working out of sight in \(Self.cut($0))" } }
     var target: Target? {
-        guard canStop else { return nil }
-        return isListening ? .microphone : canFinish ? .lesson : request.map { .request($0.id) }
+        let tasks: Target? = beside.isEmpty ? nil : .tasks
+        // Stop also ends the tasks while the last request's end is still shown.
+        guard canStop else { return tasks }
+        return isListening ? .microphone : canFinish ? .lesson : request.map { .request($0.id) } ?? tasks
     }
     var isWatchingInVain: Bool { mood == .watching && !isRecording }
 
     var line: String? {
-        switch mood {
+        // Each task has its own.
+        if isOnlyBeside { return nil }
+        return switch mood {
         case .listening: tool == .listen ? "For Claude’s question. The microphone is open." : "The microphone is open."
         case .thinking where !isRunning: "Getting ready to speak."
         case .thinking, .remembering: toolLine
@@ -356,7 +409,7 @@ struct Island: Equatable {
         }
     }
 
-    private static func line(_ step: StepNote) -> String {
+    fileprivate static func line(_ step: StepNote) -> String {
         let (app, name) = (cut(step.app), step.name.map { "“\(cut($0))”" })
         return switch step.kind {
         case .press, .click: "Pressing \(name ?? "something") in \(app)."

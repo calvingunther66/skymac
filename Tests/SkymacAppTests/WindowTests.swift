@@ -214,7 +214,36 @@ struct WindowPictureTests {
             .init(what: .ended, app: "Shortcuts", kind: "use", ending: "button"),
         ]
 
+        func tasks(_ count: Int) -> AnyView {
+            var closed = Island()
+            for number in 0..<count { _ = closed.take(.beside(id: "\(number)", number: number + 2, app: number % 2 == 0 ? "Calculator" : "TextEdit"), at: noon) }
+            _ = closed.take(.step(id: "0", .init(kind: .press, name: "Equals", app: "Calculator"), isOver: false), at: noon)
+            var alone = closed
+            _ = alone.take(.clicked, at: noon)
+            var during = closed
+            _ = during.take(.began(id: "one", text: "Add up the receipts and write them down in a letter", place: "Claude"), at: noon)
+            _ = during.take(.clicked, at: noon)
+            return AnyView(VStack(spacing: 24) {
+                IslandView(island: closed).frame(width: IslandView.said.width, height: IslandView.said.height)
+                IslandView(island: alone).frame(width: IslandView.openWidth).fixedSize(horizontal: false, vertical: true)
+                IslandView(island: during).frame(width: IslandView.openWidth).fixedSize(horizontal: false, vertical: true)
+            })
+        }
+        var two = Island()
+        _ = two.take(.beside(id: "a", number: 2, app: "Calculator"), at: noon)
+        _ = two.take(.beside(id: "b", number: 3, app: "TextEdit"), at: noon)
+        var opening = StepNote(kind: .open, name: nil, app: "Calculator")
+        opening.isOutOfSight = true
+        _ = two.take(.step(id: "a", opening, isOver: true), at: noon)
+        var fromTask = shownThere
+        fromTask.from = "Task 2, TextEdit"
+
         let pages: [(String, AnyView)] = [
+            ("island-tasks-1", tasks(1)),
+            ("island-tasks-2", tasks(2)),
+            ("island-tasks-4", tasks(4)),
+            ("now-tasks", AnyView(NowPage(state: NowState(two), history: HistoryLine(recording: .off, bytes: 0)))),
+            ("card-task", AnyView(CardView(question: fromTask) { _ in })),
             ("island-access", AnyView(VStack(spacing: 24) {
                 IslandView(island: open).frame(width: IslandView.said.width, height: IslandView.said.height)
                 IslandView(island: openWide).frame(width: IslandView.openWidth, height: 110)

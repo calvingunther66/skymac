@@ -69,7 +69,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
             "claude code model installed let claude look in the history what it may use tools let claude look in the history let it ask for more extra access consent let claude code and the command line use skymac other programs outside terminal mcp copy"
         case .models: "apple's model apple intelligence offline without internet this mac your own model add python connect compare choose plan agree remove key claude"
         case .safety:
-            "what asks first what is never done closed unless you allow it consent password manager system settings the card ask approve approval password gate experimental let skymac work in small apps out of sight hidden display calculator textedit"
+            "what asks first what is never done closed unless you allow it consent password manager system settings the card ask approve approval password gate experimental let skymac work in apps out of sight hidden display calculator textedit dictionary preview also try apps that skymac has not checked tasks at once parallel several"
         case .permissions: "microphone accessibility screen recording input monitoring allow grant permission"
         case .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced:
             SettingsCatalog.rows.filter { $0.tab == recorderTab }.map { ($0.label + " " + $0.words).lowercased() }.joined(separator: " ")
@@ -111,7 +111,9 @@ enum SettingsSearch {
         (Hit(page: .safety, id: "safety.never", label: "What is never done"), "password"),
         (Hit(page: .safety, id: "safety.closed", label: "Closed unless you allow it"), "extra access consent password manager system settings shortcuts"),
         (Hit(page: .safety, id: "safety.card", label: "The card"), "approve approval gate"),
-        (Hit(page: .safety, id: "safety.outOfSight", label: "Let skymac work in small apps out of sight"), "experimental hidden display calculator textedit"),
+        (Hit(page: .safety, id: "safety.outOfSight", label: "Let skymac work in apps out of sight"), "experimental hidden display calculator textedit dictionary preview"),
+        (Hit(page: .safety, id: "safety.unchecked", label: "Also try apps that skymac has not checked"), "experimental out of sight unchecked unknown"),
+        (Hit(page: .safety, id: "safety.tasks", label: "Tasks at once"), "parallel several same time hidden display experimental out of sight"),
     ]
 
     /// The rows with every word of `query`, in the order of the pages. None for an empty one.

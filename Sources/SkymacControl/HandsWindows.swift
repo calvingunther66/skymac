@@ -71,15 +71,17 @@ extension Hands {
     }
 
     /// Makes a window behind the main one of its app, which stays where it is among the apps. Nil once it has the focus,
-    /// and otherwise why nothing is typed. Never while the person is typing or uses that app, and never out of sight.
+    /// and otherwise why nothing is typed. Never while the person is typing or uses that app, and never on a hidden display. In an
+    /// app that is never shown it is not in anyone's way: its windows stay off the screen.
     func bringForward(_ pane: Pane, in app: NSRunningApplication, away: Bool, for request: String?) async throws(HandsError) -> String? {
         let no = "the window is behind another one"
-        if away { return "\(no), and no window is changed out of sight. Nothing was typed." }
-        if try await waitForPerson(in: app, for: request) != nil { return "\(no), and the person is using that app. Nothing was typed. Wait a little." }
+        let unseen = away && isNeverShown(app.processIdentifier)
+        if away, !unseen { return "\(no), and no window is changed out of sight. Nothing was typed." }
+        if !unseen, try await waitForPerson(in: app, for: request) != nil { return "\(no), and the person is using that app. Nothing was typed. Wait a little." }
         try check(request)
         // Nothing waits between this and the change.
-        if isInUse(app) || isTyping() { return "\(no), and the person is typing. Nothing was typed. Wait a little." }
-        makeMain(pane)
+        if !unseen, isInUse(app) || isTyping() { return "\(no), and the person is typing. Nothing was typed. Wait a little." }
+        if unseen { raise(pane) } else { makeMain(pane) }
         for _ in 0..<25 {
             if hasFocus(pane, in: app) { return nil }
             try await pause(0.02, for: request)

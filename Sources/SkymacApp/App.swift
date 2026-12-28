@@ -132,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandPanel(
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
             stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() },
-            endAccess: { [weak self] in self?.agent?.hands.endConsent() })
+            endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) })
         island?.send(.on(IslandPanel.isWanted))
         window = MainWindow(
             WindowServices(
@@ -155,7 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stopWorkingOutOfSight: { [weak self] in self?.agent?.stopWorkingOutOfSight() },
                 endAccess: { [weak self] in self?.agent?.hands.endConsent() },
                 asksForMore: { [weak self] in self?.agent?.mayAskForMore ?? true },
-                setAsksForMore: { [weak self] in self?.agent?.setMayAskForMore($0) }))
+                setAsksForMore: { [weak self] in self?.agent?.setMayAskForMore($0) },
+                endTask: { [weak self] in self?.agent?.endTask($0) }, bringTaskHere: { [weak self] in self?.agent?.bringTaskHere($0) }))
         if let wanted { window?.open(wanted) }
         // At launch, and then once a day.
         Task { [journal = journal] in
@@ -166,9 +167,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         agent?.onIsland = { [weak self] in self?.island?.send($0) }
         agent?.onChange = { [weak self] in
-            self?.statusMenu?.show(request: self?.agent?.current, place: self?.agent?.place ?? "Claude", lesson: self?.agent?.teacher.lesson)
+            self?.showMenu()
             self?.island?.send(.lesson(self?.agent?.teacher.lesson))
         }
+        agent?.onTask = { [weak self] _ in self?.showMenu() }
         agent?.conversation.panel = Conversation.Panel(
             show: { [weak self] in self?.present($0, settings: nil, takesKeys: false) }, close: { [weak self] in if self?.model === $0 { self?.dismiss() } },
             isTaken: { [weak self] in self?.model.map { $0.question == nil } ?? false })
@@ -215,6 +217,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         urls.forEach(RecorderHost.shared.open)
     }
 
+    private func showMenu() {
+        statusMenu?.show(request: agent?.current, place: agent?.place ?? "Claude", lesson: agent?.teacher.lesson, tasks: agent?.side.running.count ?? 0)
+    }
+
     private func showRecording() { island?.send(.recording(RecorderHost.shared.isRecording && !RecorderHost.shared.isInterrupted)) }
 
     /// Stop on the island ends what it shows.
@@ -222,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch target {
         case .microphone: finish()
         case .lesson: agent?.stopWatching()
-        case .request: agent?.stop()
+        case .request, .tasks: agent?.stop()
         }
     }
 
@@ -259,10 +265,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// `open -g Skymac.app --args --quiet`, for the start after an update: nothing comes up over what the person does.
+    private static var startsQuietly: Bool { CommandLine.arguments.contains("--quiet") }
+
     /// Opened by a person, and not to run a shortcut, at login or after a crash. It shows its window and never listens by itself:
     /// that takes the shortcut or Talk in the menu.
     func applicationOpenUntitledFile(_: NSApplication) -> Bool {
-        guard !launchedAtLogin, !RecorderHost.isStartAfterCrash else { return true }
+        guard !launchedAtLogin, !RecorderHost.isStartAfterCrash, !Self.startsQuietly else { return true }
         // The first time, say what is needed before macOS asks for it. Without Accessibility nothing can be done.
         if UserDefaults.standard.bool(forKey: "sawPermissions"), Permission.accessibility.isGranted {
             open(.now)

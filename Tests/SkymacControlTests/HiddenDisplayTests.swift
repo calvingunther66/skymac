@@ -34,12 +34,18 @@ final class PretendScreens: HiddenSystem {
     var isStuck = false
     var frontmost: pid_t?
     var personTurned = false
+    /// How long ago that click was.
+    var turned = 0.0
+    var turnedAgo: Double { personTurned ? turned : .infinity }
     var others: [Window] = []
     var pointer = CGPoint(x: 10, y: 10)
     var then: (@MainActor (HiddenEvent) -> Void)?
     var onOpen: () -> Void = {}
+    var onUnhide: () -> Void = {}
 
-    func screens() -> [HiddenScreen] { isDisplayHeld ? real + [Self.hidden] : real }
+    /// Where the hidden one is. macOS moves it when another one comes or goes.
+    var away = hidden
+    func screens() -> [HiddenScreen] { isDisplayHeld ? real + [away] : real }
     func isHiddenDisplayThere() -> Bool { isThere }
     func startDisplay() async throws -> CGDirectDisplayID {
         if let refuses { throw HiddenRefusal(why: refuses) }
@@ -52,7 +58,9 @@ final class PretendScreens: HiddenSystem {
     var entrusted: pid_t?
     var mains: [pid_t] = []
     func entrust(_ pid: pid_t) { entrusted = pid }
-    func giveMain(_ pid: pid_t) { if !isAppHidden { mains.append(pid) } }
+    /// An app that is never shown gets one while it is hidden.
+    var mainsHidden: [pid_t] = []
+    func giveMain(_ pid: pid_t) { if isAppHidden { mainsHidden.append(pid) } else { mains.append(pid) } }
     func leaveDisplay() {
         done.append("display left")
         isDisplayHeld = false
@@ -74,6 +82,13 @@ final class PretendScreens: HiddenSystem {
     func strays(on area: CGRect, except _: pid_t) -> [HiddenWindow] { others.filter { area.contains($0.frame.origin) }.map { HiddenWindow(handle: $0, frame: $0.frame) } }
     func watch(_ then: @escaping @MainActor (HiddenEvent) -> Void) { self.then = then }
     func watchWindows(of _: pid_t) {}
+    /// What would hear that the app was unhidden or came forward, also with nothing at work.
+    var showing: [pid_t: @MainActor () -> Void] = [:]
+    func watchShowing(_ pid: pid_t, _ then: @escaping @MainActor () -> Void) { showing[pid] = then }
+    func openUnseen(_ url: URL) async throws -> pid_t {
+        done.append("unseen")
+        return try await open(url)
+    }
     func unwatch() { then = nil }
     func wait(_: Double) async {}
     func pause(_: Double) {}
@@ -87,11 +102,12 @@ final class PretendScreens: HiddenSystem {
     func setHidden(_: pid_t, _ isHidden: Bool) {
         done.append(isHidden ? "hide" : "unhide")
         isAppHidden = isHidden
+        if !isHidden { onUnhide() }
     }
     func move(_ window: HiddenWindow, to point: CGPoint) {
         let moved = window.handle as! Window
         if !isStuck { moved.frame.origin = point }
-        done.append("\(others.contains { $0 === moved } ? "other " : "")\(Self.hidden.bounds.contains(point) ? "move away" : "move home")")
+        done.append("\(others.contains { $0 === moved } ? "other " : "")\(away.bounds.contains(point) ? "move away" : "move home")")
     }
     func bringForward(_: pid_t) { done.append("forward") }
     func warp(to point: CGPoint) {
@@ -164,6 +180,24 @@ final class PretendScreens: HiddenSystem {
         #expect(!mac.done.contains("unhide") && mac.isAppHidden && !mac.isDisplayHeld)
     }
 
+    /// Another task ended, so macOS moved this display just as the app was shown.
+    @Test func whenItsDisplayMovesWhileItStartsItIsHiddenAndPlacedOnceMore() async throws {
+        let moved = PretendScreens.hidden.bounds.offsetBy(dx: 0, dy: 900)
+        mac.onUnhide = { [mac] in
+            if mac.away.bounds != moved { mac.away = HiddenScreen(id: 9, bounds: moved) }
+        }
+        try await start()
+        #expect(mac.done.filter { $0 != "hide" } == ["display", "open", "move away", "unhide", "move away", "unhide"] && mac.done.contains("hide"))
+        #expect(hidden.work?.bounds == moved && moved.contains(mac.appWindows[0].frame.origin) && gaveUp.isEmpty)
+    }
+
+    /// It is not the display that moved, so it is not tried again.
+    @Test func aWindowThatLeavesByItselfIsHiddenAndRefused() async {
+        mac.onUnhide = { [mac] in mac.appWindows[0].frame = PretendScreens.first }
+        #expect(await refusal()?.contains("did not stay") == true)
+        #expect(mac.done.filter { $0 == "unhide" }.count == 1 && mac.isAppHidden)
+    }
+
     /// The helper knows whom to hide before anything of it shows, and it has a main window once it does.
     @Test func theHelperKnowsTheAppAndItGetsAMainWindow() async throws {
         mac.onOpen = { [mac] in #expect(mac.entrusted == nil) }
@@ -202,7 +236,7 @@ final class PretendScreens: HiddenSystem {
         hidden.isAllowed = { false }
         #expect(await refusal()?.contains("switched off") == true)
         hidden.isAllowed = { true }
-        #expect(await refusal("com.apple.mail")?.contains("only Calculator and TextEdit") == true)
+        #expect(await refusal("com.apple.mail")?.contains("has not checked") == true)
         // The test app counts only for a test that names it.
         #expect(await refusal(HiddenDisplay.fixtureID) != nil)
         mac.pressure = 2

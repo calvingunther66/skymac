@@ -56,7 +56,7 @@ extension Hands {
             return nil
         }
         try check(request)
-        return found.map { reader.know($0, $1) }
+        return found.map { reader(for: request).know($0, $1) }
     }
 
     static func only(_ name: String, _ kind: QuickRequest.Kind?, in reading: Reading) -> String? {

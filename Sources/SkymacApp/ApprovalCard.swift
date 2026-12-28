@@ -92,6 +92,7 @@ struct CardView: View {
             HStack(alignment: .top, spacing: 14) {
                 SkyCursor(state: .waiting, cell: 3).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
+                    if let from = question.from { Text(verbatim: from).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary.opacity(0.7)) }
                     Text("Let \(question.who) \(question.what)?").font(.system(size: 17, weight: .semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     Text(Self.place(question))
@@ -138,7 +139,19 @@ struct CardView: View {
     static let forTask = "Allow for This Task"
 
     static func place(_ question: Question) -> String {
-        "In \(question.app)\(question.isOutOfSight ? ", on the hidden display" : ""). skymac asks because \(question.why)."
+        "In \(question.app)\(question.isNeverShown ? ", out of sight" : question.isOutOfSight ? ", on the hidden display" : ""). skymac asks because \(question.why)."
+    }
+
+    /// Why, for an app that is never shown. A password field that may be there is something to know before a yes.
+    static func noPicture(_ question: Question) -> String {
+        let why: String? =
+            switch question.isNeverShown ? question.noPicture : nil {
+            case .neverOnScreen: "it has never been on a screen"
+            case .mayShowPassword: "a password field may be showing"
+            case .needsPermission: "skymac has no Screen Recording permission"
+            case .noWindow, nil: nil
+            }
+        return "There is no picture of its window\(why.map { ", since \($0)" } ?? "")."
     }
 
     /// As large as it is, or small enough for the card.
@@ -154,10 +167,11 @@ struct CardView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Its window as it is now, with secrets covered.").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
                 Image(nsImage: picture).resizable().frame(width: size.width, height: size.height)
-                    .accessibilityLabel("Picture of the window on the hidden display")
+                    .accessibilityLabel(question.isNeverShown ? "Picture of the window that is out of sight" : "Picture of the window on the hidden display")
             }
         } else {
-            Text("There is no picture of its window.").font(.system(size: 13))
+            Text(Self.noPicture(question))
+                .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

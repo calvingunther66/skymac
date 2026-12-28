@@ -13,8 +13,10 @@ final class MacTools: ToolHost {
     private var pictures: [pid_t: CGRect] = [:]
     /// The owner's own models, which are shown what Claude is shown, to compare.
     var models: Models?
-    /// Calls run one after another, even from two chats.
-    private var last: Task<Void, Never>?
+    /// The foreground's calls run one after another, even from two chats or a replaced request. Each task beside has its own line.
+    private var last: [String: Task<Void, Never>] = [:]
+    /// `task` and `tasks`: the tool, what it was given and the request. See `Tasks.swift`.
+    var onTask: (String, [String: Any], String) -> ToolReply = { _, _, _ in ToolReply("There are no tasks here.", isError: true) }
     /// A tool of the request that runs begins, and nil when it has ended. It only reports.
     var onCall: (String, Island.Tool?) -> Void = { _, _ in }
 
@@ -24,21 +26,31 @@ final class MacTools: ToolHost {
     private static let own: Set<String> = ["recall", "learn", "skill", "say", "listen"]
 
     func hidden(for request: String?) -> Set<String> {
-        let isOutside = hands.isOutside && request == hands.request
+        // A task beside the others gets nothing of the person's either.
+        let isOutside = hands.isBeside(request) || hands.isOutside && request == hands.request
         return (isOutside ? Self.own : []).union(hands.mayAskConsent(isOutside) ? [] : ["consent"])
+    }
+
+    /// Only skymac's own Claude in the person's foreground request starts tasks, and only while they may work out of sight.
+    func extra(for request: String?) -> [[String: Any]] {
+        request != nil && request == hands.request && !hands.isOutside && hands.hidden.isAllowed() ? MCPServer.taskTools : []
     }
 
     /// Only for the request that is running now. An old one gets nothing done and sees nothing.
     func call(_ tool: String, _ arguments: [String: Any], for request: String?) async -> ToolReply {
-        let before = last
+        let line = hands.isBeside(request) ? request ?? "" : ""
+        let before = last[line]
         let (stream, done) = AsyncStream<Void>.makeStream()
-        last = Task { for await _ in stream {} }
+        last[line] = Task { for await _ in stream {} }
         defer { done.finish() }
         await before?.value
         do {
             // It may have been replaced while it waited for its turn.
             try hands.check(request)
-            if hands.isOutside, Self.own.contains(tool) { return ToolReply("Not done: that is not for a request from outside skymac.", isError: true) }
+            if hands.isBeside(request), Self.own.union(["task", "tasks"]).contains(tool) {
+                return ToolReply("Not done: that is not for a task beside the others.", isError: true)
+            }
+            if hands.isOutside(request), Self.own.union(["task", "tasks"]).contains(tool) { return ToolReply("Not done: that is not for a request from outside skymac.", isError: true) }
             onCall(request ?? "", Island.Tool(tool, arguments))
             defer { onCall(request ?? "", nil) }
             switch tool {
@@ -48,6 +60,7 @@ final class MacTools: ToolHost {
                 return reply
             case "act": return await act(arguments, for: request)
             case "consent": return await consent(arguments, for: request)
+            case "task", "tasks": return onTask(tool, arguments, request ?? "")
             case "say", "listen":
                 let reply = tool == "say" ? await conversation?.say(arguments) : await conversation?.listen(arguments, for: request)
                 // What was heard is only for the request that asked.
@@ -57,6 +70,9 @@ final class MacTools: ToolHost {
             }
         } catch { return ToolReply("Not done: \(error.localizedDescription)", isError: true) }
     }
+
+    /// That task has ended, and its line with it.
+    func forget(_ task: String) { last[task] = nil }
 
     // MARK: consent
 
@@ -88,12 +104,12 @@ final class MacTools: ToolHost {
 
     private func look(_ arguments: [String: Any], for request: String?) async -> ToolReply {
         let name = arguments["app"] as? String
-        guard let app = hands.app(named: name) else {
+        guard let app = name == nil && hands.isBeside(request) ? hands.hiddenApp(for: request) : hands.app(named: name) else {
             return ToolReply("\(name ?? "That app") is not running. Open it with act. \(running)", isError: true)
         }
         let wantsPicture = arguments["picture"] as? Bool == true
         var reply = await show(app, limit: arguments["limit"] as? Int ?? 150, for: request, reads: !wantsPicture)
-        if name == nil { reply.text += "\n" + running }
+        if name == nil, !hands.isBeside(request) { reply.text += "\n" + running }
         if !reply.isError, wantsPicture {
             do {
                 let picture = try await hands.picture(of: app, for: request)
@@ -110,7 +126,7 @@ final class MacTools: ToolHost {
         do {
             var reading = try await hands.look(at: app, limit: limit, for: request)
             // Not what the person opened for Claude: the owner's models get none of it.
-            if !isOver(request), !hands.isOutside, Gate.offLimits(AppContext(name: name, bundleID: app.bundleIdentifier)) == nil { models?.saw(reading, app: name, hands) }
+            if !isOver(request), !hands.isOutside(request), !hands.isBeside(request), Gate.offLimits(AppContext(name: name, bundleID: app.bundleIdentifier)) == nil { models?.saw(reading, app: name, hands) }
             if reads { reading = await hands.readUnnamed(in: reading, of: app, for: request) }
             let titles = await hands.windowTitles(of: app).map { "“\($0)”" }.joined(separator: ", ")
             var text = "\(name)\(app.isActive ? " (in front)" : ""). Windows: \(titles.isEmpty ? "none on this desktop" : titles).\n"
@@ -135,7 +151,7 @@ final class MacTools: ToolHost {
         }
         // What is in front has nothing to do with a batch that opens its own app.
         let opensFirst = arguments["app"] == nil && raw[0]["open"] != nil
-        var app = opensFirst ? nil : hands.app(named: arguments["app"] as? String)
+        var app = opensFirst ? nil : arguments["app"] == nil && hands.isBeside(request) ? hands.hiddenApp(for: request) : hands.app(named: arguments["app"] as? String)
         var report: [String] = []
         var failed = false
         steps: for (index, item) in raw.enumerated() {
@@ -149,7 +165,7 @@ final class MacTools: ToolHost {
                 failed = true
                 break steps
             }
-            if !isOver(request), !hands.isOutside { models?.claude(step) }
+            if !isOver(request), !hands.isOutside(request), !hands.isBeside(request) { models?.claude(step) }
             var wasSo = false
             if let expected, let app, item["open"] == nil { wasSo = (try? await hands.isAlready(expected, in: app, for: request)) == true }
             switch await hands.run(step, in: app, for: request) {
@@ -160,7 +176,7 @@ final class MacTools: ToolHost {
                 break steps
             }
             if case .open(let what, _) = step { app = await opened(what, for: request) }
-            if case .openHidden = step { app = hands.hiddenApp }
+            if case .openHidden = step { app = hands.hiddenApp(for: request) }
             if let expected, let missing = await missing(expected, in: app, for: request) {
                 report[index] += ". The step was made, but its result was not seen: \(missing)"
                 failed = true

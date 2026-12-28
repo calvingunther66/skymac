@@ -227,7 +227,7 @@ final class DisplayLiveTests {
             await done(.press(id: try await id("button \"Ask\"", running)), running, request)
             try await see("Close it", running)
             let picture = try await hands.picture(of: running, for: request)
-            #expect(!picture.jpeg.isEmpty && hands.hidden.work?.bounds.intersects(picture.frame) == true)
+            #expect(!picture.jpeg.isEmpty && hands.hidden.work?.bounds?.intersects(picture.frame) == true)
             await done(.press(id: try await id("button \"Close it\"", running)), running, request)
         }
     }

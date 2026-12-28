@@ -128,7 +128,8 @@ struct WindowReader {
             if !visit.isRoot, onTop.contains(where: { CFEqual($0.node.element, node.element) }) { continue }
             let about = Attributes(node, Attributes.basic)
             note(about.error)
-            let (role, subrole, frame) = (about.string(kAXRoleAttribute), about.string(kAXSubroleAttribute), about.frame)
+            let (role, frame) = (about.string(kAXRoleAttribute), about.frame)
+            let subrole = ScreenReader.subrole(of: node, role: role, says: about.string(kAXSubroleAttribute))
             if let main, CFEqual(node.element, main.element) { (result.window, result.title) = (frame ?? .zero, about.string(kAXTitleAttribute)) }
             let hasSize = frame.map { $0.width > 1 && $0.height > 1 } ?? false
             let layer = ElementContext.layer(role: role, subrole: subrole)
@@ -177,7 +178,8 @@ struct WindowReader {
                 note(more.error)
                 let value = String(more.string(kAXValueAttribute).prefix(longest))
                 let isUnnamed = [title, label, placeholder, help].allSatisfy(\.isEmpty)
-                if !isUnnamed || !id.isEmpty || !value.isEmpty
+                // An empty field without a name is still one to type into.
+                if !isUnnamed || !id.isEmpty || !value.isEmpty || AXNode.textRoles.contains(role)
                     || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: visit.ancestor)
                 {
                     // A search field may take Return without a question.
@@ -259,7 +261,7 @@ struct WindowReader {
     private static func onTop(_ root: AXNode, _ windows: [AXNode], inFront: Bool, until end: ContinuousClock.Instant) -> [(node: AXNode, layer: String)] {
         var found: [(node: AXNode, layer: String)] = []
         func add(_ node: AXNode) {
-            guard ContinuousClock.now < end, let layer = ElementContext.layer(role: node.role, subrole: node.subrole), let frame = node.frame, frame.width > 1, frame.height > 1,
+            guard ContinuousClock.now < end, let layer = ElementContext.layer(role: node.role, subrole: ScreenReader.subrole(of: node)), let frame = node.frame, frame.width > 1, frame.height > 1,
                 !found.contains(where: { CFEqual($0.node.element, node.element) })
             else { return }
             found.append((node, layer))

@@ -8,6 +8,8 @@ protocol Brain: AnyObject {
     var place: String { get }
     /// The next run is for a program outside skymac: it gets nothing of the person's.
     var isForOutside: Bool { get set }
+    /// It runs one task beside the others: nothing of the person's, and nothing to go on with.
+    var isTask: Bool { get set }
     /// The latest run's conversation, as soon as it is known.
     var latestSession: String? { get set }
     /// `id` has to come with every tool call. Throws if it was stopped before an answer.
@@ -20,6 +22,7 @@ protocol Brain: AnyObject {
 
 extension Brain {
     var isForOutside: Bool { get { false } set {} }
+    var isTask: Bool { get { false } set {} }
     var latestSession: String? { get { nil } set {} }
 }
 

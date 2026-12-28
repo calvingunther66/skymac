@@ -28,7 +28,8 @@ extension Hands {
 
     private func asking(_ why: String, _ wishes: [Consent.Wish], for request: String?) async throws(HandsError) -> StepResult {
         try check(request)
-        guard let session, mayAskConsent(isOutside) else { return .failed("asking for more is not offered here. Do not try another way.") }
+        // What is allowed belongs to the foreground request alone.
+        guard request == self.request, let session, mayAskConsent(isOutside) else { return .failed("asking for more is not offered here. Do not try another way.") }
         let why = why.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !why.isEmpty, why.count <= 200, Self.shows(why) else { return .failed("why must be one short sentence.") }
         guard (1...Consent.mostItems).contains(wishes.count) else { return .failed("ask for 1 to \(Consent.mostItems) items.") }
@@ -144,7 +145,8 @@ extension Hands {
         _ action: Action, _ target: ActionTarget?, _ app: AppContext, kinds: Set<Gate.Risk>, drawn: String?, running: NSRunningApplication?, spot: Spot?, for request: String?
     ) -> TaskOffer? {
         if case .open = action { return nil }
-        guard let session, (try? check(request)) != nil, mayAskConsent(isOutside), !consent.isWaiting, !isAskingConsent,
+        // A task beside gets no grants.
+        guard request == self.request, let session, (try? check(request)) != nil, mayAskConsent(isOutside), !consent.isWaiting, !isAskingConsent,
             !kinds.isEmpty, kinds.isDisjoint(with: Gate.Risk.never), Gate.canBeUsed(app),
             let running, let identity = identify(running), identity.bundleID == app.bundleID,
             // In a closed app an exact step must not grow into the use of all of it.
@@ -153,7 +155,7 @@ extension Hands {
         let item = Consent.Item(kind: .use, app: identity, may: kinds.subtracting([.unclear]))
         let window = windowTitle(of: running, at: spot)
         let access = Consent.Access(items: allowed(for: request) + [item], app: identity, window: window)
-        guard Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: drawn, outside: isOutside, access: access).verdict == .allow
+        guard Gate.decide(action, on: target, in: app, knowsHistory: task(request)?.knowsHistory ?? knowsHistory, drawn: drawn, outside: isOutside, access: access).verdict == .allow
         else { return nil }
         let until = now().addingTimeInterval(Consent.lasts)
         let does = Gate.Risk.allCases.filter(item.may.contains).map(\.does).joined(separator: " or ")
@@ -206,7 +208,7 @@ extension Hands {
 
     /// The items for the running request. Nothing without one, or for another session or another one who asks.
     func allowed(for request: String?) -> [Consent.Item] {
-        guard let session, (try? check(request)) != nil else { return [] }
+        guard request == self.request, let session, (try? check(request)) != nil else { return [] }
         return consent.items(session: session, isOutside: isOutside, now: now())
     }
 
@@ -261,8 +263,9 @@ extension Hands {
 
     /// Why the running request may not look at that app. A grant for it, for the app as it is signed now, lifts that.
     func offLimits(_ app: NSRunningApplication, for request: String?) -> String? {
+        if let why = taken(app, for: request) { return why }
         let context = Self.context(app)
-        guard let why = offLimits(context) else { return nil }
+        guard let why = offLimits(context, for: request) else { return nil }
         guard Gate.neverOpened(context) == nil else { return why }
         if access(to: app, opening: nil, for: request)?.sees == true { return nil }
         return offers(context, for: request) ? "\(why). \(Self.offer.dropLast())" : why
@@ -270,7 +273,7 @@ extension Hands {
 
     /// Whether to say that the person could allow it.
     func offers(_ app: AppContext, for request: String?) -> Bool {
-        session != nil && (try? check(request)) != nil && mayAskConsent(isOutside) && Gate.isClosed(app, outside: isOutside)
+        request == self.request && session != nil && (try? check(request)) != nil && mayAskConsent(isOutside) && Gate.isClosed(app, outside: isOutside)
     }
 
     // MARK: Ending
@@ -348,7 +351,12 @@ extension Hands {
             (everywhere, Notification.Name("com.apple.screenIsLocked")), (everywhere, Notification.Name("com.apple.screensaver.didstart")),
         ]
         ends = names.map { center, name in
-            (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.endConsent(.locked) } })
+            (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.endConsent(.locked)
+                    self?.lockedOut()
+                }
+            })
         }
     }
 }

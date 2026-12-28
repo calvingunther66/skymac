@@ -106,6 +106,8 @@ struct NowState: Equatable {
     var away: String?
     /// "Extra access: Shortcuts, 24 min", as long as it lasts.
     var access: String?
+    /// The tasks beside the request.
+    var beside: [Island.Beside] = []
 
     init(cursor: SkyState = .idle, sentence: String = "Nothing is running.", canStop: Bool = false, away: String? = nil) {
         (self.cursor, self.sentence, self.canStop, self.away) = (cursor, sentence, canStop, away)
@@ -116,10 +118,19 @@ struct NowState: Equatable {
         let access = island.access.flatMap { $0.until > now ? $0.line(at: now) : nil }
         let who = island.place == QuickWork.place ? "skymac" : island.place == Agent.outsidePlace ? "Claude Code" : "Claude"
         let sentence: String
+        let count = island.beside.count
+        let tasks = count == 1 ? "1 task is working out of sight." : "\(count) tasks are working out of sight."
+        if island.isOnlyBeside {
+            self.init(cursor: island.cursor, sentence: tasks, canStop: true)
+            (self.access, beside) = (access, island.beside)
+            return
+        }
         switch island.mood {
         case nil, .done, .stopped, .failed:
+            // The request's end can still be shown while its tasks run on.
             self.init()
-            self.access = access
+            if count > 0 { (cursor, self.sentence) = (island.beside.contains { $0.step != nil } ? .acting : .thinking, tasks) }
+            (self.access, beside, canStop) = (access, island.beside, count > 0)
             return
         case .listening: sentence = "The microphone is open."
         case .thinking: sentence = "\(who) is thinking."
@@ -131,8 +142,8 @@ struct NowState: Equatable {
         }
         // A card and the microphone say more.
         let away = [.needsYou, .listening].contains(island.mood) ? nil : island.awayLine.map { $0 + "." }
-        self.init(cursor: island.cursor, sentence: away ?? sentence, canStop: island.canStop, away: island.away)
-        self.access = access
+        self.init(cursor: island.cursor, sentence: away ?? sentence, canStop: island.canStop || !island.beside.isEmpty, away: island.away)
+        (self.access, beside) = (access, island.beside)
     }
 }
 
