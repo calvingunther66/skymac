@@ -31,8 +31,15 @@ Mac stay refused. What is refused out of sight ([hidden-display.md](hidden-displ
 allowed here counts there.
 
 A program that runs in a terminal can ask a question that typing answers, and a window's title need not say what runs
-there. So in a terminal what you allowed counts only while no Claude runs in any terminal on this Mac. It also does not count
-while `ssh`, `sudo`, `docker` or the like runs in one, or while what runs cannot be told. Then each step asks as always.
+there. So in a terminal what you allowed counts only while it is sure that no Claude can get what is typed:
+
+- No Claude runs in any terminal on this Mac, nor `ssh`, `sudo`, `docker` or the like, which hide what they run. Or
+- the window is one of macOS's Terminal, it is the one that gets the keys, a shell alone waits for input in it, and none of
+  the above runs in it, also not in the background. A window with `tmux` or `screen` does not count as such.
+
+Otherwise, or while what runs cannot be told, each step asks as always. For the second, skymac asks Terminal which terminal a window
+shows. macOS asks you once whether skymac may control Terminal, right after you first allow something in it while a Claude runs in a
+terminal. Without that only the first holds. skymac asks Terminal for nothing else.
 
 In System Settings every change is a step of its own. In Privacy & Security, and in panes that skymac does not know by name
 (also Bluetooth and Focus, which are names in both places), only exact steps are taken. The pane names are English. Running a shortcut or a script is always a step of its own.

@@ -25,7 +25,7 @@ import Testing
         _ action: Action, _ target: ActionTarget?, _ app: Consent.App, _ items: [Consent.Item], outside: Bool = false, window: String? = nil,
         as now: Consent.App? = nil, history: Bool = false
     ) -> Verdict {
-        Gate.judge(action, on: target, in: context(app), knowsHistory: history, outside: outside, access: Consent.Access(items: items, app: now ?? app, window: window, terminalsAreClear: true))
+        Gate.judge(action, on: target, in: context(app), knowsHistory: history, outside: outside, access: Consent.Access(items: items, app: now ?? app, window: window, terminalIsClear: true))
     }
 
     private func asks(_ verdict: Verdict) -> Bool { if case .ask = verdict { true } else { false } }

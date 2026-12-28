@@ -29,6 +29,7 @@ import Testing
     private var signer = "apple"
     private var title: String? = "General"
     private var isClear = true
+    private var terminalAsks = 0
 
     init() {
         var ask: Hands.Approver = { _ in false }
@@ -56,7 +57,8 @@ import Testing
         }
         hands.opened = { name in Self.apps[name] == nil ? nil : Self.app(name) }
         hands.titleOfWindow = { [weak self] _ in self?.title }
-        hands.terminalsAreClear = { [weak self] in self?.isClear ?? false }
+        hands.terminalIsClear = { [weak self] _, _ in self?.isClear ?? false }
+        hands.askForTerminal = { [weak self] in self?.terminalAsks += 1 }
         hands.watchEnds(workspace, everywhere)
     }
 
@@ -356,6 +358,34 @@ import Testing
         #expect(cards.isEmpty)
         hands.isAskingElse = { false }
         #expect(await ask([wish(.use)], id).contains("Use Passwords"))
+    }
+
+    @Test func macOSIsAskedAboutTerminalOnlyOnceSomethingInItWasAllowed() async throws {
+        _ = await ask([wish(.press, "Mail", "Delete")], hands.begin(session: "a"))
+        #expect(terminalAsks == 0)
+        ticks = []
+        _ = await ask([wish(.type, "Terminal", "ls")], hands.begin(session: "b"))
+        #expect(terminalAsks == 0)
+        ticks = nil
+        _ = await ask([wish(.type, "Terminal", "ls")], hands.begin(session: "c"))
+        #expect(terminalAsks == 1)
+    }
+
+    /// In one window, a shell alone has to wait for what is typed.
+    @Test func aWindowIsClearOnlyWithAShellInFrontAndNothingDoubtfulBehind() {
+        let login = Terminals.Program(name: "login", words: nil)
+        let front = Terminals.Program(name: "zsh", words: ["/bin/zsh", "-zsh"], isInFront: true)
+        let behind = Terminals.Program(name: "zsh", words: ["/bin/zsh", "-zsh"])
+        func program(_ name: String, _ words: [String]? = nil, isInFront: Bool = true) -> Terminals.Program {
+            Terminals.Program(name: name, words: words ?? ["/usr/bin/" + name, name], isInFront: isInFront)
+        }
+        #expect(Terminals.isClear([login, front]) && Terminals.isClear([login, front, program("caffeinate", isInFront: false)]))
+        #expect(!Terminals.isClear([]) && !Terminals.isClear([login, behind]))
+        for name in ["2.1.0", "tmux", "screen", "script", "expect", "vim", "python3", "ssh", "sudo"] { #expect(!Terminals.isClear([login, behind, program(name)]), "\(name)") }
+        // Claude, stopped with Control-Z, or as what a script runs.
+        #expect(!Terminals.isClear([login, front, program("node", ["/x/node", "/x/claude-code/cli.js"], isInFront: false)]))
+        #expect(!Terminals.isClear([front, program("ssh", isInFront: false)]))
+        #expect(!Terminals.isClear([Terminals.Program(name: "zsh", words: nil, isInFront: true)]))
     }
 
     @Test func nothingIsSureOfATerminalWithClaudeOrWhatHidesIt() {

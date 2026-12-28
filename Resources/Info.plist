@@ -32,7 +32,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>skymac asks the browser for the address of the page in front, so that you can find the page again in your history and keep private sites out of it. The address stays on this Mac unless you ask Claude about it.</string>
+	<string>skymac asks the browser for the address of the page in front, so that you can find the page again in your history and keep private sites out of it. The address stays on this Mac unless you ask Claude about it. It asks Terminal which of its windows Claude runs in, so that nothing is typed there.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>skymac turns what you say into text on this Mac and gives the text to Claude. The audio is not stored or sent anywhere.</string>
 	<key>NSScreenCaptureUsageDescription</key>
