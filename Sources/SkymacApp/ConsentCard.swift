@@ -7,8 +7,9 @@ import SkymacCore
 import SkymacLook
 import SwiftUI
 
-/// The card that asks to open what is closed. Each item has its own box, all off. As on the approval card only a
-/// click made with a mouse or trackpad counts, on the boxes too, and no answer means no.
+/// The card that asks to let a task be done. It says first what Claude wants to do, then each item with its own box,
+/// ticked, so that one click allows them and any can be left out. As on the approval card only a click made with a mouse or
+/// trackpad counts, on the boxes too, and no answer means no.
 @MainActor @Observable
 final class ConsentCard {
     static let seconds = 180.0
@@ -18,6 +19,8 @@ final class ConsentCard {
 
     let request: Consent.Request
     private(set) var ticked: Set<Int> = []
+    /// Whether all of the list has been in view. Allow is off until then: what was not seen is not granted.
+    private(set) var sawAll = true
     @ObservationIgnored private(set) var panel: NSPanel!
     @ObservationIgnored var now: () -> Date = { .now }
     @ObservationIgnored private let shown = Date.now
@@ -46,6 +49,7 @@ final class ConsentCard {
     /// Makes the card. Nothing is on the screen until `show`.
     init(_ request: Consent.Request) {
         self.request = request
+        ticked = Set(request.items.indices)
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .screenSaver
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -58,6 +62,8 @@ final class ConsentCard {
         // No brain sees the question, so none can write about it.
         panel.sharingType = .none
         self.panel = panel
+        let list = NSHostingView(rootView: ConsentView(card: self).list.frame(width: ConsentView.width - 40).fixedSize(horizontal: false, vertical: true))
+        sawAll = list.fittingSize.height <= ConsentView.listHeight
         let host = NSHostingView(rootView: ConsentView(card: self).skyCard(.asking).padding(24).fixedSize())
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
@@ -91,9 +97,11 @@ final class ConsentCard {
         ticked.formSymmetricDifference([index])
     }
 
-    /// Off while nothing is ticked.
+    func reachedEnd() { sawAll = true }
+
+    /// Off while nothing is ticked, or not all of it has been in view.
     func allow() {
-        guard isPastGuard, !ticked.isEmpty else { return }
+        guard isPastGuard, sawAll, !ticked.isEmpty else { return }
         finish(ticked)
     }
 
@@ -124,7 +132,7 @@ final class ConsentProof {
         guard open == nil else { return false }
         let proof = ConsentProof(context)
         open = proof
-        let reason = "let \(request.isOutside ? "Claude Code, from outside skymac," : "Claude") do what you ticked"
+        let reason = "let \(request.isOutside ? "Claude Code, from outside skymac," : "Claude") do what you allowed"
         let timer = Task { [weak proof] in
             try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { proof?.finish(false) }
@@ -155,8 +163,20 @@ final class ConsentProof {
 struct ConsentView: View {
     /// The list scrolls beyond this.
     static let listHeight = 380.0
+    static let width = 520.0
+    /// Whether the list is longer than the card. It does not change, so the card keeps its size.
+    private let isLong: Bool
 
     let card: ConsentCard
+
+    init(card: ConsentCard) { (self.card, isLong) = (card, !card.sawAll) }
+
+    var list: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(card.request.items.enumerated()), id: \.element.id) { index, item in row(index, item) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     var body: some View {
         let request = card.request
@@ -171,41 +191,55 @@ struct ConsentView: View {
             }
             // The brain's words, so they stand apart from skymac's own.
             VStack(alignment: .leading, spacing: 4) {
-                Text("Claude’s reason, in its own words").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
+                Text("What Claude wants to do, in its own words").font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7))
                 Text(verbatim: "“\(request.why)”").font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(10)
             .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(request.items.enumerated()), id: \.element.id) { index, item in row(index, item) }
+            ScrollView { list }
+                .scrollIndicators(.visible)
+                .onScrollGeometryChange(for: Bool.self) {
+                    $0.containerSize.height > 0 && $0.contentSize.height > 0 && $0.visibleRect.maxY >= $0.contentSize.height - 1
+                } action: { _, isAtEnd in
+                    if isAtEnd { card.reachedEnd() }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: Self.listHeight)
+            if isLong {
+                Text("The list is longer than the card. Allow works once you have scrolled to its end.").font(.system(size: 13, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let covers = Self.covers(request) {
+                Text(covers).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+            }
             Text("skymac’s and Claude’s windows, macOS’s own prompts and password fields stay yours. Nothing can open them.")
                 .font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer()
                 RealButton(title: "Don’t Allow", prominent: false) { card.deny() }.frame(width: 120, height: 34)
-                RealButton(title: Self.allow(card.ticked.count), prominent: true, isEnabled: !card.ticked.isEmpty) { card.allow() }
-                    .frame(width: 100, height: 34)
+                RealButton(title: Self.allow(card.ticked.count, of: request.items.count), prominent: true, isEnabled: card.sawAll && !card.ticked.isEmpty) { card.allow() }
+                    .frame(width: 120, height: 34)
             }
         }
         .padding(20)
-        .frame(width: 520, alignment: .leading)
+        .frame(width: Self.width, alignment: .leading)
     }
 
-    static func allow(_ count: Int) -> String { count == 0 ? "Allow" : "Allow \(count)" }
+    static func allow(_ count: Int, of all: Int) -> String { count == 0 || count == all ? "Allow" : "Allow \(count) of \(all)" }
 
-    static func title(_ request: Consent.Request) -> String {
-        "Let \(request.isOutside ? "Claude Code" : "Claude") do this until \(request.until.formatted(date: .omitted, time: .shortened))?"
+    static func title(_ request: Consent.Request) -> String { "Let \(request.isOutside ? "Claude Code" : "Claude") do this task?" }
+
+    /// Once for the card, where an app may be used as a whole.
+    static func covers(_ request: Consent.Request) -> String? {
+        guard request.items.contains(where: { $0.kind == .use }) else { return nil }
+        let holdsSecrets = request.items.contains { $0.kind == .use && Gate.holdsSecrets($0.app?.bundleID ?? "") }
+        return "It still asks before it spends money, types payment or sign-in details, or does anything else that is not listed. "
+            + "Steps skymac cannot identify are covered too, such as unknown shortcuts and Are you sure buttons\(holdsSecrets ? ", but not in a password manager" : "")."
     }
 
     static func about(_ request: Consent.Request) -> String {
         var text = request.isOutside ? "Asked from outside skymac. " : ""
-        text += "Tick what it may do. It may do nothing else that is closed."
+        text += "Until \(request.until.formatted(date: .omitted, time: .shortened)). Untick what it may not do."
         if request.isStrong { text += " Touch ID or your password follows." }
         return text
     }
@@ -215,8 +249,13 @@ struct ConsentView: View {
             RealBox(label: item.words, isTicked: card.ticked.contains(index)) { card.toggle(index) }.frame(width: 22, height: 22)
             icon(item).frame(width: 22, height: 22).accessibilityHidden(true)
             // The box says the same.
-            Text(verbatim: item.words).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: item.title).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                if let also = item.also {
+                    Text(verbatim: also).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.7)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3).accessibilityHidden(true)
         }
     }
 

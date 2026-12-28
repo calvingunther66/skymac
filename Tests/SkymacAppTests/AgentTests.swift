@@ -11,7 +11,7 @@ import Testing
     private let folder = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString.prefix(8))")
     private let brain = FakeBrain()
     /// The approval card: it stays open until the test answers.
-    private var cards: [CheckedContinuation<Bool, Never>] = []
+    private var cards: [CheckedContinuation<Hands.Answer, Never>] = []
     /// How often the open card was told to close.
     private var dismissals = 0
     private var agent: Agent!

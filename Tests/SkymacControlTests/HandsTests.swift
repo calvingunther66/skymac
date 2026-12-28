@@ -32,7 +32,7 @@ extension LiveTests {
             app = try #require(NSRunningApplication(processIdentifier: process.processIdentifier))
             hands = Hands(log: ActionLog(nil)) { [weak self] question in
                 self?.questions.append(question)
-                return self?.answer ?? false
+                return self?.answer == true ? .yes : .no
             }
             request = hands.begin()
         }

@@ -140,9 +140,9 @@ extension Island {
 
     /// Cards stay up until the test answers them.
     private final class Cards {
-        var up: [CheckedContinuation<Bool, Never>] = []
+        var up: [CheckedContinuation<Hands.Answer, Never>] = []
         var most = 0
-        func answer(_ yes: Bool) { up.removeFirst().resume(returning: yes) }
+        func answer(_ yes: Hands.Answer) { up.removeFirst().resume(returning: yes) }
     }
 
     private func holdCards() -> Cards {

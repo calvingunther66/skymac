@@ -141,7 +141,7 @@ final class PretendDisplay: HiddenSystem {
     private var ended: [String] = []
     private var withdrawn = 0
     /// What a card does while it is up.
-    private var onQuestion: (Question) async -> Bool = { _ in false }
+    private var onQuestion: (Question) async -> Hands.Answer = { _ in false }
     private let note = FileManager.default.temporaryDirectory.appending(path: "parallel-\(UUID().uuidString).json")
     private let over = StepResult.failed(HandsError.over.localizedDescription)
     private let stopped = StepResult.failed(HandsError.stopped.localizedDescription)

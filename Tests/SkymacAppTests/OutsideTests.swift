@@ -577,7 +577,7 @@ final class Desk {
     let file: URL
     private(set) var cards: [Question] = []
     /// What a card does while it is up. Without it the answer is no.
-    var answer: (@MainActor (Question) async -> Bool)?
+    var answer: (@MainActor (Question) async -> Hands.Answer)?
     private(set) var agent: Agent!
     private var clients: [Command] = []
 

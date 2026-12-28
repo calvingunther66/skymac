@@ -10,7 +10,7 @@ import Testing
     private let store = SkillStore(FileManager.default.temporaryDirectory.appending(path: "skymac-tools-\(UUID().uuidString)"))
 
     private func tools(_ asked: @escaping (Question) -> Bool) -> MemoryTools {
-        MemoryTools(history: History(path: "/nowhere/retrace.db"), skills: store, teacher: Teacher(), log: ActionLog(nil)) { asked($0) }
+        MemoryTools(history: History(path: "/nowhere/retrace.db"), skills: store, teacher: Teacher(), log: ActionLog(nil)) { asked($0) ? .yes : .no }
     }
 
     @Test func keepsASkillOnlyAfterAYesToAllOfIt() async throws {

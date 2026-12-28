@@ -52,12 +52,14 @@ enum Terminals {
     }
 
     static func isClear(_ name: String, words: [String]?) -> Bool {
-        if hiding.contains(name) { return false }
+        if hiding.contains(name) || isClaude(name, words: words) { return false }
         // It is root's, so it cannot be read, and what it starts is looked at itself.
         if name == "login" { return true }
-        guard let words else { return false }
-        return !words.contains { $0.lowercased().contains("claude") }
+        return words != nil
     }
+
+    /// Surely a Claude, by what it is called or what it was started with. What cannot be read is not sure.
+    static func isClaude(_ name: String, words: [String]?) -> Bool { ([name] + (words ?? [])).contains { $0.lowercased().contains("claude") } }
 
     // MARK: What runs
 

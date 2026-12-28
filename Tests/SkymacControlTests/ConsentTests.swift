@@ -11,6 +11,10 @@ import Testing
     private let hands: Hands
     private var cards: [Consent.Request] = []
     private var questions: [Question] = []
+    /// What is clicked on the approval card, and what happens while it is up.
+    private var answer = Hands.Answer.no
+    private var whileAsked: () -> Void = {}
+    private var events: [Hands.ConsentEvent] = []
     /// What the person ticks. Nil is all.
     private var ticks: Set<Int>?
     private var proofs = 0
@@ -36,7 +40,8 @@ import Testing
         hands = Hands(log: ActionLog(nil)) { await ask($0) }
         ask = { [weak self] in
             self?.questions.append($0)
-            return false
+            self?.whileAsked()
+            return self?.answer ?? .no
         }
         hands.startTap = { true }
         hands.mayAskConsent = { _ in true }
@@ -110,8 +115,8 @@ import Testing
     @Test func aRefusalSaysItCanBeAllowedAndThenItIs() async throws {
         let id = hands.begin(session: "a")
         let refused = try await press("New", for: id)
-        #expect(refused == .failed("not allowed: password managers are off limits. The person can allow this: ask with consent."))
-        #expect(await ask([wish(.use)], id).contains("Use Passwords"))
+        #expect(refused == .failed("not allowed: password managers are off limits. The person can allow this: ask with consent, once, for all that this task needs."))
+        #expect(await ask([wish(.use)], id).contains("Work in Passwords"))
         #expect(cards.count == 1 && proofs == 1 && cards[0].until == time.addingTimeInterval(1800))
         #expect(try await press("New", for: id) == nil)
         #expect(sees("Passwords", for: id))
@@ -268,11 +273,11 @@ import Testing
             #expect(await ask([wish(.open, "", name)], id).contains("for the person"), "\(name)")
         }
         for link in ["claude://new?q=x", "Claude-CLI://open?q=x"] { #expect(await ask([wish(.open, "", link)], id).contains("for the person"), "\(link)") }
-        #expect(await ask([wish(.use, "Terminal")], id).contains("open to you already"))
+        #expect(await ask([wish(.use, "Terminal")], id).contains("is a terminal"))
         #expect(await ask([wish(.press, "System Settings", "Terminal")], id).contains("needs window"))
         #expect(await ask([wish(.open, "", "skymac://ask?q=x")], id).contains("for the person"))
         let wrong = [
-            wish(.use, "Nothing"), wish(.use, "Mail"), wish(.use, "Shortcuts"), wish(.press, "Mail"), wish(.press, "Mail", "a\u{202E}b"),
+            wish(.use, "Nothing"), wish(.press, "Mail"), wish(.press, "Mail", "a\u{202E}b"),
             wish(.press, "Mail", "x", times: 0), wish(.press, "Mail", "x", times: 21), wish(.type, "Terminal", "sudo ls"), wish(.keys, "Mail", "cmd+alt+escape"),
             wish(.keys, "Mail", "a+b"),
         ]
@@ -357,7 +362,7 @@ import Testing
         #expect(await ask([wish(.use)], id).contains("asked something else"))
         #expect(cards.isEmpty)
         hands.isAskingElse = { false }
-        #expect(await ask([wish(.use)], id).contains("Use Passwords"))
+        #expect(await ask([wish(.use)], id).contains("Work in Passwords"))
     }
 
     @Test func macOSIsAskedAboutTerminalOnlyOnceSomethingInItWasAllowed() async throws {
@@ -380,6 +385,162 @@ import Testing
         #expect(await ask([wish(.type, "Terminal", "ls\r\n2")], id).contains("nothing was asked"))
         #expect(await ask([wish(.type, "Mail", "one\ntwo")], id).contains("Allowed"))
         #expect(await ask([wish(.type, "Terminal", "ls\n")], id).contains("Allowed"))
+    }
+
+    // MARK: One yes for a task
+
+    private func field(_ name: String) -> ActionTarget { ActionTarget(role: "AXTextField", names: [name]) }
+
+    /// What a brain did in Shortcuts in the first live check, where nearly every step had its card.
+    private func liveCheck(may: Set<Gate.Risk>) async throws -> [String] {
+        let id = try #require(hands.beginOutside(session: "c"))
+        _ = await ask([Consent.Wish(kind: .use, app: "Shortcuts", may: may)], id)
+        front = Self.apps["Shortcuts"]!
+        let steps: [(Action, ActionTarget)] = [
+            (.press, button("New Shortcut")), (.press, button("Edit")), (.type("Test"), field("Shortcut Name")), (.keys(["return"]), field("Shortcut Name")),
+            (.keys(["down"]), field("Search Actions")), (.keys(["return"]), ActionTarget(role: "AXRow", names: ["Show Notification"])), (.press, button("Run")),
+        ]
+        var asked: [String] = []
+        for (index, (action, target)) in steps.enumerated() {
+            let (before, pass) = (questions.count, Hands.Pass())
+            _ = try await hands.permit(action, target, context("Shortcuts"), says: "step \(index)", running: .current, pass: pass, for: id)
+            if questions.count > before { asked.append(target.names[0]) } else { #expect(spend(pass, "Shortcuts")) }
+        }
+        return asked
+    }
+
+    @Test func theLiveCheckWithRunAsksNothing() async throws {
+        #expect(try await liveCheck(may: [.run]) == [])
+        #expect(cards.count == 1 && proofs == 1)
+    }
+
+    @Test func theLiveCheckWithoutRunAsksOnlyForRun() async throws {
+        #expect(try await liveCheck(may: []) == ["Run"])
+    }
+
+    @Test func mayIsRefusedWhereItCannotHold() async throws {
+        let id = hands.begin(session: "a")
+        for kind in Gate.Risk.never {
+            #expect(await ask([Consent.Wish(kind: .use, app: "Mail", may: [kind])], id).contains("may cannot hold \(kind.rawValue)"))
+        }
+        #expect(await ask([Consent.Wish(kind: .press, app: "Mail", text: "x", may: [.delete])], id).contains("may goes with use only"))
+        #expect(cards.isEmpty)
+    }
+
+    /// A press in an app that is asked about, with the card answered as told.
+    private func forTask(_ name: String, in app: String, for request: String, doubt: Doubt? = nil, pass: Hands.Pass = Hands.Pass()) async throws -> StepResult? {
+        front = Self.apps[app]!
+        answer = .forTask
+        defer { answer = .no }
+        return try await hands.permit(.press, button(name), context(app), says: "press \(name)", doubt: doubt, running: .current, pass: pass, for: request)
+    }
+
+    @Test func allowForThisTaskLetsTheStepThroughAndAddsItsKindsAlone() async throws {
+        hands.onConsent = { [weak self] in self?.events.append($0) }
+        let id = hands.begin(session: "a")
+        let pass = Hands.Pass()
+        #expect(try await forTask("Delete", in: "Mail", for: id, pass: pass) == nil)
+        #expect(questions.first?.offer?.hasPrefix("Also other steps in Mail that may delete something, and ones skymac cannot identify, such as unknown shortcuts and Are you sure buttons, until ") == true)
+        #expect(spend(pass, "Mail"))
+        // Mail takes no Touch ID, and no card of the other kind was shown.
+        #expect(proofs == 0 && cards.isEmpty)
+        let item = try #require(hands.openGrants.first?.items.first)
+        #expect(item.kind == .use && item.may == [.delete] && hands.openGrants.count == 1)
+        #expect(events.contains { if case .answered(_, let items) = $0 { items == [item] } else { false } })
+        #expect(try await press("Delete all", in: "Mail", for: id) == nil && questions.count == 1)
+        guard case .failed(let why) = try await press("Send", in: "Mail", for: id) else { return #expect(Bool(false)) }
+        #expect(why.contains("Kind: send") && questions.count == 2)
+        // Another conversation gets nothing.
+        let other = hands.begin(session: "b")
+        #expect(try await press("Delete", in: "Mail", for: other) != nil)
+    }
+
+    @Test func forThisTaskTakesTouchIDOnceAndRefusedIsNo() async throws {
+        let id = try #require(hands.beginOutside(session: "c"))
+        _ = await ask([wish(.use, "Shortcuts")], id)
+        #expect(proofs == 1)
+        // A grant for that app already took it.
+        #expect(try await forTask("Run", in: "Shortcuts", for: id) == nil)
+        #expect(proofs == 1 && hands.openGrants.count == 2)
+        #expect(try await press("Run", in: "Shortcuts", for: id) == nil)
+        hands.endConsent()
+        // With none open, it follows the click.
+        let next = try #require({ hands.end(); return hands.begin(session: "d") }())
+        #expect(try await forTask("Delete", in: "Shortcuts", for: next) == nil)
+        #expect(proofs == 2 && hands.openGrants.count == 1)
+    }
+
+    @Test func aRefusedTouchIDAfterTheClickGivesNeitherTheStepNorAGrant() async throws {
+        isProven = false
+        let id = hands.begin(session: "a")
+        front = Self.apps["Shortcuts"]!
+        answer = .forTask
+        // The person's own Claude has Shortcuts open to it: a press that asks, and an app that takes Touch ID.
+        let result = try await hands.permit(.press, button("Delete"), context("Shortcuts"), says: "press Delete", running: .current, for: id)
+        #expect(result != nil && proofs == 1 && hands.openGrants.isEmpty)
+    }
+
+    @Test func forThisTaskIsNotOfferedWhereItMustNotBe() async throws {
+        var id = hands.begin(session: "a")
+        // A kind that nothing covers, a doubt of another model, a terminal, and asking turned off.
+        _ = try await forTask("Pay", in: "Mail", for: id)
+        _ = try await forTask("Delete and pay", in: "Mail", for: id)
+        _ = try await forTask("Delete", in: "Mail", for: id, doubt: Doubt(why: "not sure", who: "Gemma"))
+        _ = try await forTask("Delete", in: "Terminal", for: id)
+        hands.mayAskConsent = { _ in false }
+        _ = try await forTask("Delete", in: "Mail", for: id)
+        hands.mayAskConsent = { _ in true }
+        // Out of sight, and with no session.
+        front = Self.apps["Mail"]!
+        answer = .forTask
+        _ = try await hands.permit(.press, button("Delete"), context("Mail"), says: "press", running: .current, consents: false, for: id)
+        id = hands.begin()
+        _ = try await forTask("Delete", in: "Mail", for: id)
+        #expect(questions.count == 7 && questions.allSatisfy { $0.offer == nil } && hands.openGrants.isEmpty)
+    }
+
+    @Test func anExactStepInAClosedAppIsNotOfferedAsTheUseOfIt() async throws {
+        let id = hands.begin(session: "a")
+        _ = await ask([wish(.press, "Passwords", "Delete")], id)
+        front = Self.apps["Passwords"]!
+        answer = .forTask
+        // What is read on it adds a question to the step that they ticked.
+        let result = try await hands.permit(.press, button("Delete"), context("Passwords"), says: "press Delete", drawn: "Send", running: .current, for: id)
+        #expect(result != nil && questions.count == 1 && questions.first?.offer == nil && hands.openGrants.count == 1)
+    }
+
+    @Test func whatBecameOfForThisTaskIsToldAfterTouchID() async throws {
+        var told: [Bool] = []
+        hands.onForTask = { told.append($0) }
+        let id = hands.begin(session: "a")
+        isProven = false
+        _ = try await forTask("Delete", in: "Shortcuts", for: id)
+        isProven = true
+        _ = try await forTask("Delete", in: "Mail", for: id)
+        #expect(told == [false, true])
+    }
+
+    @Test func theHintNamesOnlyWhatCanBeAskedFor() {
+        _ = hands.begin(session: "a")
+        #expect(hands.hint(context("Mail"), kinds: [.spend], running: .current) == "")
+        #expect(hands.hint(context("Mail"), kinds: [.send, .secret], running: .current) == "")
+        #expect(hands.hint(context("Mail"), kinds: [.send, .unclear], running: .current) == " (Kind: send. No use of Mail that is open covers this.)")
+        #expect(hands.hint(context("Mail"), kinds: [.unclear], running: .current) == " (No use of Mail that is open covers this.)")
+    }
+
+    @Test func forThisTaskAnsweredToAnUnofferedCardIsNo() async throws {
+        let id = hands.begin(session: "a")
+        #expect(try await forTask("Pay", in: "Mail", for: id) != nil)
+        #expect(hands.openGrants.isEmpty)
+    }
+
+    @Test func whatEndsAGrantWhileTheCardIsUpTakesItsOffer() async throws {
+        var withdrawn = 0
+        hands.onWithdraw = { withdrawn += 1 }
+        let id = hands.begin(session: "a")
+        whileAsked = { [workspace] in workspace.post(name: NSWorkspace.willSleepNotification, object: nil) }
+        #expect(try await forTask("Delete", in: "Mail", for: id) != nil)
+        #expect(withdrawn == 1 && hands.openGrants.isEmpty)
     }
 
     /// In one window, a shell alone has to wait for what is typed.

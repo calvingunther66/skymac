@@ -83,8 +83,14 @@ final class MacTools: ToolHost {
             guard let kind = (item["kind"] as? String).flatMap(Consent.Kind.init), item["times"] == nil || item["times"] as? Int != nil else {
                 return ToolReply("Each item needs a kind: use, press, keys, type or open. times is a number.", isError: true)
             }
+            // A word that is not known is refused, not left out.
+            let names = item["may"] == nil ? [] : item["may"] as? [String]
+            let may = names?.compactMap(Gate.Risk.init)
+            guard let names, let may, may.count == names.count else {
+                return ToolReply("may is a list of: \(Gate.Risk.allCases.filter { !Gate.Risk.never.contains($0) && $0 != .unclear }.map(\.rawValue).joined(separator: ", ")).", isError: true)
+            }
             wishes.append(Consent.Wish(
-                kind: kind, app: item["app"] as? String ?? "", text: item["text"] as? String ?? "", dialog: item["dialog"] as? String, window: item["window"] as? String, times: item["times"] as? Int ?? 1))
+                kind: kind, app: item["app"] as? String ?? "", text: item["text"] as? String ?? "", dialog: item["dialog"] as? String, window: item["window"] as? String, times: item["times"] as? Int ?? 1, may: Set(may)))
         }
         switch await hands.askConsent(why, wishes, for: request) {
         case .done(let text): return ToolReply(text)

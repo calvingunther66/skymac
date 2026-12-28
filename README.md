@@ -7,8 +7,8 @@ your own devices.
 
 **Status: stage 4 of 7, and the first part of stage 6.** You press the shortcut and speak. Claude Code (Haiku 5.5) does the task in the background
 with skymac's tools, and skymac speaks the answer, unless you only asked to open something. It can tell you how a long task goes, and ask you a question on the way.
-It asks with a card before anything is sent, deleted or paid for. For what is closed, such as System Settings or a password manager, Claude can
-[ask you to open exactly some of it for a while](docs/consent.md). A few simple requests need no Claude and no network: "open Notes", "go to example.com", "scroll down",
+It asks with a card before anything is sent, deleted or paid for. Claude can
+[ask once for a whole task](docs/consent.md), so that it needs no card for each step, or to open what is closed, such as System Settings. A few simple requests need no Claude and no network: "open Notes", "go to example.com", "scroll down",
 "press Reply", "go back", "new tab", "what time is it". Real speech with these last two parts still has to be tried.
 A [model of your own](docs/models.md#room-for-your-own-model), run as its own program, can say which control you mean when no rule can tell, and skymac then asks you before it presses.
 Apple's model on this Mac [can do the same](docs/models.md#apples-on-device-model), by default only when there is no internet. Gemma, on the Mac or the iPhone, is not built.

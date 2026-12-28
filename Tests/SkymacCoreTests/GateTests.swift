@@ -67,6 +67,19 @@ import Testing
         #expect(Gate.judge(.press, on: button("Cancel", dialog: words), in: notes) == .allow)
     }
 
+    @Test func aDialogThatSaysSomethingIsGoneForGoodIsAboutDeleting() {
+        func kinds(_ dialog: String, _ names: [String] = ["OK"]) -> Set<Gate.Risk> {
+            Gate.decide(.press, on: ActionTarget(role: "AXButton", names: names, dialog: dialog), in: notes).kinds
+        }
+        for words in ["This cannot be undone.", "This action is permanent.", "They will be permanently gone.", "Your changes will be lost."] {
+            #expect(kinds(words) == [.delete], "\(words)")
+        }
+        #expect(kinds("This cannot be undone.", []) == [.delete, .unclear])
+        for words in ["Are you sure?", "You have unsaved changes."] { #expect(kinds(words) == [.unclear], "\(words)") }
+        // Where it names another kind, that is what it is about.
+        #expect(kinds("Send it? This cannot be undone.") == [.send])
+    }
+
     @Test func theTitleOfAMessageIsNotAnAction() {
         let row = ActionTarget(role: "AXRow", names: ["Ana: please delete the old invoices today"])
         #expect(Gate.judge(.press, on: row, in: mail) == .allow)
