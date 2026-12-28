@@ -7,8 +7,10 @@ import SkymacMCP
 /// The gate, the card, Escape and Stop hold as for skymac's own Claude. One request runs at a time, and the person comes
 /// first: theirs replaces one from outside, and one from outside replaces nothing.
 extension Agent {
-    /// Whether it was on last. Any program of this user can write a setting, so it opens nothing: it only reminds the person.
+    /// Whether it was on last. Any program of this user can write a setting, so alone it opens nothing: it only reminds the person.
     static let outsideKey = "letsOutsideUseSkymac"
+    /// A Stop held it back when skymac quit.
+    static let outsideHeldKey = "outsideWasHeld"
     /// Who the card says wants it.
     nonisolated static let outsideName = "Claude Code, from outside skymac"
     /// Where the island says that work is for.
@@ -20,13 +22,34 @@ extension Agent {
     /// It was on before skymac last started, and waits for the person's click to be on again.
     var remindsOfOutside: Bool { !letsOutside && defaults.bool(forKey: Self.outsideKey) }
 
-    /// Turning it on must come from the person's real click, once for each start of skymac. False if the socket did not open.
+    /// Turning it on must come from the person's real click. False if the socket did not open. Turning it off ends the lasting yes too.
     @discardableResult func setLetsOutside(_ on: Bool) -> Bool {
+        if !on { lastingYes?.takeBack() }
         letsOutside = on
         if on { openOutside() } else { closeOutside() }
         letsOutside = door != nil
         defaults.set(letsOutside, forKey: Self.outsideKey)
         return letsOutside == on
+    }
+
+    /// It is on again after the next start.
+    var staysOutside: Bool { letsOutside && lastingYes?.isGiven == true }
+
+    /// The person's "Keep It On", with a real click. macOS asks for their password. False if it was not kept on.
+    func keepOutside() async -> Bool {
+        guard letsOutside, let lastingYes else { return false }
+        _ = await lastingYes.give()
+        // They turned it off while macOS asked.
+        if !letsOutside { lastingYes.takeBack() }
+        return staysOutside
+    }
+
+    /// skymac started. With the person's lasting yes it is on again, and a Stop from before still holds.
+    func resumeOutside() {
+        guard !letsOutside, let lastingYes, lastingYes.isGiven, defaults.bool(forKey: Self.outsideKey) else { return }
+        if defaults.bool(forKey: Self.outsideHeldKey) { hands.stop() }
+        openOutside()
+        letsOutside = door != nil
     }
 
     /// Reset All removed the setting, so it is off.

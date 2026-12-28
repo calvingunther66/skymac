@@ -70,9 +70,15 @@ struct ClaudePage: View {
     var letsOutside = false
     var outsideWasOn = false
     var setOutside: (Bool) -> Bool = { _ in false }
+    /// It is on again after the next start.
+    var staysOutside = false
+    var keepOutside: () async -> Bool = { false }
     var command = Agent.commandLine.path
     @AppStorage(MemoryTools.historyKey) private var usesHistory = true
     @State private var hasFailed = false
+    /// macOS's question is on the screen, or its answer was not a yes.
+    @State private var isKeeping = false
+    @State private var wasNotKept = false
 
     var body: some View {
         SettingsScroll("Claude", target: target) {
@@ -97,9 +103,18 @@ struct ClaudePage: View {
         }
     }
 
+    private func keep() {
+        guard !isKeeping else { return }
+        (isKeeping, wasNotKept) = (true, false)
+        Task {
+            wasNotKept = !(await keepOutside())
+            isKeeping = false
+        }
+    }
+
     /// Turning it on takes a real click, as Agree does. Turning it off takes any.
     @ViewBuilder private var outside: some View {
-        SettingRow(Self.outsideLabel, help: "Any program that runs as you can then ask skymac to work, and it still asks before risky steps. It is off again each time skymac starts.", id: "claude.outside") {
+        SettingRow(Self.outsideLabel, help: "Any program that runs as you can then ask skymac to work, and it still asks before risky steps.", id: "claude.outside") {
             if letsOutside {
                 Button("Turn Off") { _ = setOutside(false) }
             } else {
@@ -115,6 +130,20 @@ struct ClaudePage: View {
             }
         }
         if hasFailed, !letsOutside { SettingNote("It could not be turned on, since skymac could not open its socket.") }
+        if letsOutside, staysOutside {
+            SettingNote("It stays on after a restart or an update. Turning it off ends that.")
+        } else if letsOutside {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                SettingNote("It is off again when skymac next starts, unless you keep it on. macOS asks for your password for that, once.")
+                Spacer(minLength: 12)
+                if isKeeping {
+                    ProgressView().controlSize(.small)
+                } else {
+                    RealClickButton(title: "Keep It On", label: "Keep it on: \(Self.outsideLabel)", action: keep).frame(width: 110, height: 30)
+                }
+            }
+            if wasNotKept { SettingNote("It was not kept on. It is on until skymac quits.") }
+        }
         if letsOutside {
             SettingNote("To add it to Claude Code, run this line in a terminal. skymac changes no settings of Claude Code itself.")
             HStack(alignment: .firstTextBaseline, spacing: 12) {

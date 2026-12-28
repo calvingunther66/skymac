@@ -52,8 +52,11 @@ final class Agent {
     /// The log, the skills and the sockets.
     let folder: URL
     let defaults: UserDefaults
-    /// The person let other programs use skymac, with a real click since it started. Only `setLetsOutside` sets it.
+    /// The person let other programs use skymac, with a real click since it started, or with a lasting yes. Only `setLetsOutside`
+    /// and `resumeOutside` set it.
     var letsOutside = false
+    /// Their yes for after a restart too. Only the app has one, so that no test and no check touches theirs.
+    var lastingYes: LastingYes?
     /// The socket for them, while it is so.
     var door: OutsideDoor?
     /// What runs from outside, and the connection that waits while a conversation is opened for it.
@@ -359,6 +362,7 @@ final class Agent {
     func quiet() { voice.quiet() }
 
     func close() {
+        if letsOutside { defaults.set(isOutsideHeld, forKey: Self.outsideHeldKey) }
         halt(.quit)
         closeOutside()
         notes.flush()
