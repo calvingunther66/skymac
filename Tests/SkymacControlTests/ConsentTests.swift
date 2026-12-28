@@ -367,8 +367,19 @@ import Testing
         _ = await ask([wish(.type, "Terminal", "ls")], hands.begin(session: "b"))
         #expect(terminalAsks == 0)
         ticks = nil
-        _ = await ask([wish(.type, "Terminal", "ls")], hands.begin(session: "c"))
+        _ = await ask([wish(.type, "Terminal", "ls\n")], hands.begin(session: "c"))
         #expect(terminalAsks == 1)
+        // The Mac was locked meanwhile, and then nothing is open any more.
+        hands.askForTerminal = { [weak self] in self?.hands.endConsent(.locked) }
+        #expect(await ask([wish(.type, "Terminal", "ls")], hands.begin(session: "d")).contains("has ended"))
+    }
+
+    @Test func linesForATerminalAreAskedForOneByOne() async throws {
+        let id = hands.begin(session: "a")
+        #expect(await ask([wish(.type, "Terminal", "tmux a\n2\n")], id).contains("each line"))
+        #expect(await ask([wish(.type, "Terminal", "ls\r\n2")], id).contains("nothing was asked"))
+        #expect(await ask([wish(.type, "Mail", "one\ntwo")], id).contains("Allowed"))
+        #expect(await ask([wish(.type, "Terminal", "ls\n")], id).contains("Allowed"))
     }
 
     /// In one window, a shell alone has to wait for what is typed.
@@ -379,13 +390,44 @@ import Testing
         func program(_ name: String, _ words: [String]? = nil, isInFront: Bool = true) -> Terminals.Program {
             Terminals.Program(name: name, words: words ?? ["/usr/bin/" + name, name], isInFront: isInFront)
         }
-        #expect(Terminals.isClear([login, front]) && Terminals.isClear([login, front, program("caffeinate", isInFront: false)]))
-        #expect(!Terminals.isClear([]) && !Terminals.isClear([login, behind]))
-        for name in ["2.1.0", "tmux", "screen", "script", "expect", "vim", "python3", "ssh", "sudo"] { #expect(!Terminals.isClear([login, behind, program(name)]), "\(name)") }
+        func isClear(_ programs: [Terminals.Program], beside names: Set<String> = ["launchd", "zsh"]) -> Bool { Terminals.isClear(programs, beside: names) }
+        #expect(isClear([login, front]) && isClear([login, front, program("caffeinate", isInFront: false)]))
+        #expect(isClear([program("bash", ["/bin/bash", "bash", "--login", "-i"])]))
+        #expect(!isClear([]) && !isClear([login, behind]))
+        for name in ["2.1.0", "script", "expect", "vim", "python3", "ssh", "sudo"] { #expect(!isClear([login, behind, program(name)]), "\(name)") }
+        // A script can read what is typed.
+        for words in [["/bin/bash", "bash", "relay.sh"], ["/bin/sh", "sh", "-c", "read line"]] { #expect(!isClear([login, behind, program("bash", words)])) }
+        // Keys can be sent on to its terminals from anywhere.
+        for name in ["tmux", "screen"] { #expect(!isClear([login, front], beside: ["launchd", name]), "\(name)") }
         // Claude, stopped with Control-Z, or as what a script runs.
-        #expect(!Terminals.isClear([login, front, program("node", ["/x/node", "/x/claude-code/cli.js"], isInFront: false)]))
-        #expect(!Terminals.isClear([front, program("ssh", isInFront: false)]))
-        #expect(!Terminals.isClear([Terminals.Program(name: "zsh", words: nil, isInFront: true)]))
+        #expect(!isClear([login, front, program("node", ["/x/node", "/x/claude-code/cli.js"], isInFront: false)]))
+        #expect(!isClear([front, program("ssh", isInFront: false)]))
+        #expect(!isClear([Terminals.Program(name: "zsh", words: nil, isInFront: true)]))
+    }
+
+    /// A real shell on a terminal of its own, with no window: what macOS says of it is read right.
+    @Test func aRealShellIsToldFromWhatItRuns() async throws {
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = URL(filePath: "/usr/bin/script")
+        process.arguments = ["-q", "/dev/null", "/bin/zsh", "-f", "-i"]
+        (process.standardInput, process.standardOutput, process.standardError) = (input, output, output)
+        try process.run()
+        defer { process.terminate() }
+        func type(_ line: String) { input.fileHandleForWriting.write(Data((line + "\n").utf8)) }
+        type("tty")
+        var said = ""
+        while said.firstMatch(of: /\/dev\/ttys[0-9]+\s/) == nil, let more = try output.fileHandleForReading.read(upToCount: 1) , !more.isEmpty { said += String(decoding: more, as: UTF8.self) }
+        let path = String(try #require(said.firstMatch(of: /\/dev\/ttys[0-9]+/)).output)
+        var about = stat()
+        #expect(lstat(path, &about) == 0)
+        func inFront() -> [String] { Terminals.programs(on: about.st_rdev)?.filter(\.isInFront).map(\.name) ?? [] }
+        func until(_ names: [String]) async throws {
+            for _ in 0..<100 where inFront() != names { try await Task.sleep(for: .milliseconds(50)) }
+            #expect(inFront() == names)
+        }
+        try await until(["zsh"])
+        type("sleep 30")
+        try await until(["sleep"])
     }
 
     @Test func nothingIsSureOfATerminalWithClaudeOrWhatHidesIt() {

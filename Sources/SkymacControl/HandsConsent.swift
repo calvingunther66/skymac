@@ -71,6 +71,8 @@ extension Hands {
         // Right after their click, so that it is plain what macOS asks this for.
         if allowed.contains(where: { $0.kind != .open && $0.app?.bundleID == "com.apple.Terminal" }) { await askForTerminal() }
         try check(request)
+        // A lock can end it all while macOS asks.
+        guard allowed.isEmpty || self.allowed(for: request).contains(where: { item in allowed.contains { $0.id == item.id } }) else { return .failed(Self.accessGone) }
         guard !allowed.isEmpty else { return .failed("the person did not allow it. Do not ask again for the same, and do not try another way. Tell them what is left.") }
         var text = "Allowed until \(card.until.formatted(date: .omitted, time: .shortened)), only this:\n" + allowed.map { "- \($0.words)" }.joined(separator: "\n")
         if !refused.isEmpty { text += "\nNot allowed, do not ask again:\n" + refused.map { "- \($0.words)" }.joined(separator: "\n") }
@@ -109,7 +111,12 @@ extension Hands {
         case .use:
             guard Gate.canBeUsed(context, outside: isOutside) else { return no("\(app.name) is open to you already. Ask for exact steps if one of them asks each time") }
             return .success(Consent.Item(kind: .use, app: app))
-        case .type: if Gate.damages(text) { return no("that text can damage this Mac when it runs") }
+        case .type:
+            if Gate.damages(text) { return no("that text can damage this Mac when it runs") }
+            // What the first line starts would get the next one.
+            if Gate.isTerminal(context), text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).dropFirst().contains(where: { !$0.isEmpty }) {
+                return no("in a terminal, ask for each line as an item of its own")
+            }
         case .keys: if let why = Gate.refusedKeys(text.split(separator: "+").map(String.init)) { return no(why) }
         case .press, .open: break
         }

@@ -132,6 +132,11 @@ final class Agent {
             defer { questions.open -= 1 }
             return await prove(request)
         }
+        hands.askForTerminal = { [questions, ask = hands.askForTerminal] in
+            questions.open += 1
+            defer { questions.open -= 1 }
+            await ask()
+        }
         mayAskForMore = defaults.object(forKey: Self.asksKey) as? Bool ?? true
         hands.onWithdraw = dismiss
         hands.isAskingElse = { [questions] in questions.open > 0 }
