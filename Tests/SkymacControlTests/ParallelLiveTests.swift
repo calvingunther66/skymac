@@ -36,9 +36,16 @@ final class ParallelLiveTests {
 
     private func isRunning(_ id: String) -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty }
 
+    /// Why it did not open is what one wants to know.
+    private func open(_ name: String, _ id: String) async throws {
+        let before = level
+        let result = await hands.run(.openHidden(name), in: nil, for: id)
+        try #require(result == .done("open \(name) out of sight"), "\(name): \(result), level \(before) before and \(level) after")
+    }
+
     /// A few steps and looks in the task's own app.
     private func work(_ name: String, _ id: String) async throws {
-        try #require(await hands.run(.openHidden(name), in: nil, for: id) == .done("open \(name) out of sight"))
+        try await open(name, id)
         let app = try #require(hands.hiddenApp(for: id))
         for _ in 0..<3 {
             let lines = try await hands.look(at: app, for: id).lines
@@ -116,7 +123,7 @@ final class ParallelLiveTests {
     @Test func theOtherOneGoesOnWhenOneEnds() async throws {
         _ = try await watched("One ends, one goes on") {
             let ids = try Self.apps.map { try hands.beginBeside(app: $0.0, parent: nil).get() }
-            for ((name, _), id) in zip(Self.apps, ids) { try #require(await hands.run(.openHidden(name), in: nil, for: id) == .done("open \(name) out of sight")) }
+            for ((name, _), id) in zip(Self.apps, ids) { try await open(name, id) }
             hands.endTask(ids[0])
             try await Task.sleep(for: .seconds(2))
             #expect(hands.isBeside(ids[1]) && hands.display(for: ids[1]).work != nil)
