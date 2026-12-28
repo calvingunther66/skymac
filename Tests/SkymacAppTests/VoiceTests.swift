@@ -4,6 +4,9 @@ import Testing
 
 @testable import SkymacApp
 
+/// Letting go of the system's voice waits for its audio service, which on GitHub's Macs may never answer. That held up all the tests.
+private let hasVoice = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == nil
+
 @MainActor
 @Suite struct VoiceTests {
     private let mac = OutputDevice.Device(id: 1, uid: "speakers", transport: kAudioDeviceTransportTypeBuiltIn)
@@ -29,7 +32,7 @@ import Testing
     }
 
     /// Silenced before anything plays.
-    @Test func reportsOneEndForEachThingSaid() async throws {
+    @Test(.enabled(if: hasVoice)) func reportsOneEndForEachThingSaid() async throws {
         let voice = Voice()
         var reports: [(UUID, Voice.Speech)] = []
         voice.onSpeech = { reports.append(($0, $1)) }
@@ -56,7 +59,7 @@ import Testing
     }
 
     /// Makes no sound.
-    @Test func recordsSpeechToAFile() async throws {
+    @Test(.enabled(if: hasVoice)) func recordsSpeechToAFile() async throws {
         let start = Date.now
         let (file, isComplete) = try #require(await Voice.record("You have three new messages.", with: AVSpeechSynthesizer()))
         defer { try? FileManager.default.removeItem(at: file) }
