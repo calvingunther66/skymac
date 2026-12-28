@@ -20,12 +20,23 @@ import RecorderSearch
 ///  via the `semantic_index_requests` table (a DB row, not UserDefaults, so a crash mid-request still counts
 ///  against the day's budget).
 ///
+/// With Apple's cloud picked (`DescriptionProvider`), the same screens go to a shortcut instead, 5 a request and at most
+/// `dailyAppleBudget` requests a day, counted apart. See docs/apple-cloud.md.
+///
 /// How many frames each request carries is decided by `SemanticBatchController` (5 → 8 → 12 behind a permanent
 /// N=5 control arm); see that type for why larger batches are the lever and how they are kept safe.
 public actor SemanticIndexer {
     private let database: DatabaseManager
     private let storage: StorageManager
     private let openRouterClient: OpenRouterClient
+    private let appleCloud: any AppleCloudDescribing
+    /// The app's settings; tests give their own.
+    private let settings: UserDefaults
+    private let readKey: @Sendable () -> OpenRouterCredentialsManager.KeyRead
+    private var frameImage: (@Sendable (Int64) async throws -> Data)?
+    /// Screens of a request that Apple answered with nothing usable, so that the same batch is not sent again. False:
+    /// ask about it alone, once no other screen waits. True: it failed alone and is left. Forgotten on a restart.
+    private var appleAside: [Int64: Bool] = [:]
     private let entityMesh: any EntityMeshProtocol
     private let cognitiveSessionizer: any CognitiveSessionizerProtocol
     private let vectorEngine: any AcceleratedVectorEngineProtocol
@@ -53,9 +64,12 @@ public actor SemanticIndexer {
     /// takes effect without an app restart (there's no push notification wiring the way
     /// `FrameProcessingQueue.ocrEnabled` gets pushed via `updatePowerConfig`, so this polls).
     private var isEnabled: Bool {
-        let defaults = UserDefaults(suiteName: OpenRouterCredentialsManager.settingsSuiteName) ?? .standard
-        return defaults.bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey)
+        settings.bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey)
     }
+
+    /// Requests a day with Apple's cloud, and the screens in each. The batch controller was made for OpenRouter.
+    public static let dailyAppleBudget = 200
+    static let appleBatchSize = 5
 
     /// Defaults key for the largest batch the controller may ramp to (clamped to the controller's steps; default 12).
     public static let batchCeilingDefaultsKey = "semanticIndexBatchCeiling"
@@ -92,8 +106,14 @@ public actor SemanticIndexer {
         entityMesh: any EntityMeshProtocol,
         cognitiveSessionizer: any CognitiveSessionizerProtocol,
         vectorEngine: any AcceleratedVectorEngineProtocol,
-        openRouterClient: OpenRouterClient = OpenRouterClient()
+        openRouterClient: OpenRouterClient = OpenRouterClient(),
+        appleCloud: any AppleCloudDescribing = AppleCloudShortcut(),
+        settings: UserDefaults? = nil,
+        readKey: @escaping @Sendable () -> OpenRouterCredentialsManager.KeyRead = { OpenRouterCredentialsManager.getAPIKeyQuietly() }
     ) {
+        self.appleCloud = appleCloud
+        self.settings = settings ?? UserDefaults(suiteName: OpenRouterCredentialsManager.settingsSuiteName) ?? .standard
+        self.readKey = readKey
         self.database = database
         self.storage = storage
         self.openRouterClient = openRouterClient
@@ -122,13 +142,14 @@ public actor SemanticIndexer {
         Log.info("[SemanticIndexer] Started", category: .processing)
 
         loopTask = Task {
+            await self.appleCloud.removeLeftovers()
             while !Task.isCancelled {
                 let outcome = await self.processNextBatch()
                 let delay: Duration
                 switch outcome {
                 case .processed:
                     delay = self.interBatchDelay
-                case .emptyQueue, .budgetExhausted, .disabled, .noAPIKey, .awaitingPolicySync:
+                case .emptyQueue, .budgetExhausted, .disabled, .noAPIKey, .awaitingPolicySync, .waiting:
                     delay = self.idlePollInterval
                 case .rateLimited(let retryAfterSeconds):
                     delay = .seconds(max(retryAfterSeconds, 5))
@@ -177,6 +198,9 @@ public actor SemanticIndexer {
         loopTask = nil
         isRunning = false
 
+        settings.removeObject(forKey: AppleCloudPace.defaultsKey)
+        appleAside = [:]
+
         // 2. Clean up database state
         var resetCount = 0
         var cleanedCount = 0
@@ -203,7 +227,7 @@ public actor SemanticIndexer {
 
     // MARK: - Batch processing
 
-    private enum BatchOutcome {
+    enum BatchOutcome {
         case processed(count: Int)
         case emptyQueue
         case budgetExhausted
@@ -213,6 +237,8 @@ public actor SemanticIndexer {
         case rateLimited(retryAfterSeconds: Int)
         case error(String)
         case pausedForPressure
+        /// Apple's cloud is left alone for a while, or there is no shortcut to ask it by.
+        case waiting
         /// Provider's daily free-model quota is exhausted; nothing can succeed until `until`.
         case quotaExhausted(until: Date)
     }
@@ -251,9 +277,7 @@ public actor SemanticIndexer {
             return .awaitingPolicySync
         }
 
-        let model = Self.readIndexingModel()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let freshCutoffMs = nowMs - Int64(freshLaneWindow * 1000)
 
         // Stage 0: line the dense vector file up with its registry and re-embed lost vectors.
         await reconcileVectorIndex()
@@ -263,28 +287,91 @@ public actor SemanticIndexer {
         // and on-device vector embeddings are always generated.
         await processBaselineStage(nowMs: nowMs)
 
-        guard let apiKey = cloudKey() else { return .noAPIKey }
+        return await describeInTheCloud(nowMs: nowMs)
+    }
 
-        // Stage 2: Deep visual indexing via vision LLM, strictly governed by daily request budget
+    /// Who is asked in this cycle, and what it takes. Never both, and neither stands in for the other.
+    private enum Describer {
+        case openRouter(key: String, model: String)
+        case apple(shortcut: String)
+
+        var provider: DescriptionProvider {
+            switch self {
+            case .openRouter: .openRouter
+            case .apple: .apple
+            }
+        }
+    }
+
+    /// Stage 2: Deep visual indexing via vision LLM, strictly governed by daily request budget
+    func describeInTheCloud(nowMs: Int64) async -> BatchOutcome {
+        let freshCutoffMs = nowMs - Int64(freshLaneWindow * 1000)
+        let describer: Describer
+        switch DescriptionProvider.stored(in: settings) {
+        case .openRouter:
+            // The model before the key, as the status that the key sets must stay.
+            let model = Self.readIndexingModel(settings)
+            guard let apiKey = cloudKey() else { return .noAPIKey }
+            describer = .openRouter(key: apiKey, model: model)
+        case .apple:
+            guard let shortcut = DescriptionProvider.shortcutID(in: settings) else {
+                currentStatus = .needsShortcut
+                currentStatusMessage = "Choose a shortcut for Apple Cloud Pro in Settings, AI. Until then, frames are described on this Mac only."
+                return .waiting
+            }
+            let until = applePace.waitUntilMs
+            guard nowMs >= until else {
+                currentStatus = .waiting
+                let time = Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened)
+                currentStatusMessage = "Apple Cloud Pro failed three times in a row. Waiting until \(time)."
+                return .waiting
+            }
+            describer = .apple(shortcut: shortcut)
+        }
+        let isApple = describer.provider == .apple
+
         do {
-            let dailyRemaining = try await remainingDailyBudgetToday(nowMs: nowMs)
+            let dailyRemaining = try await remainingDailyBudgetToday(nowMs: nowMs, provider: describer.provider)
             guard dailyRemaining >= 1 else {
+                let budget = isApple ? Self.dailyAppleBudget : Self.dailyBackfillBudget
                 currentStatus = .budgetExhausted
-                currentStatusMessage = "Daily request limit (\(Self.dailyBackfillBudget)) reached · Resets at UTC midnight"
-                Log.info("[SemanticIndexer] Daily budget exhausted (\(Self.dailyBackfillBudget) requests used today)", category: .processing)
+                currentStatusMessage = isApple
+                    ? "Daily limit of \(budget) requests to Apple Cloud Pro reached · Resets at UTC midnight"
+                    : "Daily request limit (\(budget)) reached · Resets at UTC midnight"
+                Log.info("[SemanticIndexer] Daily budget exhausted (\(budget) requests used today)", category: .processing)
                 return .budgetExhausted
             }
 
-            refreshBatchControllerCeiling(nowMs: nowMs)
-            let plan = batchController.plan(nowMs: nowMs)
-            let dedupEnabled = Self.neighborDedupEnabled()
+            var plan: SemanticBatchController.Plan
+            if isApple {
+                plan = SemanticBatchController.Plan(targetN: Self.appleBatchSize, arm: SemanticIndexQueries.appleArm)
+            } else {
+                refreshBatchControllerCeiling(nowMs: nowMs)
+                plan = batchController.plan(nowMs: nowMs)
+            }
+            let largest = isApple ? Self.appleBatchSize : batchController.maxN
+            let dedupEnabled = Self.neighborDedupEnabled(settings)
             // With grouping on, a batch is filled with one frame per distinct screen, so the pool must be wide
             // enough to hold a full batch of distinct groups even when most pending frames are repeats.
-            let poolLimit = dedupEnabled ? max(96, batchController.maxN * 8) : batchController.maxN * 3 / 2
-            let candidates = try await database.selectPendingSemanticFrames(
-                limit: poolLimit, // headroom in case some get filtered out below
+            let poolLimit = dedupEnabled ? max(96, largest * 8) : largest * 3 / 2
+            var candidates = try await database.selectPendingSemanticFrames(
+                limit: poolLimit + (isApple ? appleAside.count : 0), // headroom in case some get filtered out below
                 freshCutoffMs: freshCutoffMs
             )
+            if isApple, !appleAside.isEmpty {
+                let others = candidates.filter { appleAside[$0.frameID] == nil }
+                if others.isEmpty, !candidates.isEmpty {
+                    candidates = candidates.filter { appleAside[$0.frameID] == false }
+                    plan = SemanticBatchController.Plan(targetN: 1, arm: plan.arm)
+                    if candidates.isEmpty {
+                        currentStatus = .idle
+                        currentStatusMessage = "Apple Cloud Pro gave no usable answer about some screens. They are left until skymac restarts."
+                        return .emptyQueue
+                    }
+                } else {
+                    candidates = others
+                }
+            }
 
             guard !candidates.isEmpty else {
                 currentStatus = .idle
@@ -361,12 +448,16 @@ public actor SemanticIndexer {
             // true forward temporal progression of the user's workflow.
             let sortedBatch = batch.sorted { $0.createdAtMs < $1.createdAtMs }
 
+            if case .apple(let shortcut) = describer, let missing = await shortcutProblem(shortcut) { return missing }
+
             currentStatus = .running
-            currentStatusMessage = "Deep indexing \(sortedBatch.count) frames..."
+            currentStatusMessage = isApple
+                ? "Describing \(sortedBatch.count) screens with Apple Cloud Pro..."
+                : "Deep indexing \(sortedBatch.count) frames..."
 
             let outcome = await dispatch(
                 batch: sortedBatch, siblings: siblingsByRepresentative,
-                lane: resolvedLane, model: model, apiKey: apiKey, plan: plan
+                lane: resolvedLane, describer: describer, plan: plan
             )
             // Shadow decisions are only worth keeping once the cloud answer to compare them with exists; recording
             // them for failed requests would add rows for every retry of an outage.
@@ -383,9 +474,9 @@ public actor SemanticIndexer {
     }
 
     /// The key for stage 2, or nil and the reason in the status. Nobody asked for this work, so macOS must not ask anybody about it.
-    func cloudKey(reading read: () -> OpenRouterCredentialsManager.KeyRead = OpenRouterCredentialsManager.getAPIKeyQuietly) -> String? {
+    func cloudKey(reading read: (() -> OpenRouterCredentialsManager.KeyRead)? = nil) -> String? {
         let before = currentStatus
-        switch read() {
+        switch read?() ?? readKey() {
         case .key(let key):
             return key
         case .missing:
@@ -554,7 +645,28 @@ public actor SemanticIndexer {
         Log.info("[SemanticIndexer] Vector re-embed: \(reembedded) restored, \(skipped) skipped, \(remaining) remaining", category: .processing)
     }
 
-    private func remainingDailyBudgetToday(nowMs: Int64) async throws -> Int {
+    /// Says so when the shortcut is gone or cannot be looked for; nothing is sent then.
+    private func shortcutProblem(_ shortcut: String) async -> BatchOutcome? {
+        do {
+            if try await appleCloud.shortcuts().contains(where: { $0.id == shortcut }) { return nil }
+            currentStatus = .needsShortcut
+            currentStatusMessage = "The shortcut chosen for Apple Cloud Pro is gone. Nothing is sent. Choose one in Settings, AI."
+        } catch {
+            currentStatus = .error
+            currentStatusMessage = "Apple Cloud Pro: the list of shortcuts cannot be read."
+        }
+        return .waiting
+    }
+
+    private var applePace: AppleCloudPace {
+        get {
+            settings.data(forKey: AppleCloudPace.defaultsKey)
+                .flatMap { try? JSONDecoder().decode(AppleCloudPace.self, from: $0) } ?? AppleCloudPace()
+        }
+        set { settings.set(try? JSONEncoder().encode(newValue), forKey: AppleCloudPace.defaultsKey) }
+    }
+
+    private func remainingDailyBudgetToday(nowMs: Int64, provider: DescriptionProvider) async throws -> Int {
         let utcCalendar = { () -> Calendar in
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = TimeZone(identifier: "UTC")!
@@ -564,6 +676,9 @@ public actor SemanticIndexer {
         let dayStart = utcCalendar.startOfDay(for: now)
         let dayStartMs = Int64(dayStart.timeIntervalSince1970 * 1000)
 
+        if provider == .apple {
+            return max(0, Self.dailyAppleBudget - (try await database.countAppleSemanticRequestsToday(utcDayStartMs: dayStartMs)))
+        }
         // Visual indexing ONLY counts its own requests (lane != 'search') so direct timeline searches never consume this budget
         let usedToday = try await database.countVisualIndexingSemanticRequestsToday(utcDayStartMs: dayStartMs)
         return max(0, Self.dailyBackfillBudget - usedToday)
@@ -573,10 +688,10 @@ public actor SemanticIndexer {
         batch: [SemanticIndexQueries.PendingFrame],
         siblings: [Int64: [SemanticIndexQueries.PendingFrame]] = [:],
         lane: String,
-        model: String,
-        apiKey: String,
+        describer: Describer,
         plan: SemanticBatchController.Plan
     ) async -> BatchOutcome {
+        let isApple = describer.provider == .apple
         var frameInputs: [OpenRouterClient.SemanticFrameInput] = []
         let baseTimeMs = batch.first?.createdAtMs ?? 0
 
@@ -609,6 +724,8 @@ public actor SemanticIndexer {
         }
 
         guard !frameInputs.isEmpty else { return .emptyQueue }
+        // The person may have picked the other one while the pictures were made.
+        guard DescriptionProvider.stored(in: settings) == describer.provider else { return .emptyQueue }
 
         let requestedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         let requestRowID: Int64
@@ -633,11 +750,17 @@ public actor SemanticIndexer {
         var writtenFrameIDs: [Int64] = []
         var propagatedCount = 0
         do {
-            let outcome = try await openRouterClient.describeFramesDetailed(
-                frames: frameInputs,
-                apiKey: apiKey,
-                model: model
-            )
+            let outcome: OpenRouterClient.DescribeOutcome
+            switch describer {
+            case .openRouter(let apiKey, let model):
+                outcome = try await openRouterClient.describeFramesDetailed(frames: frameInputs, apiKey: apiKey, model: model)
+            case .apple(let shortcut):
+                let settings = self.settings
+                outcome = try await appleCloud.describe(frameInputs, shortcut: shortcut) {
+                    settings.bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey)
+                        && DescriptionProvider.stored(in: settings) == .apple && DescriptionProvider.shortcutID(in: settings) == shortcut
+                }
+            }
             let parsed = outcome.parsed
 
             let indexedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
@@ -656,7 +779,10 @@ public actor SemanticIndexer {
                 // The rest of this frame's near-identical run shares its description. Each sibling gets its own
                 // FTS row (retention deletes per frame, so rows must not be shared). Best-effort: a sibling that
                 // fails to write simply stays pending and is described on a later cycle.
-                for sibling in siblings[result.frameID] ?? [] {
+                let copies = siblings[result.frameID] ?? []
+                // Named before they are written, so that none of Apple's words can pass for another's.
+                if isApple, !copies.isEmpty { try await nameAppleCopies(copies.map(\.frameID), nowMs: indexedAtMs) }
+                for sibling in copies {
                     do {
                         try await database.writeSemanticDescription(
                             frameID: sibling.frameID, description: result.description, indexedAtMs: indexedAtMs
@@ -668,7 +794,7 @@ public actor SemanticIndexer {
                     }
                 }
             }
-            failureBackoff.recordSuccess()
+            if isApple { applePace.succeeded() } else { failureBackoff.recordSuccess() }
             if propagatedCount > 0 {
                 let runs = siblings.values.filter { !$0.isEmpty }
                 try? await database.recordMetricEvent(
@@ -713,13 +839,15 @@ public actor SemanticIndexer {
                 )
             )
             let meanChars: Double? = parsed.isEmpty ? nil : Double(parsed.reduce(0) { $0 + $1.description.count }) / Double(parsed.count)
-            await recordBatchOutcome(
-                .completed(sent: frameInputs.count, parsed: parsed.count, truncated: outcome.truncated, meanChars: meanChars),
-                plan: plan
-            )
+            if !isApple {
+                await recordBatchOutcome(
+                    .completed(sent: frameInputs.count, parsed: parsed.count, truncated: outcome.truncated, meanChars: meanChars),
+                    plan: plan
+                )
+            }
 
             currentStatus = .running
-            currentStatusMessage = "Indexed \(parsed.count) frames (lane=\(lane))"
+            currentStatusMessage = isApple ? "Described \(parsed.count) screens with Apple Cloud Pro" : "Indexed \(parsed.count) frames (lane=\(lane))"
 
             Log.info(
                 "[SemanticIndexer] Batch complete: \(parsed.count) described, \(unparsedFrameIDs.count) unparsed (lane=\(lane))",
@@ -747,11 +875,14 @@ public actor SemanticIndexer {
                     httpStatus: 0,
                     errorMessage: "cancelled"
                 )
-                return .error("cancelled")
+                return isApple ? .waiting : .error("cancelled")
             }
 
             let nsError = error as NSError
-            let isTransient = Self.isTransientError(nsError)
+            // Apple's failures are the request's: no frame pays for one.
+            let isTransient = isApple || Self.isTransientError(nsError)
+            // Only the kind of Apple's error is kept: its words can quote the shortcut.
+            let appleKind = isApple ? (error as? AppleCloudError)?.kind ?? "other" : nil
             // Only frames that never committed a description need to be reconsidered — anything
             // in `writtenFrameIDs` already durably committed its own transaction (status=2)
             // before this frame threw; reverting it to pending would have the next cycle's
@@ -772,10 +903,10 @@ public actor SemanticIndexer {
             try? await database.updateSemanticIndexRequestOutcome(
                 requestRowID: requestRowID,
                 status: "failed",
-                httpStatus: nsError.code,
-                errorMessage: nsError.localizedDescription
+                httpStatus: isApple ? 0 : nsError.code,
+                errorMessage: appleKind ?? nsError.localizedDescription
             )
-            let errorKind = Self.errorKind(of: nsError)
+            let errorKind = appleKind ?? Self.errorKind(of: nsError)
             try? await database.updateSemanticIndexRequestTelemetry(
                 requestRowID: requestRowID,
                 telemetry: SemanticIndexQueries.RequestTelemetry(
@@ -787,6 +918,19 @@ public actor SemanticIndexer {
                 metricType: .semanticIndexBatchOutcome,
                 metadata: "{\"outcome\":\"failed\",\"lane\":\"\(lane)\",\"transient\":\(isTransient),\"n\":\(frameInputs.count),\"arm\":\"\(plan.arm)\",\"errorKind\":\"\(errorKind)\"}"
             )
+            if let appleKind {
+                if error as? AppleCloudError == .unusableAnswer {
+                    let asked = frameInputs.flatMap { [$0.frameID] + (siblings[$0.frameID] ?? []).map(\.frameID) }
+                    for frameID in asked { appleAside[frameID] = frameInputs.count == 1 }
+                }
+                applePace.failed(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+                currentStatus = .error
+                currentStatusMessage = "Apple Cloud Pro did not describe the screens (\(appleKind)). It is tried again."
+                Log.warning("[SemanticIndexer] Apple's cloud failed: \(appleKind)", category: .processing)
+                // Not .error: its delay is OpenRouter's backoff.
+                return .waiting
+            }
+
             // Only API/transport errors are evidence about batch size; a local DB failure is not.
             if let controllerOutcome = Self.controllerOutcome(for: nsError, sent: frameInputs.count) {
                 await recordBatchOutcome(controllerOutcome, plan: plan)
@@ -976,9 +1120,14 @@ public actor SemanticIndexer {
     private func reuseDescription(
         of source: Int64, for group: SemanticFrameGrouper.Group, byID: [Int64: SemanticIndexQueries.PendingFrame]
     ) async -> Bool {
-        guard let description = try? await database.getSemanticDescription(frameID: source), !description.isEmpty else { return false }
+        guard let description = try? await database.getSemanticDescription(frameID: source), !description.isEmpty,
+              let isApples = try? await database.isAppleDescribedSemanticFrame(frameID: source) else { return false }
         let vector = await vectorEngine.embedTextOnDevice(description)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        if isApples {
+            let members = ([group.representative] + group.siblings).map(\.frameID)
+            guard (try? await nameAppleCopies(members, nowMs: nowMs)) != nil else { return false }
+        }
         var representativeWritten = false
         for member in [group.representative] + group.siblings where byID[member.frameID] != nil {
             do {
@@ -991,6 +1140,14 @@ public actor SemanticIndexer {
             }
         }
         return representativeWritten
+    }
+
+    /// A row that sends nothing: it says which frames got Apple's words, which must not teach another model.
+    private func nameAppleCopies(_ frameIDs: [Int64], nowMs: Int64) async throws {
+        let row = try await database.recordSemanticIndexDispatch(
+            frameIDs: frameIDs, lane: "copy", requestedAtMs: nowMs, arm: SemanticIndexQueries.appleCopyArm
+        )
+        try await database.updateSemanticIndexRequestOutcome(requestRowID: row, status: "copy", httpStatus: nil, errorMessage: nil)
     }
 
     private func recordGate(_ result: GateResult) async {
@@ -1022,8 +1179,7 @@ public actor SemanticIndexer {
         return SemanticIndexGate.mode(stored: storedGateMode(), hasModel: gate != nil)
     }
 
-    private static func neighborDedupEnabled() -> Bool {
-        let defaults = UserDefaults(suiteName: OpenRouterCredentialsManager.settingsSuiteName) ?? .standard
+    private static func neighborDedupEnabled(_ defaults: UserDefaults) -> Bool {
         return defaults.object(forKey: neighborDedupDefaultsKey) as? Bool ?? true
     }
 
@@ -1114,7 +1270,13 @@ public actor SemanticIndexer {
 
     // MARK: - Frame extraction
 
+    /// For tests: pictures without a video to read them from.
+    func useFrameImages(_ image: @escaping @Sendable (Int64) async throws -> Data) {
+        frameImage = image
+    }
+
     private func extractDownscaledJPEG(for frame: SemanticIndexQueries.PendingFrame) async throws -> Data {
+        if let frameImage { return try await frameImage(frame.frameID) }
         guard let frameWithInfo = try await database.getFrameWithVideoInfoByID(id: FrameID(value: frame.frameID)) else {
             throw ProcessingError.invalidVideoPath(path: "frame \(frame.frameID) not found")
         }
@@ -1183,8 +1345,7 @@ public actor SemanticIndexer {
 
     // MARK: - Settings
 
-    private static func readIndexingModel() -> String {
-        let defaults = UserDefaults(suiteName: OpenRouterCredentialsManager.settingsSuiteName) ?? .standard
+    private static func readIndexingModel(_ defaults: UserDefaults) -> String {
         let stored = defaults.string(forKey: OpenRouterCredentialsManager.indexingModelDefaultsKey)
         // Defensively reject the Settings UI's "custom" picker sentinel (and empty strings) —
         // it must never be sent to OpenRouter as a literal model slug. The Settings UI itself

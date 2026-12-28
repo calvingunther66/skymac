@@ -96,6 +96,8 @@ struct HealthState {
             case .error: wrong.append("descriptions are failing")
             case .awaitingKey: wrong.append("descriptions need a key")
             case .needsPermission: wrong.append("descriptions need your OK")
+            case .needsShortcut: wrong.append("descriptions need a shortcut")
+            case .waiting: wrong.append("descriptions are waiting after failures")
             default: break
             }
         }

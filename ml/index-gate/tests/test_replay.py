@@ -22,7 +22,7 @@ SCHEMA = """
     CREATE TABLE searchRanking_content (id INTEGER PRIMARY KEY, c0, c1, c2);
     CREATE TABLE semantic_doc_frame (docid INTEGER PRIMARY KEY, frameId INTEGER, createdAt INTEGER);
     CREATE TABLE semanticRanking_content (id INTEGER PRIMARY KEY, c0);
-    CREATE TABLE semantic_index_requests (id INTEGER PRIMARY KEY, requestedAt INTEGER, frameIds TEXT, status TEXT, lane TEXT);
+    CREATE TABLE semantic_index_requests (id INTEGER PRIMARY KEY, requestedAt INTEGER, frameIds TEXT, status TEXT, lane TEXT, arm TEXT);
     CREATE TABLE tag (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE segment_tag (segmentId INTEGER, tagId INTEGER);
     CREATE TABLE input_event (tsMs INTEGER, kind TEXT, typedCount INTEGER, bundleID TEXT, windowTitle TEXT, redacted INTEGER);
@@ -58,7 +58,11 @@ exclude_window_patterns = ["Sign in"]
             con.execute("INSERT INTO semantic_doc_frame VALUES (?,?,?)", (i, i, row["ms"]))
             con.execute("INSERT INTO semanticRanking_content VALUES (?,?)", (i, row["description"]))
             if row["sent"]:
-                con.execute("INSERT INTO semantic_index_requests VALUES (NULL,?,?,'success','fresh')", (row["ms"], json.dumps([i])))
+                con.execute("INSERT INTO semantic_index_requests VALUES (NULL,?,?,'success','fresh',?)",
+                            (row["ms"], json.dumps([i]), row.get("arm")))
+            if row.get("copy_of_apple"):
+                con.execute("INSERT INTO semantic_index_requests VALUES (NULL,?,?,'copy','copy','apple-cloud-copy')",
+                            (row["ms"], json.dumps([i])))
         con.executemany("INSERT INTO input_event VALUES (?,?,?,?,?,0)", input_events)
         con.commit()
         con.close()
@@ -83,6 +87,17 @@ def test_only_descriptions_from_the_cloud_model_become_labels(make):
     ])
     assert data.a["frame"].tolist() == [1]
     assert data.dropped == {"copies": 1, "redacted": 1, "denied": 3, "no_text": 0, "encrypted": 1}
+
+
+def test_what_apples_model_wrote_never_becomes_a_label(make):
+    data = make([
+        dict(ms=DAY, text=words(0, 20)),
+        dict(ms=DAY + 1000, text=words(0, 20), arm="apple-cloud"),
+        # Asked of the cloud before without an answer for it, then given Apple's words as a copy.
+        dict(ms=DAY + 2000, text=words(0, 20), copy_of_apple=True),
+    ])
+    assert data.a["frame"].tolist() == [1]
+    assert data.dropped["apple"] == 2
 
 
 def test_reuse_only_looks_back_and_never_chains(make):

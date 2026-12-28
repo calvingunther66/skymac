@@ -14,6 +14,9 @@ public enum SemanticIndexStatus: String, Sendable, Equatable {
     case disabled = "Off"
     case restarting = "Restarting"
     case pausedForPressure = "Paused (Memory Pressure)"
+    /// Apple's cloud: no shortcut to ask it by, or left alone after failures.
+    case needsShortcut = "No Shortcut"
+    case waiting = "Waiting"
 }
 
 /// Snapshot of AI visual semantic-indexing progress, for the System Monitor.

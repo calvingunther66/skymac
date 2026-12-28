@@ -233,11 +233,11 @@ public struct Consent: Sendable {
         public var opened: App?
         /// The title of the window of the step: the pane of System Settings, or what a terminal runs.
         public var window: String?
-        /// It is sure that no Claude runs in any terminal. Without that a grant counts for nothing in one.
-        public var terminalsAreClear: Bool
+        /// It is sure that no Claude gets what is typed into that window of a terminal. Without that a grant counts for nothing there.
+        public var terminalIsClear: Bool
 
-        public init(items: [Item], app: App? = nil, opened: App? = nil, window: String? = nil, terminalsAreClear: Bool = false) {
-            (self.items, self.app, self.opened, self.window, self.terminalsAreClear) = (items, app, opened, window, terminalsAreClear)
+        public init(items: [Item], app: App? = nil, opened: App? = nil, window: String? = nil, terminalIsClear: Bool = false) {
+            (self.items, self.app, self.opened, self.window, self.terminalIsClear) = (items, app, opened, window, terminalIsClear)
         }
 
         /// The item that lets the whole app be used.

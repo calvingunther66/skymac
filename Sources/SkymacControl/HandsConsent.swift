@@ -68,6 +68,8 @@ extension Hands {
         if !allowed.isEmpty { note("ticked", allowed) }
         if !refused.isEmpty { note("refused", refused) }
         onConsent(.answered(card, allowed))
+        // Right after their click, so that it is plain what macOS asks this for.
+        if allowed.contains(where: { $0.kind != .open && $0.app?.bundleID == "com.apple.Terminal" }) { await askForTerminal() }
         try check(request)
         guard !allowed.isEmpty else { return .failed("the person did not allow it. Do not ask again for the same, and do not try another way. Tell them what is left.") }
         var text = "Allowed until \(card.until.formatted(date: .omitted, time: .shortened)), only this:\n" + allowed.map { "- \($0.words)" }.joined(separator: "\n")
@@ -135,13 +137,13 @@ extension Hands {
     static let accessGone = "the extra access for this has ended or is used up, or the window is not the one it was allowed in. Look again."
 
     /// Takes up what a step relies on, at the last moment before it is made. False, and the step is not made, if that ended
-    /// or is used up, if the window changed, or if a Claude may now run in a terminal. Nothing waits in here.
+    /// or is used up, if the window changed, or if a Claude may now get what is typed there. Nothing waits in here.
     func spend(_ pass: Pass, in running: NSRunningApplication?, _ app: AppContext, at spot: Spot? = nil) -> Bool {
         guard let item = pass.item else { return true }
         guard allowed(for: request).contains(where: { $0.id == item }) else { return false }
         if let running, Gate.isTerminal(app) || Gate.bindsWindow(app) {
             guard windowTitle(of: running, at: spot) == pass.window else { return false }
-            if Gate.isTerminal(app), !terminalsAreClear() { return false }
+            if Gate.isTerminal(app), !terminalIsClear(running, window(of: running, at: spot)) { return false }
         }
         use(item, app: app.name)
         return true
@@ -150,10 +152,17 @@ extension Hands {
     /// The window that the step is in, which need not be the one in front. A place without a control is in no known one.
     private func windowTitle(of app: NSRunningApplication, at spot: Spot?) -> String? {
         if case .place = spot { return nil }
-        if case .control(let node, _) = spot, let window = node.attr(kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() {
-            return AXNode(window as! AXUIElement).title
-        }
-        return titleOfWindow(app)
+        return Self.window(around: spot).map(\.title) ?? titleOfWindow(app)
+    }
+
+    private func window(of app: NSRunningApplication, at spot: Spot?) -> AXNode? {
+        if case .place = spot { return nil }
+        return Self.window(around: spot) ?? Terminals.focusedWindow(of: app)
+    }
+
+    private static func window(around spot: Spot?) -> AXNode? {
+        guard case .control(let node, _) = spot, let window = node.attr(kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        return AXNode(window as! AXUIElement)
     }
 
     /// What a grant says about one step. Nil if nothing is open, and then nothing is looked up.
@@ -164,7 +173,7 @@ extension Hands {
         let isTerminal = identity.map { Gate.isTerminal(AppContext(name: $0.name, bundleID: $0.bundleID)) } ?? false
         return Consent.Access(
             items: items, app: identity, opened: opening, window: app.flatMap { windowTitle(of: $0, at: spot) },
-            terminalsAreClear: isTerminal && terminalsAreClear())
+            terminalIsClear: isTerminal && app.map { terminalIsClear($0, window(of: $0, at: spot)) } == true)
     }
 
     /// Whether shortcuts and links may not start anything, since a program outside was given something strong.

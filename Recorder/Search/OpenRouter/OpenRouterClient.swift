@@ -551,6 +551,39 @@ public final class OpenRouterClient: Sendable {
         return (parsed: outcome.parsed, unparsedFrameIDs: outcome.unparsedFrameIDs)
     }
 
+    /// What is asked about a batch of screens, whoever answers.
+    static func descriptionPrompt(for frames: [SemanticFrameInput]) -> String {
+        var frameContextLines: [String] = []
+        for (index, frame) in frames.enumerated() {
+            var metaParts: [String] = []
+            if let time = frame.relativeTimeDescription { metaParts.append("Time: \(time)") }
+            if let app = frame.appName { metaParts.append("App: \(app)") }
+            // Defense in depth: callers already scrub, but this is the egress point, so make
+            // sure no query string, fragment or credential leaves in the text metadata.
+            if let title = frame.windowTitle { metaParts.append("Window: \"\(CloudIndexingPolicy.scrubURLs(in: title))\"") }
+            if let url = frame.browserURL { metaParts.append("URL: \(CloudIndexingPolicy.scrubURLField(url))") }
+            let metaString = metaParts.isEmpty ? "" : " (\(metaParts.joined(separator: ", ")))"
+            frameContextLines.append("- Image \(index + 1)\(metaString)")
+        }
+
+        let contextSummary = frameContextLines.joined(separator: "\n")
+
+        return """
+            You are analyzing a chronological sequence of \(frames.count) user screen captures to build an in-depth, cross-referenced visual index for a search engine.
+
+            Sequence context:
+            \(contextSummary)
+
+            For each image, generate an in-depth multi-layer semantic description (1-2 dense sentences, max 60 words) that captures:
+            1. Visual Content: What is visually shown on screen (UI components, diagrams, graphs, code blocks, layout, media).
+            2. Workflow & Cross-Frame Transitions: How this screen connects to the surrounding workflow stream (e.g. "Switched from reading Safari docs to VSCode to edit database query", "Modal confirmation dialog appeared after form submission in prior screen", "Executing tests in terminal after code changes").
+            3. Key Entities & Intent: Specific tools, topics, functions, files, or error states.
+
+            Respond with ONLY a JSON array, no markdown fences:
+            [{"image": 1, "description": "..."}, {"image": 2, "description": "..."}, ...]
+            """
+    }
+
     /// Sends a chronological batch of screenshots to a vision model with multi-layer cross-referencing instructions:
     /// analyzing visual structure, workflow transitions between frames, and key entities/intent.
     public func describeFramesDetailed(
@@ -580,35 +613,7 @@ public final class OpenRouterClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 90
 
-        var frameContextLines: [String] = []
-        for (index, frame) in frames.enumerated() {
-            var metaParts: [String] = []
-            if let time = frame.relativeTimeDescription { metaParts.append("Time: \(time)") }
-            if let app = frame.appName { metaParts.append("App: \(app)") }
-            // Defense in depth: callers already scrub, but this is the egress point, so make
-            // sure no query string, fragment or credential leaves in the text metadata.
-            if let title = frame.windowTitle { metaParts.append("Window: \"\(CloudIndexingPolicy.scrubURLs(in: title))\"") }
-            if let url = frame.browserURL { metaParts.append("URL: \(CloudIndexingPolicy.scrubURLField(url))") }
-            let metaString = metaParts.isEmpty ? "" : " (\(metaParts.joined(separator: ", ")))"
-            frameContextLines.append("- Image \(index + 1)\(metaString)")
-        }
-
-        let contextSummary = frameContextLines.joined(separator: "\n")
-
-        let promptText = """
-            You are analyzing a chronological sequence of \(frames.count) user screen captures to build an in-depth, cross-referenced visual index for a search engine.
-
-            Sequence context:
-            \(contextSummary)
-
-            For each image, generate an in-depth multi-layer semantic description (1-2 dense sentences, max 60 words) that captures:
-            1. Visual Content: What is visually shown on screen (UI components, diagrams, graphs, code blocks, layout, media).
-            2. Workflow & Cross-Frame Transitions: How this screen connects to the surrounding workflow stream (e.g. "Switched from reading Safari docs to VSCode to edit database query", "Modal confirmation dialog appeared after form submission in prior screen", "Executing tests in terminal after code changes").
-            3. Key Entities & Intent: Specific tools, topics, functions, files, or error states.
-
-            Respond with ONLY a JSON array, no markdown fences:
-            [{"image": 1, "description": "..."}, {"image": 2, "description": "..."}, ...]
-            """
+        let promptText = Self.descriptionPrompt(for: frames)
 
         var contentParts: [[String: Any]] = [["type": "text", "text": promptText]]
         for frame in frames {

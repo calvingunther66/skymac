@@ -194,7 +194,8 @@ public final class RecorderHost: NSObject {
     public func showKeySettings() { whenReady { LaunchMenuRouting.showKeySettings() } }
     /// The descriptions from the cloud wait, because macOS wants to ask the person about the key first.
     public var keyNeedsPerson: Bool {
-        settingsStore.bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey) && OpenRouterCredentialsManager.keyNeedsPerson
+        settingsStore.bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey)
+            && DescriptionProvider.stored(in: settingsStore) == .openRouter && OpenRouterCredentialsManager.keyNeedsPerson
     }
 
     /// skymac://timeline, skymac://search and skymac://ask.

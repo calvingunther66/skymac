@@ -198,8 +198,10 @@ public final class Hands {
         if let front = node.attr(kAXFocusedWindowAttribute), CFGetTypeID(front) == AXUIElementGetTypeID() { return AXNode(front as! AXUIElement).title }
         return node.windows.first?.title
     }
-    /// Whether it is sure that no Claude runs in any terminal. A test puts its own in this place.
-    lazy var terminalsAreClear: @MainActor () -> Bool = { Terminals.areClear() }
+    /// Whether it is sure that no Claude gets what is typed into that window of a terminal. A test puts its own in this place.
+    lazy var terminalIsClear: @MainActor (NSRunningApplication, AXNode?) -> Bool = { Terminals.areClear() || Terminals.isClear($0, $1) }
+    /// Has macOS ask whether skymac may ask Terminal what a window shows, if that is of use now. A test puts its own in this place.
+    lazy var askForTerminal: @MainActor () async -> Void = { if !Terminals.areClear() { await Terminals.askForTerminal() } }
     /// Another card, or macOS's question, waits for them.
     public var isAskingElse: @MainActor () -> Bool = { false }
 

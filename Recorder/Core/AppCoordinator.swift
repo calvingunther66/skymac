@@ -3911,10 +3911,13 @@ public actor AppCoordinator {
         var utcCalendar = Calendar(identifier: .gregorian)
         utcCalendar.timeZone = TimeZone(identifier: "UTC")!
         let dayStartMs = Int64(utcCalendar.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
-        let visualRequestsToday = (try? await services.database.countVisualIndexingSemanticRequestsToday(utcDayStartMs: dayStartMs)) ?? 0
+        let defaults = UserDefaults(suiteName: OpenRouterCredentialsManager.settingsSuiteName) ?? .standard
+        let isApple = DescriptionProvider.stored(in: defaults) == .apple
+        let visualRequestsToday = (isApple
+            ? try? await services.database.countAppleSemanticRequestsToday(utcDayStartMs: dayStartMs)
+            : try? await services.database.countVisualIndexingSemanticRequestsToday(utcDayStartMs: dayStartMs)) ?? 0
         let searchRequestsToday = (try? await services.database.countSearchSemanticRequestsToday(utcDayStartMs: dayStartMs)) ?? 0
 
-        let defaults = UserDefaults(suiteName: OpenRouterCredentialsManager.settingsSuiteName) ?? .standard
         let isEnabled = defaults.bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey)
 
         let statusInfo = await services.semanticIndexer.getStatusInfo()
@@ -3923,7 +3926,7 @@ public actor AppCoordinator {
             indexed: detailed.indexed,
             eligibleTotal: detailed.eligibleTotal,
             backfillRequestsToday: visualRequestsToday,
-            dailyBackfillBudget: SemanticIndexer.dailyBackfillBudget,
+            dailyBackfillBudget: isApple ? SemanticIndexer.dailyAppleBudget : SemanticIndexer.dailyBackfillBudget,
             searchRequestsToday: searchRequestsToday,
             dailySearchBudget: SemanticIndexStatistics.defaultDailySearchBudget,
             isEnabled: isEnabled,
@@ -3934,6 +3937,11 @@ public actor AppCoordinator {
             baselineIndexedCount: detailed.baselineIndexed,
             deepIndexedCount: detailed.deepIndexed
         )
+    }
+
+    /// What describing is doing, in words, for the AI settings.
+    public func getSemanticIndexStatusMessage() async -> String? {
+        await services.semanticIndexer.getStatusInfo().message
     }
 
     /// Get the count of direct AI searches performed today against the dedicated 100-request quota.

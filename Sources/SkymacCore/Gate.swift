@@ -133,8 +133,8 @@ public enum Gate {
             if case .keys(let keys) = action, ["escape", "tab"].contains(combo(keys).subtracting(["shift"]).first) {} else { return refusal }
         }
         // A terminal where Claude runs is one of Claude's windows: what is typed there can answer its own questions. A title need
-        // not say so, so it has to be sure that none runs in any terminal.
-        if isTerminal(app), !access.terminalsAreClear || access.window.map({ Words($0).containsAny(["claude"]) }) != false { return refusal }
+        // not say so, so it has to be sure that none gets it.
+        if isTerminal(app), !access.terminalIsClear || access.window.map({ Words($0).containsAny(["claude"]) }) != false { return refusal }
         let step = access.step(action, on: target)
         guard let closed else {
             guard case .ask = core else { return Decision(verdict: core) }
