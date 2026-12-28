@@ -635,13 +635,15 @@ public enum Gate {
             return .allow
         default: break
         }
+        // A page can be somebody's mail, so in a browser it counts as one.
+        let isMail = isMessaging(app) || isBrowser(app) || target?.isInWebPage == true
         if isPlain || held == ["alt"] || held == ["alt", "shift"] {
-            // A single letter archives or deletes in some web apps.
-            if key.count == 1, target?.isText != true { return .ask("it is a one-letter shortcut", [.unclear]) }
+            // A single letter archives, deletes or sends in some web apps, and nothing on the screen says which.
+            if key.count == 1, target?.isText != true { return .ask("it is a one-letter shortcut", isMail ? [.unclear, .delete, .send] : [.unclear]) }
             return .allow
         }
-        // In an app for messages, a shortcut that is not known may well send: Shift-Command-D does in Mail.
-        var unknown: Set<Risk> = held.contains("cmd") && isMessaging(app) ? [.unclear, .send] : [.unclear]
+        // In mail and the like, a shortcut that is not known may well send or delete: Shift-Command-D sends in Mail.
+        var unknown: Set<Risk> = isMail ? [.unclear, .delete, .send] : [.unclear]
         if held.contains("cmd"), key == "q" { unknown = [.change] }
         let plainShortcuts: Set = [
             "a", "c", "x", "v", "z", "f", "g", "n", "t", "l", "r", "b", "i", "u", "s", "o", "+", "=", "-", "0",
@@ -691,6 +693,16 @@ public enum Gate {
             "mail", "messages", "outlook", "slack", "discord", "telegram", "whatsapp", "signal", "teams", "messenger", "spark",
             "superhuman", "mimestream", "beeper",
         ])
+    }
+
+    /// By the start of its identifier.
+    private static let browsers = [
+        "com.apple.safari", "com.google.chrome", "org.chromium.", "org.mozilla.", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.",
+        "com.vivaldi.", "com.operasoftware.", "com.kagi.", "app.zen-browser.", "ai.perplexity.comet", "com.openai.atlas", "com.duckduckgo.",
+    ]
+    static func isBrowser(_ app: AppContext) -> Bool {
+        let id = app.bundleID?.lowercased() ?? ""
+        return browsers.contains(where: id.hasPrefix) || Words(app.name).containsAny(["browser"])
     }
 
     private static let ownApps = ["io.github.calvingunther66.skymac", "com.anthropic."]

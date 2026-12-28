@@ -7,6 +7,7 @@ import Testing
 @Suite struct TaskTests {
     private static func app(_ name: String, _ id: String) -> Consent.App { Consent.App(name: name, bundleID: id, path: "/Applications/\(name).app", signer: "apple") }
     private let mail = app("Mail", "com.apple.mail"), notes = app("Notes", "com.apple.Notes"), shortcuts = app("Shortcuts", "com.apple.shortcuts")
+    private let safari = app("Safari", "com.apple.Safari")
     private let settings = app("System Settings", "com.apple.systempreferences"), passwords = app("Passwords", "com.apple.Passwords")
 
     private func context(_ app: Consent.App) -> AppContext { AppContext(name: app.name, bundleID: app.bundleID) }
@@ -37,7 +38,13 @@ import Testing
             (.press, button("Submit", dialog: "Enter your card number and pay"), mail, [.send, .spend, .secret]),
             (.press, nil, mail, [.unclear]),
             (.keys(["cmd", "return"]), button("Delete"), mail, [.send, .delete]),
-            (.keys(["cmd", "shift", "d"]), field(), mail, [.unclear, .send]),
+            // In somebody's mail, in its app or in a browser, a key alone can send or delete.
+            (.keys(["cmd", "shift", "d"]), field(), mail, [.unclear, .delete, .send]),
+            (.keys(["e"]), button("x"), mail, [.unclear, .delete, .send]),
+            (.keys(["e"]), nil, safari, [.unclear, .delete, .send]),
+            (.keys(["shift", "3"]), button("x"), safari, [.unclear, .delete, .send]),
+            (.keys(["cmd", "shift", "x"]), field(), safari, [.unclear, .delete, .send]),
+            (.keys(["e"]), ActionTarget(role: "AXGroup", names: ["Inbox"], isInWebPage: true), notes, [.unclear, .delete, .send]),
             (.keys(["cmd", "q"]), field(), notes, [.change]),
             (.keys(["cmd", "delete"]), field(), notes, [.delete]),
             (.keys(["e"]), button("x"), notes, [.unclear]),

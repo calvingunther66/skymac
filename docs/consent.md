@@ -42,8 +42,9 @@ like that can do anything, so allow an app only for a task that you would let it
 control is read first, if a picture can be read, and counts by its kind. A password manager is the exception: there a step that
 skymac cannot identify is always asked about, since it may copy or show a secret, as is agreeing to a dialog that only
 warns, and so are Command-C, X, P and R, and a press,
-Return or Space on what says copy, show, reveal, fill or the like, by its name or by what is drawn on it. In an app for messages, a Command shortcut that is
-not known also counts as `send`.
+Return or Space on what says copy, show, reveal, fill or the like, by its name or by what is drawn on it. In an app for mail or messages, in
+a browser and in any web page, a one-letter shortcut and one that is not known also count as `delete` and `send`: in webmail a single
+key can do either, and nothing on the screen says which.
 
 **Typing that may run in a terminal inside an app counts as `terminal`** when skymac asks about it: where what has the focus says
 it is a terminal, and in editors such as Visual Studio Code, Cursor, Zed and Xcode also Return, a line break and Control
