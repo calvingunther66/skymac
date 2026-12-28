@@ -48,6 +48,15 @@ final class HealthStateTests: XCTestCase {
         XCTAssertEqual(state.verdict.words, "The recording can’t be saved and descriptions can’t be checked.")
     }
 
+    func testDescriptionsThatWaitAfterFailuresAreNotWell() {
+        var state = HealthState()
+        state.text = .upToDate
+        state.descriptions = .ready(.init(
+            indexed: 0, eligibleTotal: 1, backfillRequestsToday: 0, dailyBackfillBudget: 1, isEnabled: true, status: .waiting))
+        XCTAssertEqual(state.verdict.words, "Descriptions are waiting after failures.")
+        XCTAssertTrue(state.verdict.isTrouble)
+    }
+
     func testTwelveHoursOfTenMinuteBarsOldestFirst() {
         let bars = HealthState.bars([0: 2, 9: 1, 10: 5, 719: 7, 720: 100, -1: 100])
         XCTAssertEqual(bars.count, 72)

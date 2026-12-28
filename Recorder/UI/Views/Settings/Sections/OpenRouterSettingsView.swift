@@ -13,6 +13,19 @@ public struct OpenRouterSettingsView: View {
     /// Changes when a key is saved or removed.
     @AppStorage(OpenRouterCredentialsManager.hasKeyDefaultsKey, store: settingsStore) private var hasStoredKey = false
 
+    @AppStorage(DescriptionProvider.defaultsKey, store: settingsStore) private var describedBy = DescriptionProvider.openRouter
+    @AppStorage(DescriptionProvider.shortcutIDKey, store: settingsStore) private var shortcutID = ""
+    @AppStorage(DescriptionProvider.shortcutNameKey, store: settingsStore) private var shortcutName = ""
+
+    @State private var shortcuts: [AppleShortcut] = []
+    @State private var shortcutsRead = false
+    @State private var isTestingShortcut = false
+    @State private var shortcutResult: String?
+    @State private var shortcutResultIsProblem = false
+    @State private var activity: String?
+    /// What describing is doing now.
+    private let describing: @MainActor () async -> String?
+
     // The pickers' choices are not the stored models: "custom" must never be stored as one.
     @State private var modelChoice = ""
     @State private var customModel = ""
@@ -27,7 +40,9 @@ public struct OpenRouterSettingsView: View {
     @State private var isRestarting = false
     @State private var restartStatus: String?
 
-    public init() {}
+    public init(describing: @escaping @MainActor () async -> String? = { nil }) {
+        self.describing = describing
+    }
 
     public var body: some View {
         AIPage(
@@ -41,9 +56,22 @@ public struct OpenRouterSettingsView: View {
             usualIndexingModel: OpenRouterCredentialsManager.defaultIndexingModel,
             indexingChoice: Binding(get: { indexingChoice }, set: { indexingChoice = $0; if $0 != "custom" { indexingModel = $0 } }),
             customIndexingModel: $customIndexingModel, applyIndexingModel: { apply(customIndexingModel) { indexingModel = $0 } },
-            isRestarting: isRestarting, restartStatus: restartStatus, restartIndexing: restartIndexing
+            isRestarting: isRestarting, restartStatus: restartStatus, restartIndexing: restartIndexing,
+            describedBy: $describedBy, shortcuts: shortcuts, shortcutsRead: shortcutsRead,
+            shortcut: Binding(get: { shortcutID }, set: pickShortcut), shortcutName: shortcutName,
+            refreshShortcuts: { Task { await readShortcuts() } }, testShortcut: testShortcut, isTestingShortcut: isTestingShortcut,
+            shortcutResult: shortcutResult, shortcutResultIsProblem: shortcutResultIsProblem, activity: activity
         )
         .onAppear(perform: load)
+        // The shortcuts are asked for only when the page shows with Apple picked, and on Refresh.
+        .task(id: describedBy) {
+            guard describedBy == .apple else { return }
+            await readShortcuts()
+            while !Task.isCancelled {
+                activity = await describing()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
         .confirmationDialog("Remove the OpenRouter key?", isPresented: $isRemoving) {
             Button("Remove Key", role: .destructive, action: deleteKey)
         } message: {
@@ -135,6 +163,39 @@ public struct OpenRouterSettingsView: View {
                 report(error.localizedDescription, isProblem: true)
             }
             isTesting = false
+        }
+    }
+
+    private func pickShortcut(_ id: String) {
+        shortcutID = id
+        shortcutName = shortcuts.first { $0.id == id }?.name ?? ""
+        shortcutResult = nil
+    }
+
+    private func readShortcuts() async {
+        do {
+            shortcuts = try await AppleCloudShortcut().shortcuts()
+            shortcutsRead = true
+            if let name = shortcuts.first(where: { $0.id == shortcutID })?.name { shortcutName = name }
+        } catch {
+            (shortcutResult, shortcutResultIsProblem) = ("The list of shortcuts cannot be read. \(error.localizedDescription)", true)
+        }
+    }
+
+    private func testShortcut() {
+        let picked = shortcutID
+        isTestingShortcut = true
+        shortcutResult = nil
+        Task { @MainActor in
+            defer { isTestingShortcut = false }
+            await readShortcuts()
+            guard shortcuts.contains(where: { $0.id == picked }), let picture = AppleCloudTestPicture.jpeg() else { return }
+            do {
+                let outcome = try await AppleCloudShortcut().describe([.init(frameID: 0, jpegData: picture)], shortcut: picked)
+                (shortcutResult, shortcutResultIsProblem) = ("It works. It saw: \(outcome.parsed.first?.description ?? "")", false)
+            } catch {
+                (shortcutResult, shortcutResultIsProblem) = (error.localizedDescription, true)
+            }
         }
     }
 

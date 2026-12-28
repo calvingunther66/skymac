@@ -1,4 +1,5 @@
 import AppKit
+import RecorderSearch
 import RecorderShared
 import SwiftUI
 import XCTest
@@ -82,6 +83,18 @@ final class SettingsPictureTests: XCTestCase {
                 describes: .constant(true), usualIndexingModel: "example/indexing", indexingChoice: .constant("example/indexing"),
                 customIndexingModel: .constant(""))
         }
+        let found = [AppleShortcut(id: "made-up-1", name: "Describe Screens"), AppleShortcut(id: "made-up-2", name: "Resize Picture")]
+        func apple(_ picked: String, result: String? = nil, problem: Bool = false, describes: Bool = true) -> AnyView {
+            scroll("AI") {
+                AIPage(
+                    keyInput: .constant(""), hasStoredKey: true, models: ["example/model"], modelChoice: .constant("example/model"),
+                    customModel: .constant(""), contextFrames: .constant(25), temperature: .constant(0.2), describes: .constant(describes),
+                    usualIndexingModel: "example/indexing", indexingChoice: .constant("example/indexing"),
+                    customIndexingModel: .constant(""), describedBy: .constant(.apple), shortcuts: found, shortcutsRead: true,
+                    shortcut: .constant(picked), shortcutName: picked.isEmpty ? "" : "Describe Screens", shortcutResult: result,
+                    shortcutResultIsProblem: problem, activity: picked == "made-up-1" ? "Described 5 screens with Apple Cloud Pro" : nil)
+            }
+        }
         let advanced = scroll("Advanced") {
             AdvancedPage(
                 showsVideoControls: .constant(false), showsFrameCard: .constant(false), searchesFrameIDs: .constant(false),
@@ -99,7 +112,10 @@ final class SettingsPictureTests: XCTestCase {
         }
         return [
             ("recording", recording), ("privacy", privacy), ("storage", storage), ("power", power), ("tags", tags), ("tags-failed", unreadTags),
-            ("ai", ai), ("advanced", advanced), ("general", general),
+            ("ai", ai), ("ai-apple", apple("made-up-1", result: "It works. It saw: a blue square beside the words Test picture.")),
+            ("ai-apple-none", apple("", describes: false)),
+            ("ai-apple-gone", apple("made-up-3", result: "The shortcut failed: made up.", problem: true)),
+            ("advanced", advanced), ("general", general),
         ]
     }
 

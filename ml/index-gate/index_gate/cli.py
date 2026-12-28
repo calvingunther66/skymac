@@ -203,7 +203,7 @@ def run(args):
 
 def shadow(args):
     """Compare each logged decision with what the cloud model then really said. Prints counts only."""
-    from .extract import connect
+    from .extract import apple_frames, connect
     from .text import ocr_tokens, stem, token_id
 
     data = Frames(data_dir() / "frames.npz")
@@ -214,7 +214,11 @@ def shadow(args):
         "SELECT metadata FROM daily_metrics WHERE metricType = 'semantic_index_gate' ORDER BY id")]
     logged = [d for e in entries if e["mode"] == "shadow" for d in e["decisions"]]
 
+    apple = apple_frames(con)
+
     def terms(frame):
+        if frame in apple:
+            return None
         row = con.execute("SELECT c.c0 FROM semantic_doc_frame d JOIN semanticRanking_content c ON c.id = d.docid "
                           "JOIN frame f ON f.id = d.frameId WHERE d.frameId = ? AND f.semanticStatus = 2", (frame,)).fetchone()
         return {token_id(stem(w)) for w in ocr_tokens(row[0])} if row else None

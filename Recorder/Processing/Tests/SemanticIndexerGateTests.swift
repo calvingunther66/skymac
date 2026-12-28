@@ -167,22 +167,24 @@ final class SemanticIndexerGateTests: XCTestCase {
         ).reduce(0) { $0 + $1.value }
     }
 
-    /// Reuse exactly when more than half of all words are shared.
-    private func writeModel() throws -> URL {
-        let count = SemanticIndexGate.screenFeatures.count + SemanticIndexGate.eventFeatures.count
-        func only(_ index: Int, _ value: Double) -> [Double] { (0..<count).map { $0 == index ? value : 0 } }
-        let model: [String: Any] = [
-            "format": 1, "features": SemanticIndexGate.screenFeatures + SemanticIndexGate.eventFeatures,
-            "weight": only(0, 10), "mean": only(0, 0.5), "scale": Array(repeating: 1.0, count: count),
-            "bias": 0, "threshold": 0.5, "pool": 40, "span_ms": 86_400_000, "min_tokens": 8
-        ]
-        let url = folder.appendingPathComponent("model.json")
-        try JSONSerialization.data(withJSONObject: model).write(to: url)
-        return url
-    }
+    private func writeModel() throws -> URL { try writeGateModel(in: folder) }
 }
 
-private actor NoMesh: EntityMeshProtocol {
+/// Reuse exactly when more than half of all words are shared.
+func writeGateModel(in folder: URL) throws -> URL {
+    let count = SemanticIndexGate.screenFeatures.count + SemanticIndexGate.eventFeatures.count
+    func only(_ index: Int, _ value: Double) -> [Double] { (0..<count).map { $0 == index ? value : 0 } }
+    let model: [String: Any] = [
+        "format": 1, "features": SemanticIndexGate.screenFeatures + SemanticIndexGate.eventFeatures,
+        "weight": only(0, 10), "mean": only(0, 0.5), "scale": Array(repeating: 1.0, count: count),
+        "bias": 0, "threshold": 0.5, "pool": 40, "span_ms": 86_400_000, "min_tokens": 8
+    ]
+    let url = folder.appendingPathComponent("model.json")
+    try JSONSerialization.data(withJSONObject: model).write(to: url)
+    return url
+}
+
+actor NoMesh: EntityMeshProtocol {
     func harvestEntities(
         from text: String, appName: String?, windowTitle: String?, browserURL: String?, frameID: Int64, episodeID: Int64?
     ) async throws -> [MemoryEntity] { [] }
@@ -190,13 +192,13 @@ private actor NoMesh: EntityMeshProtocol {
     func findFramesForEntity(normalizedValue: String, limit: Int) async throws -> [Int64] { [] }
 }
 
-private actor NoSessions: CognitiveSessionizerProtocol {
+actor NoSessions: CognitiveSessionizerProtocol {
     func clusterFrames(_ candidates: [PendingCognitiveFrame]) async throws -> [CognitiveEpisode] { [] }
     func getEpisode(for frameID: FrameID) async throws -> CognitiveEpisode? { nil }
     func getEpisodes(from startDate: Date, to endDate: Date, limit: Int) async throws -> [CognitiveEpisode] { [] }
 }
 
-private actor NoVectors: AcceleratedVectorEngineProtocol {
+actor NoVectors: AcceleratedVectorEngineProtocol {
     var vectorCount: Int { 0 }
     func initialize() async throws {}
     func addVector(frameID: FrameID, vector: [Float]) async throws {}

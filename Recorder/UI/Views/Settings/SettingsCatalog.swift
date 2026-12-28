@@ -60,6 +60,8 @@ public enum SettingsCatalog {
         .init("ai.contextFrames", .ai, "Screens sent with a question", "pictures sent with a question context window size frames"),
         .init("ai.temperature", .ai, "Temperature", "creativity determinism"),
         .init("ai.indexing", .ai, "Describe pictures in the cloud", "enable ai visual indexing cloud description descriptions semantic"),
+        .init("ai.describedBy", .ai, "Described by", "apple cloud pro private cloud compute openrouter provider descriptions"),
+        .init("ai.shortcut", .ai, "Shortcut", "apple cloud pro use model shortcuts test refresh"),
         .init("ai.indexingModel", .ai, "Model for descriptions", "indexing model vision force restart indexing"),
         .init("general.shortcut.timeline", .general, "Open timeline", "keyboard shortcuts global hotkey"),
         .init("general.shortcut.dashboard", .general, "Open skymac’s window", "keyboard shortcuts global hotkey open dashboard"),
