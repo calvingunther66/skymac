@@ -499,6 +499,102 @@ import Testing
         #expect(agent.setLetsOutside(false) && !agent.remindsOfOutside)
     }
 
+    /// With the person's lasting yes it is on again after a start, until they turn it off.
+    @Test func aLastingYesOutlastsARestartAndTurningItOffEndsIt() async throws {
+        var yes = lasting()
+        #expect(!agent.staysOutside)
+        #expect(!(await agent.keepOutside()))
+        agent.lastingYes = yes
+        #expect(await agent.keepOutside() && agent.staysOutside)
+
+        func restart() throws {
+            agent.close()
+            try desk.open(on: false)
+            agent.lastingYes = yes
+            #expect(!agent.letsOutside)
+            agent.resumeOutside()
+        }
+        try restart()
+        #expect(agent.letsOutside && agent.staysOutside && !agent.isOutsideHeld)
+        #expect(try await desk.command(["status"]).result().code == 0)
+
+        // A Stop holds over it, too.
+        agent.hands.stop()
+        #expect(agent.isOutsideHeld)
+        try restart()
+        #expect(agent.isOutsideHeld)
+        // It is written down at once, for a skymac that does not get to quit in order.
+        #expect(desk.defaults.bool(forKey: Agent.outsideHeldKey))
+        agent.letOutsideGoOn()
+        #expect(!desk.defaults.bool(forKey: Agent.outsideHeldKey))
+        try restart()
+        #expect(agent.letsOutside && !agent.isOutsideHeld)
+
+        // A setting that says off is enough for off.
+        agent.close()
+        desk.defaults.set(false, forKey: Agent.outsideKey)
+        try desk.open(on: false)
+        agent.lastingYes = yes
+        agent.resumeOutside()
+        #expect(!agent.letsOutside)
+
+        #expect(agent.setLetsOutside(true) && agent.staysOutside)
+        #expect(agent.setLetsOutside(false) && !yes.isGiven)
+        desk.defaults.set(true, forKey: Agent.outsideKey)
+        try restart()
+        #expect(!agent.letsOutside && agent.remindsOfOutside)
+
+        // They said no to macOS, and they turned it off while it asked.
+        yes.make = { _ in }
+        agent.setLetsOutside(true)
+        agent.lastingYes = yes
+        #expect(!(await agent.keepOutside()) && agent.letsOutside)
+        yes.make = { [agent] in
+            await agent.setLetsOutside(false)
+            Self.make($0)
+        }
+        agent.lastingYes = yes
+        #expect(!(await agent.keepOutside()) && !yes.isGiven)
+    }
+
+    private func lasting() -> LastingYes {
+        LastingYes(file: desk.folder.appending(path: "lasting/outside-1"), owner: getuid()) { Self.make($0) }
+    }
+
+    private nonisolated static func make(_ file: URL) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o644])
+    }
+
+    /// What the person's own programs can write is no yes.
+    @Test func onlyWhatTheOwnerAloneCouldMakeIsALastingYes() async throws {
+        let yes = lasting(), folder = yes.file.deletingLastPathComponent().path, path = yes.file.path
+        #expect(!yes.isGiven && yes.takeBack())
+        #expect(await yes.give())
+        // Not root's.
+        #expect(!LastingYes(file: yes.file).isGiven)
+        for (what, right) in [(path, 0o644), (folder, 0o755)] {
+            for wrong in [right | 0o020, right | 0o002] {
+                try FileManager.default.setAttributes([.posixPermissions: wrong], ofItemAtPath: what)
+                #expect(!yes.isGiven)
+            }
+            try FileManager.default.setAttributes([.posixPermissions: right], ofItemAtPath: what)
+            #expect(yes.isGiven)
+        }
+        #expect(yes.takeBack() && !yes.isGiven)
+        // A link to a file that would be one.
+        let other = yes.file.deletingLastPathComponent().appending(path: "other")
+        Self.make(other)
+        #expect(LastingYes(file: other, owner: getuid()).isGiven)
+        try FileManager.default.createSymbolicLink(at: yes.file, withDestinationURL: other)
+        #expect(!yes.isGiven)
+        #expect(LastingYes.standard.owner == 0 && LastingYes.standard.file.path.hasPrefix("/Library/Application Support/skymac/"))
+        let command = LastingYes.command(URL(filePath: "/x y/it's"), user: "a b")
+        #expect(command.contains("/usr/sbin/chown 0:0 '/x y/it'\\''s.new'"))
+        // Its name comes last, once they may delete it.
+        #expect(command.hasSuffix("/bin/chmod +a 'user:a b allow delete' '/x y/it'\\''s.new' && /bin/mv '/x y/it'\\''s.new' '/x y/it'\\''s'"))
+    }
+
     /// Through them it could start skymac's own "Ask Claude", which counts as the person's.
     @Test func outsideMayNotUseWhatStartsShortcutsOrScripts() async throws {
         let shortcuts = AppContext(name: "Shortcuts", bundleID: "com.apple.shortcuts")
