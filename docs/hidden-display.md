@@ -66,10 +66,17 @@ worked, one helper process each. Each took 1 to 2 s to come and 0.2 to 1.2 s to 
 they were. `kern.memorystatus_level` moved by a few points (28 to 36 in all runs). When one display goes, macOS moves those that are left, so a
 window belongs to its display by its id and not by its place.
 
-Not tried: real apps and windows on two displays, what two Claude tasks cost in memory, and whether it is faster than one after the other. The
-rules for several tasks are tested against the pretended Mac only. `ParallelLiveTests` is written for the real one and has not been run. **No Mac
-with more than 8 GB was tried**, so the numbers for those are a rule and not a measurement. On this Mac, with the levels seen, a task beside a
-request that is at work may often be refused.
+Later that day, on the same Mac, with the code above and Calculator and TextEdit, watching the real screen all the time:
+
+- Two tasks at once through the installed app, each with a Claude of its own: a sum in Calculator took 15 s and a line in TextEdit 24 s. No window
+  of theirs was on the real screen in 647 looks. The memory level went from 42 to 35.
+- The same steps without Claude (`ParallelLiveTests`) took 9.0 s at once and 13.3 s one after the other. The level was 18 after the first, so a
+  third task would have been refused.
+- In one run Calculator was refused, since macOS moved its display while it was being shown, as the other one went. It was hidden at once and not seen.
+  Now it is hidden and placed once more, at most twice. That is tested against the pretended Mac only.
+
+Not tried: that one task goes on when the other ends, with real apps, and more than two at once with apps. **No Mac with more than 8 GB was tried**,
+so the numbers for those are a rule and not a measurement. On this Mac a task beside a request that is at work may often be refused.
 
 **One display.**
 
