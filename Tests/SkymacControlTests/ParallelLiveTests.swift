@@ -70,8 +70,22 @@ final class ParallelLiveTests {
                 if !app.isTerminated { app.forceTerminate() }
             }
         }
+        trashDrafts()
         for _ in 0..<100 where Self.apps.contains(where: { isRunning($0.1) }) || (1...4).contains(where: { hands.hidden.system.isThere($0) }) {
             RunLoop.main.run(until: .now + 0.05)
+        }
+    }
+
+    /// TextEdit keeps an untitled text, and opens it again the next time. Then skymac leaves it alone, since it could be the person's.
+    /// Only a file with nothing but this test's words goes, and to the Trash.
+    private func trashDrafts() {
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Mobile Documents/com~apple~TextEdit/Documents")
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("Untitled") {
+            guard let text = try? NSAttributedString(url: file, options: [:], documentAttributes: nil).string,
+                text.lowercased().wholeMatch(of: /(out of sight ?|still here)+\s*/) != nil
+            else { continue }
+            try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
         }
     }
 
