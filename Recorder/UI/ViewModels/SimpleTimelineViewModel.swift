@@ -1236,6 +1236,8 @@ public class SimpleTimelineViewModel: ObservableObject {
     }
 
     @Published public var toastMessage: String? = nil
+    /// What the copy commands write to. The tests have one of their own.
+    var pasteboard = NSPasteboard.general
     @Published public var toastIcon: String? = nil
     @Published public var toastTone: ToastTone = .success
     @Published public var toastVisible: Bool = false
@@ -1419,8 +1421,8 @@ public class SimpleTimelineViewModel: ObservableObject {
     public func copyCurrentFrameID() {
         guard let frame = currentFrame else { return }
         let frameIDString = String(frame.id.value)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(frameIDString, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(frameIDString, forType: .string)
     }
 
     public func toggleFrameIDBadgeVisibilityFromDevMenu() {
@@ -9779,8 +9781,8 @@ public class SimpleTimelineViewModel: ObservableObject {
         }
 
         let textToCopy = lines.joined(separator: "\n")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(textToCopy, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(textToCopy, forType: .string)
         showToast("Highlighted text copied", icon: "doc.on.doc.fill")
         DashboardViewModel.recordTextCopy(coordinator: coordinator, text: textToCopy)
     }
@@ -11348,7 +11350,7 @@ public class SimpleTimelineViewModel: ObservableObject {
             return false
         }
 
-        let pasteboard = NSPasteboard.general
+        let pasteboard = self.pasteboard
         pasteboard.clearContents()
         pasteboard.setString(finalURLString, forType: .string)
         showToast("Link copied")
@@ -11395,7 +11397,7 @@ public class SimpleTimelineViewModel: ObservableObject {
             urlString: context.urlString
         )
 
-        let pasteboard = NSPasteboard.general
+        let pasteboard = self.pasteboard
         pasteboard.clearContents()
         pasteboard.setString(markdown, forType: .string)
         pasteboard.setString(markdown, forType: NSPasteboard.PasteboardType("net.daringfireball.markdown"))
@@ -11680,7 +11682,7 @@ public class SimpleTimelineViewModel: ObservableObject {
             return false
         }
 
-        let pasteboard = NSPasteboard.general
+        let pasteboard = self.pasteboard
         pasteboard.clearContents()
         pasteboard.setString(resolvedURLString, forType: .string)
         recordInPageURLLinkMetric(
@@ -13757,8 +13759,8 @@ public class SimpleTimelineViewModel: ObservableObject {
         let text = selectedText
         guard !text.isEmpty else { return }
 
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
         showToast("Text copied", icon: "doc.on.doc.fill")
 
         // Track text copy event with the copied text.
@@ -13783,8 +13785,8 @@ public class SimpleTimelineViewModel: ObservableObject {
             return
         }
 
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
         showToast("Text copied", icon: "doc.on.doc.fill")
         DashboardViewModel.recordTextCopy(coordinator: coordinator, text: text)
     }
@@ -13797,7 +13799,7 @@ public class SimpleTimelineViewModel: ObservableObject {
                 return
             }
 
-            let pasteboard = NSPasteboard.general
+            let pasteboard = self.pasteboard
             pasteboard.clearContents()
             let didWrite = pasteboard.writeObjects([image])
 
@@ -13855,7 +13857,7 @@ public class SimpleTimelineViewModel: ObservableObject {
                 size: NSSize(width: croppedCGImage.width, height: croppedCGImage.height)
             )
 
-            let pasteboard = NSPasteboard.general
+            let pasteboard = self.pasteboard
             pasteboard.clearContents()
             let didWrite = pasteboard.writeObjects([croppedImage])
 
