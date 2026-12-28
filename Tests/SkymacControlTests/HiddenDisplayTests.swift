@@ -38,8 +38,11 @@ final class PretendScreens: HiddenSystem {
     var pointer = CGPoint(x: 10, y: 10)
     var then: (@MainActor (HiddenEvent) -> Void)?
     var onOpen: () -> Void = {}
+    var onUnhide: () -> Void = {}
 
-    func screens() -> [HiddenScreen] { isDisplayHeld ? real + [Self.hidden] : real }
+    /// Where the hidden one is. macOS moves it when another one comes or goes.
+    var away = hidden
+    func screens() -> [HiddenScreen] { isDisplayHeld ? real + [away] : real }
     func isHiddenDisplayThere() -> Bool { isThere }
     func startDisplay() async throws -> CGDirectDisplayID {
         if let refuses { throw HiddenRefusal(why: refuses) }
@@ -87,11 +90,12 @@ final class PretendScreens: HiddenSystem {
     func setHidden(_: pid_t, _ isHidden: Bool) {
         done.append(isHidden ? "hide" : "unhide")
         isAppHidden = isHidden
+        if !isHidden { onUnhide() }
     }
     func move(_ window: HiddenWindow, to point: CGPoint) {
         let moved = window.handle as! Window
         if !isStuck { moved.frame.origin = point }
-        done.append("\(others.contains { $0 === moved } ? "other " : "")\(Self.hidden.bounds.contains(point) ? "move away" : "move home")")
+        done.append("\(others.contains { $0 === moved } ? "other " : "")\(away.bounds.contains(point) ? "move away" : "move home")")
     }
     func bringForward(_: pid_t) { done.append("forward") }
     func warp(to point: CGPoint) {
@@ -162,6 +166,24 @@ final class PretendScreens: HiddenSystem {
         mac.isStuck = true
         #expect(await refusal()?.contains("confirmed") == true)
         #expect(!mac.done.contains("unhide") && mac.isAppHidden && !mac.isDisplayHeld)
+    }
+
+    /// Another task ended, so macOS moved this display just as the app was shown.
+    @Test func whenItsDisplayMovesWhileItStartsItIsHiddenAndPlacedOnceMore() async throws {
+        let moved = PretendScreens.hidden.bounds.offsetBy(dx: 0, dy: 900)
+        mac.onUnhide = { [mac] in
+            if mac.away.bounds != moved { mac.away = HiddenScreen(id: 9, bounds: moved) }
+        }
+        try await start()
+        #expect(mac.done.filter { $0 != "hide" } == ["display", "open", "move away", "unhide", "move away", "unhide"] && mac.done.contains("hide"))
+        #expect(hidden.work?.bounds == moved && moved.contains(mac.appWindows[0].frame.origin) && gaveUp.isEmpty)
+    }
+
+    /// It is not the display that moved, so it is not tried again.
+    @Test func aWindowThatLeavesByItselfIsHiddenAndRefused() async {
+        mac.onUnhide = { [mac] in mac.appWindows[0].frame = PretendScreens.first }
+        #expect(await refusal()?.contains("did not stay") == true)
+        #expect(mac.done.filter { $0 == "unhide" }.count == 1 && mac.isAppHidden)
     }
 
     /// The helper knows whom to hide before anything of it shows, and it has a main window once it does.

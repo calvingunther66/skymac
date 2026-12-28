@@ -13,6 +13,8 @@ final class ParallelLiveTests {
     private static let apps = [("Calculator", "com.apple.calculator"), ("TextEdit", "com.apple.TextEdit")]
     private let folder = FileManager.default.temporaryDirectory.appending(path: "skymac-parallel-\(UUID().uuidString)")
     private let hands: Hands
+    /// A text from before this is never the test's.
+    private let began = Date.now
 
     init() throws {
         _ = NSApplication.shared
@@ -77,15 +79,19 @@ final class ParallelLiveTests {
     }
 
     /// TextEdit keeps an untitled text, and opens it again the next time. Then skymac leaves it alone, since it could be the person's.
-    /// Only a file with nothing but this test's words goes, and to the Trash.
+    /// Only a file with nothing but this test's words goes, to the Trash or to the temporary folder.
     private func trashDrafts() {
         let folder = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Mobile Documents/com~apple~TextEdit/Documents")
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("Untitled") {
-            guard let text = try? NSAttributedString(url: file, options: [:], documentAttributes: nil).string,
+        // TextEdit may name it after its first words.
+        for file in files where ["untitled", "out of sight", "still here"].contains(where: file.lastPathComponent.lowercased().hasPrefix) {
+            guard let made = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate, made >= began, let text = try? NSAttributedString(url: file, options: [:], documentAttributes: nil).string,
                 text.lowercased().wholeMatch(of: /(out of sight ?|still here)+\s*/) != nil
             else { continue }
-            try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
+            // Terminal may not use the Trash.
+            if (try? FileManager.default.trashItem(at: file, resultingItemURL: nil)) == nil {
+                try? FileManager.default.moveItem(at: file, to: FileManager.default.temporaryDirectory.appending(path: "skymac-draft-\(UUID().uuidString).rtf"))
+            }
         }
     }
 

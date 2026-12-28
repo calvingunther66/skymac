@@ -291,24 +291,37 @@ public final class HiddenDisplay {
 
         run.homes = windows.map { ($0.handle, $0.frame) }
         writeNote(run)
-        guard place(run) else { throw failCheck("the window could not be confirmed on the hidden display") }
-        try unseen()
-        system.setHidden(pid, false)
-        for _ in 0..<40 {
-            let shown = system.shown(pid)
-            guard shown.allSatisfy({ isAway($0, run) }) else {
-                system.setHidden(pid, true)
-                throw failCheck("a window did not stay on the hidden display")
+        // Another hidden display that comes or goes meanwhile moves this one. Then the app is hidden and placed once more.
+        var again = 2
+        placing: while true {
+            let place = whereItIs(run)
+            guard self.place(run) else {
+                if again > 0, whereItIs(run) != place { again -= 1; continue }
+                throw failCheck("the window could not be confirmed on the hidden display")
             }
-            if !shown.isEmpty { break }
-            await system.wait(0.05)
-            try still()
+            try unseen()
+            system.setHidden(pid, false)
+            for _ in 0..<40 {
+                let shown = system.shown(pid)
+                let hasMoved = whereItIs(run) != place
+                guard !hasMoved, shown.allSatisfy({ isAway($0, run) }) else {
+                    hide(pid)
+                    guard again > 0, hasMoved else { throw failCheck("a window did not stay on the hidden display") }
+                    again -= 1
+                    try still()
+                    continue placing
+                }
+                if !shown.isEmpty { break placing }
+                await system.wait(0.05)
+                try still()
+            }
+            break
         }
         guard !system.shown(pid).isEmpty else { throw failCheck("the window did not show on the hidden display") }
         // One that started hidden has none, and then no field of it can take the cursor.
         system.giveMain(pid)
         (tally ?? self).failures = 0
-        let work = HiddenWork(app: run.name, bundleID: run.bundleID, pid: pid, display: display, bounds: bounds)
+        let work = HiddenWork(app: run.name, bundleID: run.bundleID, pid: pid, display: display, bounds: run.bounds)
         self.work = work
         stepped = .now
         onChange(work, nil)
@@ -333,6 +346,12 @@ public final class HiddenDisplay {
         let others = now.filter { $0.id != run.display && !$0.isOurs }
         return system.mainDisplay == run.main && now.contains { $0.id == run.display } && !now.contains(where: \.isMirrored)
             && others.sorted { $0.id < $1.id }.map(\.bounds) == run.screens.sorted { $0.id < $1.id }.map(\.bounds)
+    }
+
+    /// Where its display is now. macOS moves it when another one comes or goes.
+    private func whereItIs(_ run: Run) -> CGRect {
+        if let bounds = system.screens().first(where: { $0.id == run.display })?.bounds { run.bounds = bounds }
+        return run.bounds
     }
 
     /// On the hidden display and on no other.
