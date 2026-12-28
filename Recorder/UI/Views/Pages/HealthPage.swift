@@ -207,6 +207,8 @@ struct HealthPage<Processes: View>: View {
         case .error: "Failing"
         case .awaitingKey: "No key"
         case .needsPermission: "Needs your OK"
+        case .needsShortcut: "No shortcut"
+        case .waiting: "Waiting after failures"
         case .disabled: "Off"
         case .restarting: "Restarting"
         case .pausedForPressure: "Paused until there is more free memory"

@@ -3794,6 +3794,20 @@ public actor DatabaseManager: DatabaseProtocol {
         )
     }
 
+    public func countAppleSemanticRequestsToday(utcDayStartMs: Int64) async throws -> Int {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.countAppleRequestsToday(db: db, utcDayStartMs: utcDayStartMs)
+    }
+
+    public func isAppleDescribedSemanticFrame(frameID: Int64) async throws -> Bool {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.isAppleDescribed(db: db, frameID: frameID)
+    }
+
     public func updateSemanticIndexRequestTelemetry(requestRowID: Int64, telemetry: SemanticIndexQueries.RequestTelemetry) async throws {
         guard let db = db else {
             throw DatabaseError.connectionFailed(underlying: "Database not initialized")

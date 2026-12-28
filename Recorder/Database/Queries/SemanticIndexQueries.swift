@@ -702,7 +702,7 @@ public enum SemanticIndexQueries {
         let sql = """
             SELECT requestedAt, status, frameCount, batchTarget, arm, finishReason, parsedCount, httpStatus, errorKind
             FROM semantic_index_requests
-            WHERE lane != 'search' AND arm IS NOT NULL AND status NOT IN ('cancelled', 'dispatched')
+            WHERE lane != 'search' AND arm IS NOT NULL AND arm NOT LIKE 'apple-cloud%' AND status NOT IN ('cancelled', 'dispatched')
             ORDER BY id DESC
             LIMIT ?;
             """
@@ -734,7 +734,7 @@ public enum SemanticIndexQueries {
     /// Completed (HTTP 200) visual-indexing requests today. Shown next to the attempt count so the effect of
     /// failed attempts on the shared provider allowance can be seen.
     public static func countVisualIndexingCompletionsToday(db: OpaquePointer, utcDayStartMs: Int64) throws -> Int {
-        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane != 'search' AND status IN ('success', 'partial');"
+        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane != 'search' AND status IN ('success', 'partial') AND IFNULL(arm, '') NOT LIKE 'apple-cloud%';"
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -745,6 +745,43 @@ public enum SemanticIndexQueries {
             throw DatabaseError.queryFailed(query: sql, underlying: "No result row")
         }
         return Int(sqlite3_column_int64(statement, 0))
+    }
+
+    // MARK: - Apple's cloud
+
+    /// The name Apple's requests have in this table, so that they count against a budget of their own.
+    public static let appleArm = "apple-cloud"
+    /// Rows that only name the frames that got a copy of what Apple wrote. Nothing was sent for them.
+    public static let appleCopyArm = "apple-cloud-copy"
+
+    /// Every request counts, also a cancelled one: the pictures may have gone.
+    public static func countAppleRequestsToday(db: OpaquePointer, utcDayStartMs: Int64) throws -> Int {
+        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND arm = 'apple-cloud';"
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(query: sql, underlying: String(cString: sqlite3_errmsg(db)))
+        }
+        sqlite3_bind_int64(statement, 1, utcDayStartMs)
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            throw DatabaseError.queryFailed(query: sql, underlying: "No result row")
+        }
+        return Int(sqlite3_column_int64(statement, 0))
+    }
+
+    /// Whether Apple's model was asked about this frame, or its words were copied to it.
+    public static func isAppleDescribed(db: OpaquePointer, frameID: Int64) throws -> Bool {
+        let sql = """
+            SELECT 1 FROM semantic_index_requests
+            WHERE arm LIKE 'apple-cloud%' AND INSTR(',' || TRIM(frameIds, '[]') || ',', ',' || ? || ',') > 0 LIMIT 1;
+            """
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw DatabaseError.queryFailed(query: sql, underlying: String(cString: sqlite3_errmsg(db)))
+        }
+        sqlite3_bind_int64(statement, 1, frameID)
+        return sqlite3_step(statement) == SQLITE_ROW
     }
 
     public static func updateRequestOutcome(
@@ -780,7 +817,7 @@ public enum SemanticIndexQueries {
     /// Counts non-cancelled visual indexing requests today (all lanes except 'search').
     /// Used to enforce the daily 600-request visual indexing quota without being affected by direct searches.
     public static func countVisualIndexingRequestsToday(db: OpaquePointer, utcDayStartMs: Int64) throws -> Int {
-        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane != 'search' AND status != 'cancelled';"
+        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane != 'search' AND status != 'cancelled' AND IFNULL(arm, '') NOT LIKE 'apple-cloud%';"
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
 
@@ -798,7 +835,7 @@ public enum SemanticIndexQueries {
     /// Counts non-cancelled timeline direct AI search requests today (lane = 'search').
     /// Used to enforce the daily 100-request search quota without being affected by visual indexing.
     public static func countSearchRequestsToday(db: OpaquePointer, utcDayStartMs: Int64) throws -> Int {
-        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane = 'search' AND status != 'cancelled';"
+        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane = 'search' AND status != 'cancelled' AND IFNULL(arm, '') NOT LIKE 'apple-cloud%';"
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
 
@@ -815,7 +852,7 @@ public enum SemanticIndexQueries {
 
     /// Counts requests in the backfill lane today (legacy compatibility).
     public static func countBackfillRequestsToday(db: OpaquePointer, utcDayStartMs: Int64) throws -> Int {
-        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane = 'backfill' AND status != 'cancelled';"
+        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND lane = 'backfill' AND status != 'cancelled' AND IFNULL(arm, '') NOT LIKE 'apple-cloud%';"
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
 
@@ -832,7 +869,7 @@ public enum SemanticIndexQueries {
 
     /// Counts TOTAL non-cancelled semantic index requests dispatched today across ALL lanes.
     public static func countTotalRequestsToday(db: OpaquePointer, utcDayStartMs: Int64) throws -> Int {
-        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND status != 'cancelled';"
+        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND status != 'cancelled' AND IFNULL(arm, '') NOT LIKE 'apple-cloud%';"
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
 

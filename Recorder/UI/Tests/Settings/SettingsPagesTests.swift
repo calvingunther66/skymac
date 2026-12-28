@@ -48,6 +48,7 @@ final class SettingsPagesTests: XCTestCase {
             ("openRouterMaxContextFrames", OpenRouterConfig.default.maxContextFrames, 25, "UI/ViewModels/SearchViewModel.swift", #"maxFrames > 0 ? maxFrames : 25"#),
             ("openRouterTemperature", OpenRouterConfig.default.temperature, 0.2, "UI/ViewModels/SearchViewModel.swift", #""openRouterTemperature") as? Double) ?? 0.2"#),
             ("semanticIndexingEnabled", false, false, "Processing/SemanticIndexer.swift", #"bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey)"#),
+            (DescriptionProvider.defaultsKey, DescriptionProvider.openRouter.rawValue, "openRouter", "Shared/DescriptionProvider.swift", #"flatMap(DescriptionProvider.init(rawValue:)) ?? .openRouter"#),
             ("openRouterIndexingModel", OpenRouterCredentialsManager.defaultIndexingModel, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Processing/SemanticIndexer.swift", #"return OpenRouterCredentialsManager.defaultIndexingModel"#),
             ("theme", SettingsDefaults.theme.rawValue, "Auto", "UI/Components/AppTheme.swift", #"default: NSApp.appearance = nil"#),
             ("recorderFontStyle", SettingsDefaults.fontStyle.rawValue, "sans", "UI/Components/AppTheme.swift", #"return .sans"#),
