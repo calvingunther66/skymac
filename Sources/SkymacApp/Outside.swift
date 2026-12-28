@@ -9,7 +9,7 @@ import SkymacMCP
 extension Agent {
     /// Whether it was on last. Any program of this user can write a setting, so alone it opens nothing: it only reminds the person.
     static let outsideKey = "letsOutsideUseSkymac"
-    /// A Stop held it back when skymac quit.
+    /// A Stop holds it back, also over a restart.
     static let outsideHeldKey = "outsideWasHeld"
     /// Who the card says wants it.
     nonisolated static let outsideName = "Claude Code, from outside skymac"
@@ -24,7 +24,13 @@ extension Agent {
 
     /// Turning it on must come from the person's real click. False if the socket did not open. Turning it off ends the lasting yes too.
     @discardableResult func setLetsOutside(_ on: Bool) -> Bool {
-        if !on { lastingYes?.takeBack() }
+        if on {
+            // Not one from before.
+            defaults.set(hands.isStopped, forKey: Self.outsideHeldKey)
+        } else {
+            keeping?.cancel()
+            lastingYes?.takeBack()
+        }
         letsOutside = on
         if on { openOutside() } else { closeOutside() }
         letsOutside = door != nil
@@ -37,10 +43,13 @@ extension Agent {
 
     /// The person's "Keep It On", with a real click. macOS asks for their password. False if it was not kept on.
     func keepOutside() async -> Bool {
-        guard letsOutside, let lastingYes else { return false }
-        _ = await lastingYes.give()
+        guard letsOutside, keeping == nil, let lastingYes else { return false }
+        let asking = Task { await lastingYes.give() }
+        keeping = asking
+        _ = await asking.value
+        keeping = nil
         // They turned it off while macOS asked.
-        if !letsOutside { lastingYes.takeBack() }
+        if asking.isCancelled || !letsOutside { lastingYes.takeBack() }
         return staysOutside
     }
 

@@ -523,7 +523,10 @@ import Testing
         #expect(agent.isOutsideHeld)
         try restart()
         #expect(agent.isOutsideHeld)
+        // It is written down at once, for a skymac that does not get to quit in order.
+        #expect(desk.defaults.bool(forKey: Agent.outsideHeldKey))
         agent.letOutsideGoOn()
+        #expect(!desk.defaults.bool(forKey: Agent.outsideHeldKey))
         try restart()
         #expect(agent.letsOutside && !agent.isOutsideHeld)
 
@@ -579,12 +582,17 @@ import Testing
             #expect(yes.isGiven)
         }
         #expect(yes.takeBack() && !yes.isGiven)
-        // A link to a file of root's.
-        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: "/etc/hosts")
-        #expect(!yes.isGiven && !LastingYes(file: yes.file).isGiven)
+        // A link to a file that would be one.
+        let other = yes.file.deletingLastPathComponent().appending(path: "other")
+        Self.make(other)
+        #expect(LastingYes(file: other, owner: getuid()).isGiven)
+        try FileManager.default.createSymbolicLink(at: yes.file, withDestinationURL: other)
+        #expect(!yes.isGiven)
         #expect(LastingYes.standard.owner == 0 && LastingYes.standard.file.path.hasPrefix("/Library/Application Support/skymac/"))
         let command = LastingYes.command(URL(filePath: "/x y/it's"), user: "a b")
-        #expect(command.contains("/usr/bin/touch '/x y/it'\\''s' && /usr/sbin/chown 0:0 '/x y/it'\\''s'") && command.hasSuffix("/bin/chmod +a 'user:a b allow delete' '/x y/it'\\''s'"))
+        #expect(command.contains("/usr/sbin/chown 0:0 '/x y/it'\\''s.new'"))
+        // Its name comes last, once they may delete it.
+        #expect(command.hasSuffix("/bin/chmod +a 'user:a b allow delete' '/x y/it'\\''s.new' && /bin/mv '/x y/it'\\''s.new' '/x y/it'\\''s'"))
     }
 
     /// Through them it could start skymac's own "Ask Claude", which counts as the person's.

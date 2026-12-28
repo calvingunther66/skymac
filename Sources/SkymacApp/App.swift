@@ -118,6 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Delete All Data quits right after. What runs ends first, so that it leaves nothing behind.
         AppData.delete = { [weak self, journal = journal, models = models] in
+            // Also their yes for after a restart.
+            self?.agent?.setLetsOutside(false)
             self?.agent?.close()
             models.deleteEverything()
             await journal.deleteEverything()

@@ -142,6 +142,7 @@ struct ClaudePage: View {
                     RealClickButton(title: "Keep It On", label: "Keep it on: \(Self.outsideLabel)", action: keep).frame(width: 110, height: 30)
                 }
             }
+            .onDisappear { wasNotKept = false }
             if wasNotKept { SettingNote("It was not kept on. It is on until skymac quits.") }
         }
         if letsOutside {

@@ -36,18 +36,19 @@ struct LastingYes: Sendable {
 
     // MARK: Making it
 
-    /// What runs as root. The entry in the list lets the person delete the file, which its folder alone would not.
+    /// What runs as root. The entry in the list lets the person delete the file, which its folder alone would not. It gets its name
+    /// last, so that there is none that they cannot take back.
     static func command(_ file: URL, user: String) -> String {
         func quoted(_ text: String) -> String { "'" + text.replacing("'", with: "'\\''") + "'" }
-        let (folder, file) = (quoted(file.deletingLastPathComponent().path), quoted(file.path))
+        let (folder, file, new) = (quoted(file.deletingLastPathComponent().path), quoted(file.path), quoted(file.path + ".new"))
         return [
             "/bin/mkdir -p \(folder)", "/bin/chmod -N \(folder)", "/usr/sbin/chown 0:0 \(folder)", "/bin/chmod 755 \(folder)",
-            "/bin/rm -f \(file)", "/usr/bin/touch \(file)", "/usr/sbin/chown 0:0 \(file)", "/bin/chmod 644 \(file)",
-            "/bin/chmod +a \(quoted("user:\(user) allow delete")) \(file)",
+            "/bin/rm -f \(file) \(new)", "/usr/bin/touch \(new)", "/usr/sbin/chown 0:0 \(new)", "/bin/chmod 644 \(new)",
+            "/bin/chmod +a \(quoted("user:\(user) allow delete")) \(new)", "/bin/mv \(new) \(file)",
         ].joined(separator: " && ")
     }
 
-    /// macOS asks for the password itself, and skymac never sees it.
+    /// macOS asks for the password itself, and skymac never sees it. Cancelling takes the question back.
     @Sendable private static func askMacOS(_ file: URL) async {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/osascript")
@@ -56,12 +57,16 @@ struct LastingYes: Sendable {
             command(file, user: NSUserName()), "skymac wants to keep Claude Code and the command line on after a restart or an update.",
         ]
         (process.standardInput, process.standardOutput, process.standardError) = (FileHandle.nullDevice, FileHandle.nullDevice, FileHandle.nullDevice)
-        await withCheckedContinuation { done in
-            process.terminationHandler = { _ in done.resume() }
-            do { try process.run() } catch {
-                process.terminationHandler = nil
-                done.resume()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { done in
+                process.terminationHandler = { _ in done.resume() }
+                do { try process.run() } catch {
+                    process.terminationHandler = nil
+                    done.resume()
+                }
             }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
     }
 }
