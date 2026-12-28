@@ -59,7 +59,8 @@ extension Island {
         let access = Island.Access(apps: ["Shortcuts"], until: Island.start + 30 * 60)
         island.take(.access(access), at: 0)
         #expect(island.shape == .pill && island.mood == nil && island.word == "Idle" && island.cursor == .idle)
-        #expect(island.accessLine == "Extra access: Shortcuts, 30 min")
+        #expect(island.accessLine == "Extra access: Shortcuts, 30 min" && island.accessBrief == island.accessLine)
+        #expect(Island.Access(apps: ["Microsoft PowerPoint", "Mail"], until: Island.start + 60).brief(at: Island.start) == "Extra access: Microsof… +1, 1 min")
         // It wakes when the minutes change, and no sooner.
         #expect(island.wake == Island.start + 60)
         island.take(.tick, at: 6 * 60)

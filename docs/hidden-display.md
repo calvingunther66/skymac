@@ -130,12 +130,19 @@ so the numbers for those are a rule and not a measurement. On this Mac a task be
 - Unhidden once and hidden again (by accessibility, `NSRunningApplication.hide`, `[NSApp hide:]`, twice), new windows were on screen though the
   app counted as hidden. There is no way back.
 - Where a new window opens cannot be chosen: autosave arguments are refitted to the real screen.
-- In an app that was never shown, reading and pressing by accessibility worked, a value could be set, a window could be made main, and keys
-  posted to its process worked. The front app stayed in front. Some windows had a picture (`CGWindowListCreateImage`), many had none.
+- In an app that was never shown, reading and pressing by accessibility worked, a value could be set, and keys posted to its process worked.
+  Setting a window as the main one did nothing. `AXRaise` did it, with 0 sightings, looked at every 3 ms. The front app stayed in front. Some windows had a picture (`CGWindowListCreateImage`), many had none.
 - `-ApplePersistenceIgnoreState YES` stopped an AppKit app from reopening your windows and left what macOS saved alone.
 
-Not tried: the code itself on a real Mac. `SKYMAC_DISPLAY_TEST=1 scripts/test.sh --filter NeverShownLiveTests` does that, only while you are
-at the Mac.
+Later that day with the code above (`SKYMAC_DISPLAY_TEST=1 scripts/test.sh --filter NeverShownLiveTests`, only while you are at the Mac): a word was
+looked up in Dictionary, Chess and Grapher got a new window, and Calculator worked on its hidden display beside Dictionary. Nothing of theirs
+was on the real screen. It showed three things that the pretended Mac had not, all mended: hidden, macOS says of every window that it is a dialog;
+an empty field without a name was not listed; and Dictionary starts with two windows, of which only one could be typed into. Chess gave no picture with a second game open.
+
+Then every app on the list was opened, read and ended once: 0 sightings, and a picture from all but Preview, which had nothing open. Music was
+not found by its name at first, as that is also a folder.
+
+Not tried: an app that is not on the list, and longer work in most of those that are.
 
 **One display.**
 

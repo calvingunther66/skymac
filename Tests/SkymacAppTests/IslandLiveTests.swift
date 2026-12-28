@@ -42,6 +42,11 @@ struct IslandLiveTests {
         wide.take(.began(id: "one", text: "Open a new tab", place: QuickWork.place), at: 0)
         wide.take(.ended(id: "one", .done(isSilent: true, says: "Told Google Chrome to open a new tab."), speech: nil), at: 0)
         examples.append(("done-here-long", wide))
+        for (name, apps) in [("access", ["Shortcuts"]), ("access-two", ["Shortcuts", "System Settings"]), ("access-long", ["Microsoft PowerPoint 2024", "Shortcuts"])] {
+            var access = Island()
+            access.take(.access(.init(apps: apps, until: Island.start + 30 * 60)), at: 0)
+            examples.append((name, access))
+        }
         for (name, island) in examples {
             for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 let picture = try #require(Self.picture(of: island, NSAppearance(named: appearance)!))

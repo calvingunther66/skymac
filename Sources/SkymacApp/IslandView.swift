@@ -62,6 +62,9 @@ struct IslandView: View {
     /// While an app is worked in out of sight, or more than usual is open, the pill says so in place of its one word.
     private var away: String? { island.shape == .pill && island.mood != .listening ? island.besideLine ?? island.awayLine ?? island.accessLine : nil }
 
+    /// The pill speaks of the extra access, so it can end it too.
+    private var endsAccess: Bool { away != nil && away == island.accessLine }
+
     private var hint: String {
         if island.canFinish { return "Shows Finish and Discard" }
         if island.mood == .listening { return "Shows Stop" }
@@ -76,7 +79,7 @@ struct IslandView: View {
             cursor
             // The sentence says it.
             if sentence == nil, away == nil { word }
-            if let away { Text(verbatim: away).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).layoutPriority(1) }
+            if let away = endsAccess ? island.accessBrief : away { Text(verbatim: away).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).layoutPriority(1) }
             if island.shape == .peek {
                 Text(verbatim: (island.mood == .failed ? island.line : sentence ?? island.subject) ?? "")
                     .font(.system(size: 12)).foregroundStyle(quiet).lineLimit(1).truncationMode(.tail)
@@ -85,6 +88,11 @@ struct IslandView: View {
                 if sentence != nil { place }
             } else {
                 place.frame(maxWidth: .infinity, alignment: .trailing)
+                // Not only after a click on the pill: nothing said that there was more to see.
+                if endsAccess {
+                    Spacer(minLength: 0)
+                    Button("End", action: endAccess).buttonStyle(IslandButton()).fixedSize()
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

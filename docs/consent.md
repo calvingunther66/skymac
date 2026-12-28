@@ -166,8 +166,10 @@ Run that worked once and then asked again as it should, and access gone when the
 (Edit, Return in a name field, Return on a search result, Run), although Shortcuts had been allowed. That led to the kinds,
 "Work in an app" as above and Allow for This Task.
 
-None of those three has been tried on a real screen yet. They are tested with a pretended card, Touch ID and apps, and the
-two cards were drawn off screen.
+On 28 December 2026, in the installed app: one card for Shortcuts with "run shortcuts" covered opening it and two runs of a test
+shortcut without another question. **End** took back two open permissions at once, and the next look at Shortcuts was refused. A
+card that was declined gave nothing. **End** was hard to find, as it showed only after a click on the island. It is now on the
+pill itself. Allow for This Task has not been tried on a real screen.
 
 Later on 27 December 2026, with several Terminal windows, one of them with a Claude Code session:
 

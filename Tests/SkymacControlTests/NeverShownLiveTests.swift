@@ -43,7 +43,7 @@ final class NeverShownLiveTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func isRunning(_ name: String) -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: Self.ids[name]!).isEmpty }
+    private func isRunning(_ name: String) -> Bool { Self.ids[name].map { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty } ?? false }
 
     private func open(_ name: String, _ request: String) async throws -> NSRunningApplication {
         let result = await hands.run(.openHidden(name), in: nil, for: request)
@@ -78,6 +78,10 @@ final class NeverShownLiveTests {
     /// No window of these comes on the real screen even once.
     private func watched(_ names: [String], _ body: () async throws -> Void) async throws {
         for name in names where isRunning(name) { try Test.cancel("\(name) is running, so it is left alone.") }
+        // The build that came before this takes memory, and gives it back in a moment.
+        let system = hands.hidden.system
+        for _ in 0..<60 where system.pressure != 1 || system.freeLevel < 30 { try await Task.sleep(for: .seconds(0.5)) }
+        print("Memory: level \(system.freeLevel), pressure \(system.pressure)")
         let real = Displays.all().map { CGRect(x: $0.x, y: $0.y, width: $0.widthPt, height: $0.heightPt) }
         let watchers = names.map { WindowWatcher($0, real: real) }
         watchers.forEach { $0.start() }
@@ -101,10 +105,13 @@ final class NeverShownLiveTests {
         let app = try await open("Dictionary", request)
         let field = try await id(app, request) { $0.localizedCaseInsensitiveContains("search") && $0.contains("field") }
         await done(.type("window", id: field, replacing: true), app, request)
-        try await Task.sleep(for: .seconds(1))
+        await done(.keys(["return"]), app, request)
+        try await Task.sleep(for: .seconds(2))
         let lines = try await hands.look(at: app, limit: 400, for: request).lines
-        print("Dictionary: \(lines.count) controls after the word")
-        #expect(lines.count > 3)
+        print("Dictionary: \(lines.count) controls after the word, such as \(lines.prefix(40))")
+        #expect(lines.contains { $0.localizedCaseInsensitiveContains("opening") }, "the page of the word")
+        // Hidden, macOS calls every window a dialog.
+        #expect(!lines.contains { $0.contains("[dialog]") })
     }
 
     @Test func dictionaryChessAndGrapherOneAfterAnother() async throws {
@@ -117,7 +124,29 @@ final class NeverShownLiveTests {
                 let app = try await open(name, request)
                 await done(.keys(["cmd", "n"]), app, request)
                 try await Task.sleep(for: .seconds(2))
-                print("\(name): \(try await hands.look(at: app, for: request).lines.count) controls after New")
+                let picture = try? await hands.picture(of: app, for: request)
+                print("\(name): \(try await hands.look(at: app, for: request).lines.count) controls after New, \(picture.map { "a picture of \($0.jpeg.count) bytes" } ?? "no picture")")
+            }
+        }
+    }
+
+    /// Each app on the list that is installed and not running. Only counts are printed, since some hold what is the person's.
+    @Test func everyAppOnTheListOpensAndCanBeRead() async throws {
+        for id in HiddenDisplay.neverShown.sorted() {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { continue }
+            let name = url.deletingPathExtension().lastPathComponent
+            guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else {
+                print("\(name): it is running, so it is left alone")
+                continue
+            }
+            try await watched([name]) {
+                let request = hands.begin()
+                let result = await hands.run(.openHidden(name), in: nil, for: request)
+                started += NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier)
+                guard case .done = result, let app = hands.hiddenApp(for: request) else { return print("\(name): \(result)") }
+                let count = try await hands.look(at: app, for: request).lines.count
+                let picture = (try? await hands.picture(of: app, for: request)) != nil
+                print("\(name): \(count) controls, \(picture ? "a picture" : "no picture")")
             }
         }
     }

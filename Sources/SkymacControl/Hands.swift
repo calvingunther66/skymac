@@ -164,8 +164,12 @@ public final class Hands {
     lazy var appURL: @MainActor (String) -> URL? = { [weak self] name in
         guard let self else { return nil }
         if let fixture = hidden.fixture, name == "SkymacFixture" { return fixture }
-        if case .app(let path) = executor.resolveOpen(name) { return URL(filePath: path) }
-        return nil
+        // By its name alone, Music is the folder.
+        if case .app(let path) = executor.resolveOpen(name.lowercased().hasSuffix(".app") ? name : name + ".app") { return URL(filePath: path) }
+        // Numbers can be installed as “Numbers Creator Studio”.
+        guard !name.isEmpty else { return nil }
+        return HiddenDisplay.neverShown.sorted().lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            .first { $0.lastPathComponent.lowercased().hasPrefix(name.lowercased() + " ") }
     }
     /// The app that is worked in out of sight.
     public var hiddenApp: NSRunningApplication? { hidden.pid.flatMap { NSRunningApplication(processIdentifier: $0) } }
@@ -209,6 +213,10 @@ public final class Hands {
     /// It changes which window of that app is in front, and not which app.
     lazy var makeMain: @MainActor (Pane) -> Void = { pane in
         if let node = pane.node { AXUIElementSetAttributeValue(node.element, kAXMainAttribute as CFString, kCFBooleanTrue) }
+    }
+    /// Only for an app that is never shown. There the main window cannot be chosen, but one can be put before the others, which shows nothing.
+    lazy var raise: @MainActor (Pane) -> Void = { pane in
+        if let node = pane.node { AXUIElementPerformAction(node.element, kAXRaiseAction as CFString) }
     }
     /// What runs in the terminal that a window of Terminal shows. Nil if that cannot be told.
     lazy var programs: @MainActor (NSRunningApplication, Pane) -> [Terminals.Program]? = { app, pane in
@@ -1310,13 +1318,7 @@ public final class Hands {
         let says = "open \(what) out of sight"
         if let refusal = try await permit(.open(what), nil, AppContext(name: what, bundleID: nil), says: says, doubt: doubt, consents: false, for: request) { return refusal }
         let name = what.trimmingCharacters(in: .whitespacesAndNewlines)
-        var url: URL?
-        if let fixture = hidden.fixture, name == "SkymacFixture" {
-            url = fixture
-        } else if case .app(let path) = executor.resolveOpen(name) {
-            url = URL(filePath: path)
-        }
-        guard let url, let id = Bundle(url: url)?.bundleIdentifier else { return .failed("that is not an app on this Mac that can be worked in out of sight.") }
+        guard let url = appURL(name), let id = Bundle(url: url)?.bundleIdentifier else { return .failed("that is not an app on this Mac that can be worked in out of sight.") }
         let title = url.deletingPathExtension().lastPathComponent
         let context = AppContext(name: title, bundleID: id)
         if let why = offLimits(context, for: request) {

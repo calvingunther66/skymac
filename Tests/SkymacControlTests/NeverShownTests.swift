@@ -437,11 +437,26 @@ import Testing
             guard case .done = await hands.run(.keys(keys), in: app, for: request) else { return #expect(Bool(false), "\(keys)") }
         }
         #expect(performed.count == 2 && mac.done == ["unseen", "open"])
+        // Another window of it may be made the main one, without waiting for the person. That shows nothing.
+        var (made, front) = ([UInt32](), UInt32(1))
+        hands.isInUse = { _ in true }
+        hands.focusedPane = { _ in Pane(number: front, title: "") }
+        hands.raise = { made.append($0.number); front = $0.number }
+        #expect(try await hands.bringForward(Pane(number: 2, title: ""), in: app, away: true, for: request) == nil && made == [2])
+        hands.isInUse = { _ in false }
         onStep = { [mac] in mac.frontmost = 77 }
         guard case .failed(let why) = await hands.run(.keys(["a"]), in: app, for: request) else { return #expect(Bool(false)) }
         #expect(why.contains("another app came forward") && hidden.work == nil && mac.isAppHidden)
         guard case .failed(let after) = await hands.run(.keys(["a"]), in: app, for: request) else { return #expect(Bool(false)) }
         #expect(after.contains("has ended") && performed.count == 3)
+    }
+
+    /// By the names that people use. Nothing is opened.
+    @Test func appsAreFoundByName() {
+        let hands = Hands(log: ActionLog(nil)) { _ in .no }
+        #expect(hands.appURL("Music")?.lastPathComponent == "Music.app" && hands.appURL("dictionary.app")?.lastPathComponent == "Dictionary.app")
+        #expect(hands.appURL("") == nil && hands.appURL("Downloads") == nil && hands.appURL("/System") == nil)
+        if let numbers = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Numbers") { #expect(hands.appURL("Numbers") == numbers) }
     }
 
     /// Only the check is asked, so nothing is opened whatever it says.

@@ -27,6 +27,14 @@ struct Island: Equatable {
 
         func minutes(at now: Date) -> Int { max(Int((until.timeIntervalSince(now) / 60).rounded(.up)), 1) }
 
+        /// For the pill, which also has End: the minutes must not be what is cut off.
+        func brief(at now: Date) -> String {
+            let first = apps.first ?? ""
+            let room = apps.count > 1 ? 9 : 13
+            let name = first.count > room + 2 ? first.prefix(room - 1) + "…" : first
+            return "Extra access: \(name)\(apps.count > 1 ? " +\(apps.count - 1)" : ""), \(minutes(at: now)) min"
+        }
+
         func line(at now: Date) -> String {
             var names = apps.count > 3 ? apps.prefix(2).joined(separator: ", ") + " and \(apps.count - 2) more" : apps.joined(separator: ", ")
             // The pill has one line, and the minutes must not be what is cut off.
@@ -113,6 +121,7 @@ struct Island: Equatable {
     private(set) var access: Access?
     /// As of the last event, and when its minutes change next.
     private(set) var accessLine: String?
+    private(set) var accessBrief: String?
     private var accessTick: Date?
 
     /// Stays until the peek is over.
@@ -218,7 +227,7 @@ struct Island: Equatable {
         }
         if isOpen, !wasOpen { effects += turn(now) }
         if let access, now >= access.until { self.access = nil }
-        accessLine = access?.line(at: now)
+        (accessLine, accessBrief) = (access?.line(at: now), access?.brief(at: now))
         accessTick = access.map { $0.until - Double($0.minutes(at: now) - 1) * 60 }
         // After a card or a full-screen app it comes back as a pill.
         if shape == .none { (isInside, isOpen, isPinned, opensAt, closesAt) = (false, false, false, nil, nil) }
