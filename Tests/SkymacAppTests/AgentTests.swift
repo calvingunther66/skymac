@@ -60,7 +60,7 @@ import Testing
         let line = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"act","arguments":{"app":"no such app","steps":[{"wait":0}]}}}"#
         try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
         try input.fileHandleForWriting.close()
-        return await Task.detached { String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }.value
+        return await blocking { String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }
     }
 
     private func waits(_ seconds: Double..., in app: String = "no such app") -> [String: Any] { ["app": app, "steps": seconds.map { ["wait": $0] }] }

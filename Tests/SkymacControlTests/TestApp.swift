@@ -28,7 +28,7 @@ final class TestApp {
         try process.run()
         // Away from the main thread, which other tests need meanwhile.
         let ready = output.fileHandleForReading
-        await Task.detached { _ = ready.availableData }.value
+        await away { _ = ready.availableData }
         try await Task.sleep(for: .milliseconds(400))
         app = try #require(NSRunningApplication(processIdentifier: process.processIdentifier))
     }
