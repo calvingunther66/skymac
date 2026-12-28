@@ -66,12 +66,13 @@ done
 otool -l "$app/Contents/MacOS/Skymac" | awk '/LC_RPATH/ {f = 1} f && / path \// {print $2; f = 0}' |
   while read -r path; do install_name_tool -delete_rpath "$path" "$app/Contents/MacOS/Skymac" 2>/dev/null; done
 
-# Shortcuts and Spotlight read the app's actions from this.
+# Shortcuts and Spotlight read the app's actions from this. Only the app's own build counts: a build for the tests lies beside
+# it, and with both each action has its inputs twice. macOS then crashes whenever it lists the actions, of all apps.
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 toolchain=$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")
 find "$PWD"/Sources/SkymacApp -name '*.swift' >"$work/sources"
 find "$PWD/.build/out/Intermediates.noindex/skymac.build/Release" \
-  -path '*SkymacApp*' -name '*.swiftconstvalues' >"$work/constvalues"
+  -path '*/SkymacApp-p.build/*' -name '*.swiftconstvalues' >"$work/constvalues"
 xcrun appintentsmetadataprocessor --output "$app/Contents/Resources" \
   --toolchain-dir "$toolchain" --module-name SkymacApp --sdk-root "$sdk" \
   --xcode-version "$(xcodebuild -version | awk '/Build version/ {print $3}')" \
@@ -79,6 +80,13 @@ xcrun appintentsmetadataprocessor --output "$app/Contents/Resources" \
   --target-triple "$(uname -m)-apple-macos27.0" \
   --source-file-list "$work/sources" --swift-const-vals-list "$work/constvalues" \
   --no-app-shortcuts-localization --force --quiet-warnings
+/usr/bin/python3 - "$app/Contents/Resources/Metadata.appintents/extract.actionsdata" <<'EOF'
+import json, sys
+actions = json.load(open(sys.argv[1]))["actions"]
+names = {name: [each["name"] for each in action["parameters"]] for name, action in actions.items()}
+if set(names) != {"AskClaude", "TalkToClaude"} or any(len(set(each)) != len(each) for each in names.values()):
+    sys.exit(f"The list of actions for Shortcuts is wrong: {names}")
+EOF
 
 xcrun actool Resources/AppIcon.icon Recorder/UI/Assets.xcassets --compile "$app/Contents/Resources" --app-icon AppIcon \
   --platform macosx --minimum-deployment-target 27.0 --target-device mac \
