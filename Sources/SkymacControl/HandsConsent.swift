@@ -17,7 +17,7 @@ extension Hands {
     }
 
     /// What is added to a refusal that they can lift.
-    static let offer = "The person can allow this: ask with consent."
+    static let offer = "The person can allow this: ask with consent, once, for all that this task needs."
 
     // MARK: Asking
 
@@ -40,7 +40,7 @@ extension Hands {
             }
             try check(request)
         }
-        guard !isAskingConsent else { return .failed("the person is being asked already.") }
+        guard !isAskingConsent, !consent.isWaiting else { return .failed("the person is being asked already.") }
         // The card would not be shown, and that is not their no.
         guard !isAskingElse() else { return .failed("the person is being asked something else. Nothing was asked. Ask again after that.") }
         let ask: [Consent.Item]
@@ -86,7 +86,7 @@ extension Hands {
     /// What a brain named, as what it is on this Mac.
     private func item(_ wish: Consent.Wish) async -> Result<Consent.Item, Consent.Refused> {
         func no(_ why: String) -> Result<Consent.Item, Consent.Refused> { .failure(Consent.Refused(why: why)) }
-        let never = "skymac's and Claude's own windows, macOS's permission and password prompts, the login window and password fields are for the person. Nothing can allow them"
+        let theirs = "skymac's and Claude's own windows, macOS's permission and password prompts, the login window and password fields are for the person. Nothing can allow them"
         let text = wish.kind == .type ? wish.text : wish.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let dialog = wish.dialog.flatMap { $0.isEmpty ? nil : $0 }
         guard Self.shows(text), Self.shows(dialog ?? ""), text.count <= (wish.kind == .type ? 500 : 200), (dialog?.count ?? 0) <= 2000 else {
@@ -94,22 +94,25 @@ extension Hands {
         }
         guard (1...Consent.mostTimes).contains(wish.times) else { return no("times must be 1 to \(Consent.mostTimes)") }
         guard wish.kind == .use || !text.isEmpty else { return no("\(wish.kind.rawValue) needs a text") }
+        if wish.kind != .use, !wish.may.isEmpty { return no("may goes with use only") }
+        let never = Gate.Risk.allCases.filter(wish.may.intersection(Gate.Risk.never).contains)
+        if !never.isEmpty { return no("may cannot hold \(never.map(\.rawValue).joined(separator: ", ")): those are asked about each time, or are exact steps") }
         if wish.kind == .open {
-            if ["skymac:", "claude:", "claude-cli:"].contains(where: text.lowercased().hasPrefix) { return no(never) }
+            if ["skymac:", "claude:", "claude-cli:"].contains(where: text.lowercased().hasPrefix) { return no(theirs) }
             let app = opened(text)
-            if let app, Gate.neverOpened(AppContext(name: app.name, bundleID: app.bundleID)) != nil { return no(never) }
+            if let app, Gate.neverOpened(AppContext(name: app.name, bundleID: app.bundleID)) != nil { return no(theirs) }
             return .success(Consent.Item(kind: .open, app: app, text: text, times: wish.times))
         }
         guard !wish.app.isEmpty, let app = installed(wish.app) else { return no("there is no app called that whose signature can be checked") }
         let context = AppContext(name: app.name, bundleID: app.bundleID)
-        if Gate.neverOpened(context) != nil { return no(never) }
+        if Gate.neverOpened(context) != nil { return no(theirs) }
         let window = wish.window.flatMap { $0.isEmpty ? nil : $0 }
         guard Self.shows(window ?? ""), (window?.count ?? 0) <= 200 else { return no("a window title is too long or holds characters that do not show") }
-        if wish.kind != .use, window == nil, Gate.bindsWindow(context) { return no("a step in \(app.name) needs window: the title of its window, exactly as look shows it") }
+        if wish.kind != .use, window == nil, Gate.bindsWindow(context) { return no("a step in \(app.name) needs window: the title of its window, exactly as look shows it. Or ask for use of it with may, once, for the whole task") }
         switch wish.kind {
         case .use:
-            guard Gate.canBeUsed(context, outside: isOutside) else { return no("\(app.name) is open to you already. Ask for exact steps if one of them asks each time") }
-            return .success(Consent.Item(kind: .use, app: app))
+            guard Gate.canBeUsed(context) else { return no("\(app.name) is a terminal: ask for each line as an exact step") }
+            return .success(Consent.Item(kind: .use, app: app, may: wish.may))
         case .type:
             if Gate.damages(text) { return no("that text can damage this Mac when it runs") }
             // What the first line starts would get the next one.
@@ -120,6 +123,73 @@ extension Hands {
         case .press, .open: break
         }
         return .success(Consent.Item(kind: wish.kind, app: app, text: text, dialog: dialog, window: window, times: wish.times))
+    }
+
+    // MARK: Allow for This Task
+
+    /// What that button of the approval card would give.
+    struct TaskOffer {
+        let card: Consent.Request
+        let item: Consent.Item
+        let session: String
+        /// The window of the step as it was asked about.
+        let window: String?
+        /// What it covers, for the card.
+        let line: String
+    }
+
+    /// Nil where it may not be offered: asking is off, no session, a kind that nothing covers, or an app that no `use` is
+    /// for. It is offered only if the gate, with that grant, would let this very step through.
+    func taskOffer(
+        _ action: Action, _ target: ActionTarget?, _ app: AppContext, kinds: Set<Gate.Risk>, drawn: String?, running: NSRunningApplication?, spot: Spot?, for request: String?
+    ) -> TaskOffer? {
+        if case .open = action { return nil }
+        guard let session, (try? check(request)) != nil, mayAskConsent(isOutside), !consent.isWaiting, !isAskingConsent,
+            !kinds.isEmpty, kinds.isDisjoint(with: Gate.Risk.never), Gate.canBeUsed(app),
+            let running, let identity = identify(running), identity.bundleID == app.bundleID,
+            // In a closed app an exact step must not grow into the use of all of it.
+            !Gate.isClosed(app, outside: isOutside) || allowed(for: request).contains(where: { $0.kind == .use && $0.app == identity })
+        else { return nil }
+        let item = Consent.Item(kind: .use, app: identity, may: kinds.subtracting([.unclear]))
+        let window = windowTitle(of: running, at: spot)
+        let access = Consent.Access(items: allowed(for: request) + [item], app: identity, window: window)
+        guard Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: drawn, outside: isOutside, access: access).verdict == .allow
+        else { return nil }
+        let until = now().addingTimeInterval(Consent.lasts)
+        let does = Gate.Risk.allCases.filter(item.may.contains).map(\.does).joined(separator: " or ")
+        // In a password manager what cannot be told is still asked about, so an offer there names what it may.
+        let cannot = "skymac cannot identify, such as unknown shortcuts and Are you sure buttons"
+        let unclear = Gate.holdsSecrets(identity.bundleID) ? "" : ", and ones \(cannot)"
+        let others = does.isEmpty ? "that \(cannot)" : "that may \(does)\(unclear)"
+        return TaskOffer(
+            card: Consent.Request(why: "to go on with this task", isOutside: isOutside, items: [item], until: until), item: item, session: session, window: window,
+            line: "Also other steps in \(identity.name) \(others), until \(until.formatted(date: .omitted, time: .shortened))")
+    }
+
+    /// They clicked it. Touch ID follows for an app that takes it, unless an open grant for that app already did. False,
+    /// and neither the step nor a grant, if that is refused or if what would end a grant came in between.
+    func grant(_ offer: TaskOffer, for request: String?) async -> Bool {
+        var holds: Bool { consent.isWaiting && (try? check(request)) != nil && offer.session == session && mayAskConsent(isOutside) }
+        guard holds else { return false }
+        var isProven = true
+        if offer.item.isStrong, !allowed(for: request).contains(where: { $0.isStrong && $0.app == offer.item.app }) { isProven = await prove(offer.card) }
+        guard holds else { return false }
+        // A refused Touch ID is a no, as on the other card.
+        let grant = consent.answered(offer.card, ticked: isProven ? [0] : [], session: offer.session, now: now())
+        note("asked", [offer.item])
+        note(grant == nil ? "refused" : "allowed", [offer.item])
+        onConsent(.asked(offer.card))
+        onConsent(.answered(offer.card, grant?.items ?? []))
+        consentChanged()
+        return grant != nil
+    }
+
+    /// What the reply to a brain adds about a step that was asked about, so that it can ask for that kind.
+    func hint(_ app: AppContext, kinds: Set<Gate.Risk>, running: NSRunningApplication?) -> String {
+        // Only what can be asked for is named. With a kind that nothing covers, no `use` would help.
+        guard session != nil, mayAskConsent(isOutside), running != nil, Gate.canBeUsed(app), !kinds.isEmpty, kinds.isDisjoint(with: Gate.Risk.never) else { return "" }
+        let names = Gate.Risk.allCases.filter { $0 != .unclear && kinds.contains($0) }.map(\.rawValue).joined(separator: ", ")
+        return " (\(names.isEmpty ? "" : "Kind: \(names). ")No use of \(app.name) that is open covers this.)"
     }
 
     // MARK: Which app it is
@@ -143,10 +213,14 @@ extension Hands {
     static let accessGone = "the extra access for this has ended or is used up, or the window is not the one it was allowed in. Look again."
 
     /// Takes up what a step relies on, at the last moment before it is made. False, and the step is not made, if that ended
-    /// or is used up, if the window changed, or if a Claude may now get what is typed there. Nothing waits in here.
+    /// or is used up, if its kinds are not covered any more, if the window changed, or if a Claude may now get what is typed
+    /// there. Nothing waits in here.
     func spend(_ pass: Pass, in running: NSRunningApplication?, _ app: AppContext, at spot: Spot? = nil) -> Bool {
         guard let item = pass.item else { return true }
-        guard allowed(for: request).contains(where: { $0.id == item }) else { return false }
+        let held = allowed(for: request)
+        guard let used = held.first(where: { $0.id == item }) else { return false }
+        let may = held.filter { $0.kind == .use && $0.app == used.app }.reduce(into: Set([Gate.Risk.unclear])) { $0.formUnion($1.may) }
+        guard pass.needs.isSubset(of: may) else { return false }
         if let running, Gate.isTerminal(app) || Gate.bindsWindow(app) {
             guard windowTitle(of: running, at: spot) == pass.window else { return false }
             if Gate.isTerminal(app), !terminalIsClear(running, window(of: running, at: spot)) { return false }
@@ -231,7 +305,7 @@ extension Hands {
     func use(_ id: UUID, app: String) {
         guard let before = consent.grants.first(where: { $0.items.contains { $0.id == id } }), let item = before.items.first(where: { $0.id == id }) else { return }
         consent.used(id)
-        log.write(app: app, step: "extra access", verdict: "used", detail: item.kind.rawValue)
+        log.write(app: app, step: "extra access", verdict: "used", detail: Self.logged(item))
         onConsent(.used(item))
         if consent.grants.contains(where: { $0.id == before.id && $0.items.isEmpty }) {
             log.write(app: app, step: "extra access", verdict: "ended", detail: Consent.Ending.usedUp.rawValue)
@@ -243,8 +317,13 @@ extension Hands {
     /// Kinds and app names. What would be typed stays out of the log.
     private func note(_ verdict: String, _ items: [Consent.Item], _ detail: String = "") {
         for item in items {
-            log.write(app: item.app?.name ?? "", step: "extra access", verdict: verdict, detail: detail.isEmpty ? item.kind.rawValue : "\(item.kind.rawValue), \(detail)")
+            log.write(app: item.app?.name ?? "", step: "extra access", verdict: verdict, detail: detail.isEmpty ? Self.logged(item) : "\(Self.logged(item)), \(detail)")
         }
+    }
+
+    /// The kind of item, and what else a `use` covers.
+    private static func logged(_ item: Consent.Item) -> String {
+        ([item.kind.rawValue] + item.may.map(\.rawValue).sorted()).joined(separator: " ")
     }
 
     /// Ends what is too old, and wakes again when the next is.

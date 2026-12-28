@@ -37,7 +37,7 @@ extension LiveTests {
             hands = Hands(log: log) { [weak self] question in
                 self?.questions.append(question)
                 self?.onAsk()
-                return self?.answer ?? false
+                return self?.answer == true ? .yes : .no
             }
             request = hands.begin()
         }

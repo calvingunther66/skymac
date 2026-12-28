@@ -156,7 +156,7 @@ final class MemoryTools {
             let isNew = (try? skills.read(draft.id)) == nil
             let yes = await approve(Question(
                 app: "Skills", what: "\(isNew ? "keep" : "replace") the skill “\(draft.id)”", why: "Claude will follow these steps when you ask for this",
-                detail: draft.summary + "\n\n" + draft.steps))
+                detail: draft.summary + "\n\n" + draft.steps)) == .yes
             log.write(app: "Skills", step: "save \(draft.id)", verdict: yes ? "approved" : "declined", detail: "")
             // A yes is for the request that asked, and does not outlive it.
             try check()
@@ -166,7 +166,7 @@ final class MemoryTools {
         }
         if let name = arguments["forget"] as? String {
             let skill = try skills.read(name)
-            let yes = await approve(Question(app: "Skills", what: "forget the skill “\(skill.id)”", why: "it goes to the Trash"))
+            let yes = await approve(Question(app: "Skills", what: "forget the skill “\(skill.id)”", why: "it goes to the Trash")) == .yes
             log.write(app: "Skills", step: "forget \(skill.id)", verdict: yes ? "approved" : "declined", detail: "")
             try check()
             guard yes else { return ToolReply("The person kept it.", isError: true) }

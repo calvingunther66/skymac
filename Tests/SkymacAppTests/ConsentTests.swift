@@ -43,7 +43,7 @@ import Testing
         agent.outsideIdle = 0.2
         let (client, other) = (try desk.client(), try desk.client())
         #expect(try await client.tools().contains("consent"))
-        #expect(try await client.call("consent", Self.shortcuts()).contains("Use Shortcuts"))
+        #expect(try await client.call("consent", Self.shortcuts()).contains("Work in Shortcuts"))
         #expect(cards.count == 1 && cards[0].isOutside && cards[0].why == "to make a test shortcut")
         let grant = try #require(agent.hands.openGrants.first)
         #expect(grant.isOutside && agent.refusesWaysIn)
@@ -66,7 +66,7 @@ import Testing
         try await until { !self.brain.requests.isEmpty }
         let id = try #require(brain.ids.last)
         #expect(!agent.tools.hidden(for: id).contains("consent"))
-        #expect(await agent.tools.call("consent", Self.shortcuts(), for: id).text.contains("Use Shortcuts"))
+        #expect(await agent.tools.call("consent", Self.shortcuts(), for: id).text.contains("Work in Shortcuts"))
         #expect(cards.first?.isOutside == true && agent.hands.openGrants.first?.isOutside == true)
         brain.finish("Done", session: UUID().uuidString)
         _ = await command.result()

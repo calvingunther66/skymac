@@ -36,6 +36,8 @@ public struct Question: Equatable, Sendable {
     public var isOutOfSight = false
     /// What it says can hold a secret, so it is not said aloud.
     public var isPrivate = false
+    /// Set where the card may offer "Allow for This Task": what that covers, in words.
+    public var task: String?
     /// Then: the window, as a JPEG with password fields black. Nil if none could be taken.
     public var picture: Data?
 
@@ -102,7 +104,15 @@ public enum StepResult: Equatable, Sendable {
 /// propose steps. They have no way round this.
 @MainActor
 public final class Hands {
-    public typealias Approver = @MainActor (Question) async -> Bool
+    /// What the person clicked. `true` is a yes to this one step, and `false` is no.
+    public enum Answer: Sendable, Equatable, ExpressibleByBooleanLiteral {
+        case no, yes
+        /// This step, and the rest of its kinds in this app. Only where `Question.task` offered it.
+        case forTask
+
+        public init(booleanLiteral yes: Bool) { self = yes ? .yes : .no }
+    }
+    public typealias Approver = @MainActor (Question) async -> Answer
 
     private let executor = Executor(mode: .background)
     let reader = ScreenReader()
@@ -139,6 +149,8 @@ public final class Hands {
     public var onConsent: @MainActor (ConsentEvent) -> Void = { _ in }
     /// A card that is up counts for nothing any more, so it goes.
     public var onWithdraw: @MainActor () -> Void = {}
+    /// What became of an Allow for This Task: a refused Touch ID makes it a no.
+    public var onForTask: @MainActor (Bool) -> Void = { _ in }
     var isAskingConsent = false
     var expiry: Task<Void, Never>?
     var ends: [(NotificationCenter, any NSObjectProtocol)] = []
@@ -556,6 +568,14 @@ public final class Hands {
         // A risk that a look saw drawn on it, and that its name does not say. Without a picture at hand none is taken for this.
         var drawn: Seen? = if case .control(let node, _) = resolved.spot { reader.drawn(on: node, resolved.target).map { Seen($0) } } else { nil }
         var wasAsked = false
+        // What has no name may be spared its question by a `use`. What is drawn on it counts by its kind, so it is read first.
+        if drawn == nil, !away, Gate.presses(resolved.action), resolved.target?.isText != true, !Gate.hasName(resolved.target),
+            allowed(for: request).contains(where: { $0.kind == .use }), let spot = resolved.spot
+        {
+            drawn = await read(spot, in: app, for: request)
+            try check(request)
+            wasAsked = drawn != nil
+        }
         // In a password manager, a name can be the secret itself. The card shows it to the person, and nothing else gets it.
         let hides = Gate.holdsSecrets(context.bundleID ?? "")
         let told = hides ? "that step in \(context.name)" : resolved.says
@@ -612,7 +632,9 @@ public final class Hands {
         // Here, so that nothing that stops the step costs them one of its times.
         guard spend(pass, in: app, context, at: now.within) else { return .failed(Self.accessGone) }
         let outcome = try await now.perform()
-        return finish(outcome, told, context)
+        let result = finish(outcome, told, context)
+        if case .done(let text) = result { return .done(text + pass.hint) }
+        return result
     }
 
     /// macOS opens a new window on the person's screen, and shows a hidden app again for it. Moving it away afterwards is too late.
@@ -652,8 +674,14 @@ public final class Hands {
         return canLeaveWindow(role: node.role, subrole: node.subrole, shortcut: node.string("AXMenuItemCmdChar"), modifiers: node.attr("AXMenuItemCmdModifiers") as? Int, isInMenuBar: isInMenuBar)
     }
 
-    /// The item of a grant that a step relies on, and the window as it was judged. Both have to be so still when the step is made.
-    final class Pass { var (item, window): (UUID?, String?) }
+    /// The item of a grant that a step relies on, the window as it was judged and the kinds that the grant covers. All have to
+    /// be so still when the step is made.
+    final class Pass {
+        var (item, window): (UUID?, String?)
+        var needs: Set<Gate.Risk> = []
+        /// What the reply adds about a kind that nothing covers.
+        var hint = ""
+    }
 
     /// Nil when it may go ahead. `drawn`: see `Gate.judge`. `look` is only called if the person is asked, and says what to show them of the picture.
     /// `told`: the step as the brain and the log have it, if not as the card does. `running`: the app that is acted on.
@@ -679,6 +707,7 @@ public final class Hands {
         func goAhead() {
             pass?.item = decision.relied
             pass?.window = access?.window
+            pass?.needs = decision.needs
         }
         // In a password manager, a dialog's words can hold a secret, so the log does not get them.
         func logged(_ why: String) -> String {
@@ -701,6 +730,11 @@ public final class Hands {
             // The request can end while the picture is read.
             try check(request)
             var question = Question(app: app.name, what: says, why: why, drawn: shown)
+            // What the picture just showed counts by its kind too.
+            let kinds = drawn != nil || shown == nil ? decision.kinds
+                : Gate.decide(action, on: target, in: app, knowsHistory: knowsHistory && !isOutside, drawn: shown?.text, outside: isOutside, opens: opens, access: access).kinds
+            let offer = consents && doubt == nil ? taskOffer(action, target, app, kinds: kinds, drawn: drawn ?? shown?.text, running: running, spot: spot, for: request) : nil
+            question.task = offer?.line
             question.model = doubt?.who
             question.isPrivate = Gate.holdsSecrets(app.bundleID ?? "")
             if let outOfSight {
@@ -709,12 +743,28 @@ public final class Hands {
                 question.picture = picture.flatMap { NSBitmapImageRep(cgImage: $0.image).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) }
                 try check(request)
             }
-            let yes = await approve(question)
+            // Whatever ends a grant while the card is up takes its offer too, and the card with it.
+            if offer != nil {
+                listen()
+                consent.waits(session: session ?? "", isOutside: isOutside)
+            }
+            let answer = await approve(question)
+            var yes = answer == .yes
+            if answer == .forTask, let offer { yes = await grant(offer, for: request) }
+            if answer == .forTask, offer != nil { onForTask(yes) }
+            if offer != nil { consent.stopsWaiting() }
             log.write(app: app.name, step: told, verdict: yes ? "approved" : "declined", detail: logged(why) + by)
             // A yes is for the request that asked, and does not outlive it.
             try check(request)
             if yes { goAhead() }
-            return yes ? nil : .failed("the person did not approve: \(told). Do not try another way. Tell them what is left.")
+            if answer == .forTask, yes, let offer {
+                pass?.item = offer.item.id
+                pass?.window = offer.window
+                pass?.needs = offer.item.may
+            }
+            let hint = consents && doubt == nil && answer != .forTask ? hint(app, kinds: kinds, running: running) : ""
+            pass?.hint = hint
+            return yes ? nil : .failed("the person did not approve: \(told). Do not try another way. Tell them what is left.\(hint)")
         }
     }
 

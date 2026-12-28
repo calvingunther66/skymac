@@ -100,11 +100,16 @@ final class Agent {
             question.who = question.model ?? questions.who
             voice.say(question.isPrivate ? "I need your OK in \(question.app)." : "I need your OK to \(question.what).")
             let card = notes.asking(question, isSecond: questions.open > 1)
-            let yes = await ask(question)
-            notes.answered(card, yes)
-            return yes
+            let answer = await ask(question)
+            // Allow for This Task is not yet a yes: Touch ID may follow. See `onForTask`.
+            if answer == .forTask, question.task != nil { questions.forTask = card } else { notes.answered(card, answer == .yes) }
+            return answer
         }
         hands = Hands(log: log, approve: approve)
+        hands.onForTask = { [questions, notes] yes in
+            if let card = questions.forTask { notes.answered(card, yes) }
+            questions.forTask = nil
+        }
         hands.consenter = { [voice, questions] request in
             questions.open += 1
             defer { questions.open -= 1 }
@@ -476,5 +481,7 @@ final class Questions {
     /// Who wants to do what is asked about.
     var who = "Claude"
     var open = 0 { didSet { onChange(open > 0) } }
+    /// The journal's card that waits to hear what became of Allow for This Task. Only one card offers it at a time.
+    var forTask: Int?
     var onChange: (Bool) -> Void = { _ in }
 }

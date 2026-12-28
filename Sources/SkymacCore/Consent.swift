@@ -38,9 +38,11 @@ public struct Consent: Sendable {
         /// The title of the window that the control is in. System Settings and automation apps need it.
         public var window: String?
         public var times: Int
+        /// For `use`: the kinds of question that the task needs spared.
+        public var may: Set<Gate.Risk>
 
-        public init(kind: Kind, app: String = "", text: String = "", dialog: String? = nil, window: String? = nil, times: Int = 1) {
-            (self.kind, self.app, self.text, self.dialog, self.window, self.times) = (kind, app, text, dialog, window, times)
+        public init(kind: Kind, app: String = "", text: String = "", dialog: String? = nil, window: String? = nil, times: Int = 1, may: Set<Gate.Risk> = []) {
+            (self.kind, self.app, self.text, self.dialog, self.window, self.times, self.may) = (kind, app, text, dialog, window, times, may)
         }
     }
 
@@ -57,14 +59,26 @@ public struct Consent: Sendable {
         public internal(set) var times: Int
         /// Touch ID or the password follows the click.
         public let isStrong: Bool
+        /// Only for `use`, and never one of `Gate.Risk.never`. `unclear` goes with every `use`, so it is not listed.
+        public let may: Set<Gate.Risk>
 
-        public init(kind: Kind, app: App?, text: String = "", dialog: String? = nil, window: String? = nil, times: Int = 1) {
+        public init(kind: Kind, app: App?, text: String = "", dialog: String? = nil, window: String? = nil, times: Int = 1, may: Set<Gate.Risk> = []) {
             (self.kind, self.app, self.text, self.dialog, self.window, self.times) = (kind, app, text, dialog, window, times)
+            self.may = kind == .use ? may.subtracting(Gate.Risk.never.union([.unclear])) : []
             isStrong = app.map { Gate.isStrong(AppContext(name: $0.name, bundleID: $0.bundleID)) } == true || kind == .open && !Gate.isWeb(text)
         }
 
         /// In skymac's words, for the card, the island and the log. What a brain wrote is only in quotation marks.
-        public var words: String {
+        public var words: String { title + (also.map { ". \($0)" } ?? "") }
+
+        /// What a `use` covers beyond the steps that nobody can tell about.
+        public var also: String? {
+            let parts = Gate.Risk.allCases.filter(may.contains).map(\.also)
+            return parts.isEmpty ? nil : "Also: " + parts.joined(separator: ", ")
+        }
+
+        /// The words without `also`.
+        public var title: String {
             let name = app?.name ?? ""
             let shown = Self.oneLine(text)
             let often = times == 1 ? "" : ", \(times) times"
@@ -74,7 +88,7 @@ public struct Consent: Sendable {
             // A step in an app that is otherwise closed needs a look at it.
             let looks = app.map { Gate.isClosed(AppContext(name: $0.name, bundleID: $0.bundleID), outside: true) } == true ? "look at it and " : ""
             return switch kind {
-            case .use: "Use \(name): look, press, type, scroll and plain keys"
+            case .use: "Work in \(name) without asking for each step" + (looks.isEmpty ? "" : ", and look at what is in it")
             case .press: "In \(name), \(inWindow)\(looks)press “\(shown)”\(inDialog)\(often)"
             case .keys: "In \(name), \(inWindow)\(looks)press the keys \(shown)\(inDialog)\(often)"
             case .type: "In \(name), \(inWindow)\(looks)type “\(shown)”\(inDialog)\(often)"
@@ -86,7 +100,7 @@ public struct Consent: Sendable {
             text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "⏎").replacing("\t", with: "⇥")
         }
 
-        /// What a no is remembered by. How often and in which dialog make no difference.
+        /// What a no is remembered by. How often and in which dialog make no difference. `may` is compared apart.
         var sameAs: String {
             let flat = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
             return "\(kind.rawValue)\u{1F}\(app?.bundleID.lowercased() ?? "")\u{1F}\(flat)"
@@ -124,8 +138,8 @@ public struct Consent: Sendable {
     public static let mostItems = 8, mostTimes = 20, mostCards = 3
 
     public private(set) var grants: [Grant] = []
-    /// What got a no, by who asked, and since when.
-    private var noes: [String: [String: Date]] = [:]
+    /// What got a no, by who asked: with which `may`, and since when.
+    private var noes: [String: [String: [(may: Set<Gate.Risk>, since: Date)]]] = [:]
     private var cards: [String: Int] = [:]
     /// Cards to programs outside that got nothing. They count for every connection, or a new one would bring new cards.
     private var refused: [Date] = []
@@ -147,8 +161,10 @@ public struct Consent: Sendable {
         let who = Self.who(session, isOutside)
         let open = self.items(session: session, isOutside: isOutside, now: now)
         let fresh = items.filter { item in
-            if let since = noes[who]?[item.sameAs], !isOutside || now.timeIntervalSince(since) < Self.lasts { return false }
-            return !open.contains { $0.kind == item.kind && $0.app == item.app && $0.text == item.text && $0.dialog == item.dialog && $0.window == item.window && $0.times >= item.times }
+            // The same or more than what got a no.
+            if noes[who]?[item.sameAs]?.contains(where: { $0.may.isSubset(of: item.may) && (!isOutside || now.timeIntervalSince($0.since) < Self.lasts) }) == true { return false }
+            let same = open.filter { $0.kind == item.kind && $0.app == item.app && $0.text == item.text && $0.dialog == item.dialog && $0.window == item.window && $0.times >= item.times }
+            return same.isEmpty || !item.may.isSubset(of: same.reduce(into: []) { $0.formUnion($1.may) })
         }
         if fresh.isEmpty {
             return .failure(Refused(why: "the person said no to that already, or it is open already"))
@@ -170,12 +186,16 @@ public struct Consent: Sendable {
         waiting = Grant(session: session, isOutside: isOutside, until: .distantFuture, items: [])
     }
 
+    /// The approval card that can give a grant is up. Whatever ends one like it also ends this wait.
+    public mutating func waits(session: String, isOutside: Bool) { waiting = Grant(session: session, isOutside: isOutside, until: .distantFuture, items: []) }
+    public mutating func stopsWaiting() { waiting = nil }
+
     /// `ticked`: what they allowed, by place in the request. All else counts as no, as does no answer. Nil if nothing was allowed.
     @discardableResult public mutating func answered(_ request: Request, ticked: Set<Int>, session: String, now: Date) -> Grant? {
         waiting = nil
         let who = Self.who(session, request.isOutside)
         let yes = request.items.enumerated().filter { ticked.contains($0.offset) }.map(\.element)
-        for (index, item) in request.items.enumerated() where !ticked.contains(index) { noes[who, default: [:]][item.sameAs] = now }
+        for (index, item) in request.items.enumerated() where !ticked.contains(index) { noes[who, default: [:]][item.sameAs, default: []].append((item.may, now)) }
         guard !yes.isEmpty, now < request.until else {
             if request.isOutside { refused.append(now) }
             return nil
@@ -240,8 +260,13 @@ public struct Consent: Sendable {
             (self.items, self.app, self.opened, self.window, self.terminalIsClear) = (items, app, opened, window, terminalIsClear)
         }
 
-        /// The item that lets the whole app be used.
-        var use: Item? { app.flatMap { app in items.first { $0.kind == .use && $0.app == app } } }
+        /// What lets the whole app be used, with all that two of them may together. The item is one that covers `kinds` alone, if one does.
+        func use(of app: App?, for kinds: Set<Gate.Risk>) -> (item: Item, may: Set<Gate.Risk>)? {
+            guard let app else { return nil }
+            let uses = items.filter { $0.kind == .use && $0.app == app }
+            guard let item = uses.first(where: { kinds.isSubset(of: $0.may.union([.unclear])) }) ?? uses.first else { return nil }
+            return (item, uses.reduce(into: []) { $0.formUnion($1.may) })
+        }
         /// Whether the app may be looked at.
         public var sees: Bool { app.map { app in items.contains { $0.kind != .open && $0.app == app } } ?? false }
 

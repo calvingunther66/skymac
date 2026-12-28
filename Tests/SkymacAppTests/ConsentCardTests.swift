@@ -15,7 +15,7 @@ import Testing
         let shortcuts = app("Shortcuts", "/System/Applications/Shortcuts.app"), mail = app("Mail", "/System/Applications/Mail.app")
         let terminal = app("Terminal", "/System/Applications/Utilities/Terminal.app")
         let items = [
-            Consent.Item(kind: .use, app: shortcuts), Consent.Item(kind: .press, app: mail, text: "Delete", times: 5),
+            Consent.Item(kind: .use, app: shortcuts, may: [.run, .delete]), Consent.Item(kind: .press, app: mail, text: "Delete", times: 5),
             Consent.Item(kind: .type, app: terminal, text: "git status\n", dialog: "Run it?"), Consent.Item(kind: .open, app: nil, text: "file:///Users/me/notes.txt"),
             Consent.Item(kind: .keys, app: mail, text: "cmd+shift+d", times: 2), Consent.Item(kind: .press, app: mail, text: "Send"),
             Consent.Item(kind: .press, app: shortcuts, text: "Run", times: 3), Consent.Item(kind: .press, app: mail, text: "Empty Trash"),
@@ -33,30 +33,64 @@ import Testing
 
     private func views(in view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + views(in: $0) } }
 
-    @Test func everyBoxIsOffAndAllowCountsTheTicked() async {
+    @Test func everyBoxStartsTickedAndOneClickAllowsThemAll() async {
         let card = ConsentCard(Self.request())
         card.now = { .now + 1 }
-        #expect(card.ticked.isEmpty && ConsentView.allow(0) == "Allow")
+        #expect(card.ticked == [0, 1, 2] && ConsentView.allow(3, of: 3) == "Allow")
+        #expect(await answer(card) { card.allow() } == [0, 1, 2])
+    }
+
+    @Test func aBoxCanBeUntickedAndAllowSaysHowManyAreLeft() async {
+        let card = ConsentCard(Self.request())
+        card.now = { .now + 1 }
         #expect(card.panel.sharingType == .none && !card.panel.canBecomeKey && !card.panel.isVisible)
         let yes = await answer(card) {
             // With nothing ticked Allow does nothing.
+            for index in 0..<3 { card.toggle(index) }
+            #expect(card.ticked.isEmpty)
             card.allow()
             card.toggle(0)
             card.toggle(2)
             card.toggle(2)
             card.toggle(1)
             card.toggle(7)
-            #expect(ConsentView.allow(card.ticked.count) == "Allow 2")
+            #expect(ConsentView.allow(card.ticked.count, of: 3) == "Allow 2 of 3")
             card.allow()
         }
         #expect(yes == [0, 1])
+    }
+
+    @Test func aListLongerThanTheCardIsAllowedOnlyOnceItsEndWasSeen() async throws {
+        #expect(ConsentCard(Self.request()).sawAll)
+        let items = (0..<8).map { Consent.Item(kind: .type, app: nil, text: String(repeating: "a long line of text ", count: 12) + "\($0)") }
+        let card = ConsentCard(Consent.Request(why: "w", isOutside: false, items: items, until: .now + 1800))
+        card.now = { .now + 1 }
+        #expect(!card.sawAll && !card.panel.isVisible)
+        // Laying it out is not seeing it. Scrolling to the end is.
+        let content = try #require(card.panel.contentView)
+        card.panel.layoutIfNeeded()
+        content.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!card.sawAll)
+        let scroll = try #require(views(in: content).compactMap { $0 as? NSScrollView }.first), all = try #require(scroll.documentView)
+        all.scroll(NSPoint(x: 0, y: all.isFlipped ? all.bounds.height : 0))
+        try await until { card.sawAll }
+        let yes = await answer(card) {
+            card.toggle(7)
+            card.allow()
+        }
+        #expect(yes == Set(0..<7))
+        // A card that nobody scrolled gives nothing.
+        let unseen = ConsentCard(card.request)
+        unseen.now = card.now
+        #expect(await answer(unseen, within: 0.2) { unseen.allow() }.isEmpty)
     }
 
     @Test func aClickMeantForWhatWasThereBeforeCountsForNothing() async {
         let card = ConsentCard(Self.request())
         let yes = await answer(card, within: 0.2) {
             card.toggle(0)
-            #expect(card.ticked.isEmpty)
+            #expect(card.ticked == [0, 1, 2])
             card.allow()
         }
         #expect(yes.isEmpty)
@@ -104,15 +138,20 @@ import Testing
                 }
             }
         }
-        #expect(yes.isEmpty && card.ticked.isEmpty)
-        #expect(boxes.allSatisfy { !$0.isTicked && $0.accessibilityValue() as? NSNumber == 0 && $0.accessibilityRole() == .checkBox })
+        #expect(yes.isEmpty && card.ticked == [0, 1, 2])
+        #expect(boxes.allSatisfy { $0.isTicked && $0.accessibilityValue() as? NSNumber == 1 && $0.accessibilityRole() == .checkBox })
         #expect(boxes.first?.accessibilityLabel() == card.request.items.first?.words)
     }
 
     @Test func itsWordsAreSkymacs() {
         let request = Self.request(1, outside: true)
-        #expect(ConsentView.title(request).hasPrefix("Let Claude Code do this until "))
+        #expect(ConsentView.title(request) == "Let Claude Code do this task?" && ConsentView.title(Self.request(1)) == "Let Claude do this task?")
         #expect(ConsentView.about(request).contains("from outside skymac") && ConsentView.about(request).contains("Touch ID"))
+        #expect(ConsentView.about(request).contains("Until "))
+        let covers = ConsentView.covers(request) ?? ""
+        #expect(covers.contains("spends money") && covers.contains("sign-in details") && covers.contains("cannot identify"))
+        let exact = Consent.Request(why: "w", isOutside: false, items: [Consent.Item(kind: .press, app: nil, text: "a")], until: .now)
+        #expect(ConsentView.covers(exact) == nil)
         // A line break of the brain's cannot draw a second row.
         let item = Consent.Item(kind: .press, app: nil, text: "a\nb", dialog: "c\nd\u{2028}e")
         let isOneLine = !item.words.contains { $0.isNewline }
@@ -157,14 +196,15 @@ import Testing
         let folder = URL(filePath: try #require(ProcessInfo.processInfo.environment["SKYMAC_WINDOW_PICTURES"]))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let noon = Date(timeIntervalSince1970: 1_798_369_200)
-        for count in [1, 3, 8] {
+        for count in [1, 3, 8, 9] {
             for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                let card = ConsentCard(Self.request(count, outside: count == 8, until: noon))
+                // 9 stands for a list that is longer than the card.
+                let long = (0..<8).map { Consent.Item(kind: .type, app: nil, text: String(repeating: "a long line of text ", count: 12) + "\($0)") }
+                let request = count == 9 ? Consent.Request(why: "w", isOutside: false, items: long, until: noon) : Self.request(count, outside: count == 8, until: noon)
+                let card = ConsentCard(request)
                 card.now = { .now + 1 }
-                if count == 3 {
-                    card.toggle(0)
-                    card.toggle(2)
-                }
+                // One is left out, to show the other label.
+                if count == 3 { card.toggle(1) }
                 let host = try #require(card.panel.contentView)
                 card.panel.appearance = NSAppearance(named: appearance)
                 host.layoutSubtreeIfNeeded()

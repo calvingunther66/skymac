@@ -105,7 +105,7 @@ struct ClaudePage: View {
     @ViewBuilder private var asking: some View {
         SettingRow(
             Self.asksLabel,
-            help: "Claude can then show a card that asks for what is otherwise closed, such as Shortcuts, System Settings, a terminal or a password manager. You tick what it may do, for at most 30 minutes.",
+            help: "Claude can then show one card for a whole task, such as working in Shortcuts or System Settings without a card for each step. You untick what it may not do. It lasts at most 30 minutes. A card for one step can offer the same for the rest of the task.",
             id: "claude.asks"
         ) {
             if asksForMore {
@@ -182,7 +182,7 @@ struct SafetyPage: View {
                 lines(
                     "Password managers and System Settings",
                     "Shortcuts, scripts and Spotlight, for Claude Code from outside")
-                SettingNote("Claude can ask for these with a card, on which you tick what it may do. See “\(ClaudePage.asksLabel)” under Claude.")
+                SettingNote("Claude can ask for these with a card, on which you can untick what it may not do. It still asks before it spends money or uses sign-in details. See “\(ClaudePage.asksLabel)” under Claude.")
             }
             .id("safety.closed")
             PageSection(title: "The card") {

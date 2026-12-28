@@ -89,7 +89,7 @@ import Testing
                 Consent.Item(kind: .use, app: app), Consent.Item(kind: .press, app: app, text: "Allow"), Consent.Item(kind: .keys, app: app, text: "return"),
                 Consent.Item(kind: .type, app: app, text: "x"), Consent.Item(kind: .open, app: app, text: app.name),
             ]
-            #expect(Gate.neverOpened(context(app)) != nil && !Gate.canBeUsed(context(app), outside: true))
+            #expect(Gate.neverOpened(context(app)) != nil && !Gate.canBeUsed(context(app)))
             for outside in [false, true] {
                 for (action, target) in [(Action.press, button("Allow")), (.keys(["return"]), button("Allow")), (.type("x"), field()), (.scroll, button("Allow"))] {
                     #expect(denies(judge(action, target, app, items, outside: outside)), "\(app.name) \(action)")
@@ -156,16 +156,19 @@ import Testing
         #expect(judge(.press, toggle, settings, use + [Consent.Item(kind: .press, app: settings, text: "Show scroll bars", window: "Camera")], window: "Camera") == .allow)
     }
 
-    @Test func automationFromOutsideAndRunningIsAlwaysItsOwnStep() {
+    @Test func automationFromOutsideAndRunningIsAStepOfItsOwnUnlessTheTaskNeedsIt() {
         let use = [Consent.Item(kind: .use, app: shortcuts)]
         #expect(denies(judge(.press, button("New Shortcut"), shortcuts, [], outside: true)))
         #expect(judge(.press, button("New Shortcut"), shortcuts, use, outside: true) == .allow)
         #expect(judge(.type("test"), field("Name", role: "AXTextField"), shortcuts, use, outside: true) == .allow)
         #expect(judge(.keys(["cmd", "n"]), field(), shortcuts, use, outside: true) == .allow)
-        for name in ["Run", "Run Shortcut", "Play", "Morning routine"] { #expect(asks(judge(.press, button(name), shortcuts, use, outside: true)), "\(name)") }
-        #expect(asks(judge(.press, ActionTarget(role: "AXRow", names: ["Morning"]), shortcuts, use, outside: true)))
-        #expect(asks(judge(.press, nil, shortcuts, use, outside: true)))
-        for keys in [["cmd", "r"], ["return"], ["space"], ["cmd", "return"]] { #expect(asks(judge(.keys(keys), button("x"), shortcuts, use, outside: true)), "\(keys)") }
+        for name in ["Run", "Run Shortcut", "Play"] { #expect(asks(judge(.press, button(name), shortcuts, use, outside: true)), "\(name)") }
+        // What only might run something is covered by the use.
+        for target in [button("Morning routine"), ActionTarget(role: "AXRow", names: ["Morning"]), nil] {
+            #expect(judge(.press, target, shortcuts, use, outside: true) == .allow)
+        }
+        for keys in [["cmd", "r"], ["cmd", "return"]] { #expect(asks(judge(.keys(keys), button("x"), shortcuts, use, outside: true)), "\(keys)") }
+        for keys in [["return"], ["space"]] { #expect(judge(.keys(keys), button("x"), shortcuts, use, outside: true) == .allow, "\(keys)") }
         let run = Consent.Item(kind: .press, app: shortcuts, text: "Run", window: "Morning")
         #expect(judge(.press, button("Run"), shortcuts, use + [run], outside: true, window: "Morning") == .allow)
         let spotlight = Self.app("Spotlight", "com.apple.Spotlight")
@@ -194,7 +197,7 @@ import Testing
     }
 
     @Test func noTextIsTypedIntoATerminalWithoutItsOwnStepAndNoneWhileClaudeRuns() {
-        #expect(!Gate.canBeUsed(context(terminal), outside: false) && !Gate.canBeUsed(context(terminal), outside: true))
+        #expect(!Gate.canBeUsed(context(terminal)))
         // Even a grant to use it, however it came to be, types nothing by itself.
         let use = [Consent.Item(kind: .use, app: terminal)]
         for text in ["git status", "yy", "11", "y"] { #expect(asks(judge(.type(text), field(), terminal, use, window: "zsh")), "\(text)") }
