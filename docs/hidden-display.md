@@ -1,14 +1,57 @@
 # Working out of sight
 
-skymac can work in Calculator or TextEdit on a display of its own that nobody sees, so that no window comes over what you do.
-It is experimental and off at first: **Settings → Safety → Let skymac work in small apps out of sight**. Turning it on takes a real click.
+skymac can work in an app while you do something else, so that no window comes over what you do.
+It is experimental and off at first: **Settings → Safety → Let skymac work in apps out of sight**. Turning it on takes a real click.
 **Reset All** turns it off. It is a stored setting, so another program that runs as you could set it too. That gives such a program no way
 into skymac by itself.
 
 The rules are tested against a pretended Mac, and the whole against the real one with `SKYMAC_DISPLAY_TEST=1 scripts/test.sh --filter
 DisplayLiveTests`. Run that only while you are at the Mac. What it showed is at the end.
 
-## What happens
+## Two ways
+
+- **On a hidden display**, for Calculator and TextEdit: a display of its own that nobody sees. The app is shown there.
+- **Never shown**, for other apps: the app is started hidden and skymac never unhides it. It has no display and nothing is moved.
+
+The second way exists because an app that has been shown once puts its new windows on your screen, even while it is hidden again. An app
+that has never been unhidden puts none there. So the hidden display takes apps whose windows can all be kept on it, and every other app
+is never shown at all.
+
+## Which apps
+
+- Calculator and TextEdit, on the hidden display.
+- Never shown: Dictionary, Chess, Font Book, Grapher, ColorSync Utility, Numbers, Pages, Keynote, Preview, Clock, Stocks, Tips, Reminders,
+  Calendar, Contacts, Freeform, Books, Music, Weather, Maps and Console.
+- Any other app only with a second switch, **Also try apps that skymac has not checked**, off at first and on only by a real click.
+- Never, also with that switch: web browsers, password managers, terminals and editors with one, Shortcuts, Automator, Script Editor,
+  System Settings, Finder, Disk Utility, Migration Assistant, Activity Monitor, FaceTime, Phone, Photo Booth, Voice Memos, iPhone Mirroring,
+  Magnifier, QuickTime Player, Siri, Screen Sharing, Home, Folder Actions Setup, AppleScript Utility, Directory Utility, and an app that
+  asks for the camera or the microphone.
+
+What is off limits or asks first in sight does so out of sight too.
+
+## Never shown
+
+- Only an app that is not running, or one that skymac itself started this way since it last started, the same process, still hidden and with
+  nothing shown. Once you turned to it or brought it here, it is yours.
+- It starts with `-ApplePersistenceIgnoreState YES`, so it does not reopen your windows, and what macOS saved of them stays.
+- While skymac works there it looks every 0.03 s, and before and after every step, whether any window of the app is on screen and whether
+  it is still hidden. If not all is so, it stays in sight only if you turned to it: a click or Command-Tab after the latest step, the app in
+  front, and two seconds since that step. Otherwise it is hidden at once and the work ends. That version of that app is then not used again,
+  unless you may have asked for it: it came forward after such a click, with no step under way. Settings lists these, with a button that
+  clears the list. The log says when and why.
+- New, Open and Settings work, and are judged like any step. Not done: minimising, zooming, full screen, Hide, Show All, Bring All to Front,
+  the Help menu, pressing a link to another app, clicking by place, scrolling and dragging.
+- No menu is opened, also not a pop-up button, a menu button, the list of a combo box or a colour well, since it is not measured that such
+  a menu stays off the screen. A command in the menu bar can only be run by its shortcut.
+- If another app comes forward right after a step and you did not do it, the work ends.
+- There is often no picture, since the window has never been on a screen. The list of controls is what there is, and a card says that there
+  is no picture and why. A picture is only of the window that accessibility has as main, or for a card, of the window of the step.
+- Not noticed: a button that opens something in an app that is already in front, such as a new tab in your browser, and an app that takes
+  more than two seconds to come forward.
+- At the end the app stays open and hidden. **Bring it here** unhides it. After a crash there is nothing to move back.
+
+## What happens on the hidden display
 
 - Claude, or Claude Code from outside, opens the app with `hidden: true`. It is judged and logged like any step. Rules, Apple's model and your own
   model cannot ask for it.
@@ -45,11 +88,13 @@ its own Claude Code process. No two share an app, and what one task sees or says
 - **What you see.** The island has one line per task with its own **End**, and it is never larger than its largest form without tasks. The Now page
   lists them with **End** and **Bring it here**. Each has its own entry under Activity. **Stop**, Escape twice, a locked screen and sleep end all.
 - **Clipboard.** A task beside never copies or pastes, since the clipboard is yours. It reads what is there and types it.
-- Only Calculator and TextEdit are on the list, so two tasks at once is the real case today.
+- Only two tasks can have a hidden display with an app, as there are two such apps. The others are never shown.
 
 ## Limits
 
-- Only Calculator and TextEdit, and only when the app is not open yet.
+- Only apps that are not open yet, or that skymac started itself.
+- Never shown: often no picture, and no clicking by place. A window of an app that was not checked can show for a moment before skymac
+  hides it. Catalyst apps rewrite their own list of open windows, as at any start. Sound can be heard.
 - One app for the request in the front, and one for each task beside it. It does not start while macOS warns that memory is short, which a Mac with 8 GB does often.
 - TextEdit keeps an untitled text as `Untitled.rtf` in its iCloud folder, as it always does.
 - A button that opens a window of its own could still show it for a moment before it is moved. None is known in these two apps.
@@ -77,6 +122,20 @@ Later that day, on the same Mac, with the code above and Calculator and TextEdit
 
 Not tried: that one task goes on when the other ends, with real apps, and more than two at once with apps. **No Mac with more than 8 GB was tried**,
 so the numbers for those are a rule and not a measurement. On this Mac a task beside a request that is at work may often be refused.
+
+**Never shown.** On 2026-12-28, on macOS 27.4, with the window server as the witness:
+
+- Started hidden and never unhidden, no window of an app was ever on screen, for orderFront, makeKeyAndOrderFront, orderFrontRegardless,
+  sheets, New, Settings and the Open panel: 0 sightings, looked at every 4 ms, in 28 real apps.
+- Unhidden once and hidden again (by accessibility, `NSRunningApplication.hide`, `[NSApp hide:]`, twice), new windows were on screen though the
+  app counted as hidden. There is no way back.
+- Where a new window opens cannot be chosen: autosave arguments are refitted to the real screen.
+- In an app that was never shown, reading and pressing by accessibility worked, a value could be set, a window could be made main, and keys
+  posted to its process worked. The front app stayed in front. Some windows had a picture (`CGWindowListCreateImage`), many had none.
+- `-ApplePersistenceIgnoreState YES` stopped an AppKit app from reopening your windows and left what macOS saved alone.
+
+Not tried: the code itself on a real Mac. `SKYMAC_DISPLAY_TEST=1 scripts/test.sh --filter NeverShownLiveTests` does that, only while you are
+at the Mac.
 
 **One display.**
 

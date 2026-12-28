@@ -62,8 +62,11 @@ extension Hands {
         try goOn()
         try allowPicture(of: app, for: request)
         let pid = app.processIdentifier
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        guard let window = await Self.window(spot, of: pid, in: content.windows.filter { $0.owningApplication?.processID == pid }) else { throw PictureError.noWindow }
+        // One that is never shown has its windows off the screen. Some of them have a picture all the same.
+        let unseen = isNeverShown(pid)
+        let none = unseen ? PictureError.neverOnScreen : .noWindow
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: !unseen)
+        guard let window = await Self.window(spot, of: pid, unseen: unseen, in: content.windows.filter { $0.owningApplication?.processID == pid }) else { throw none }
         try goOn()
 
         // The first check of an app starts a scan of it. Only a later one knows its result.
@@ -96,9 +99,12 @@ extension Hands {
         settings.height = Int(window.frame.height * scale)
         settings.showsCursor = false
         settings.ignoreShadowsSingleWindow = true
-        let image = try await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: settings)
+        let image: CGImage
+        do {
+            image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: settings)
+        } catch where unseen { throw none }
         try goOn()
+        if unseen, Self.isBlank(image) { throw none }
         let size = area == window.frame ? CGSize(width: image.width, height: image.height) : CGSize(width: (area.width * scale).rounded(), height: (area.height * scale).rounded())
         guard size.width >= 1, size.height >= 1,
             let context = CGContext(
@@ -121,19 +127,49 @@ extension Hands {
         return MaskedPicture(image: masked, area: area)
     }
 
+    /// All of one colour, as far as a small copy shows: nothing was drawn.
+    nonisolated static func isBlank(_ image: CGImage) -> Bool {
+        var pixels = [UInt32](repeating: 0, count: 64 * 64)
+        return pixels.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 256,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return true }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+            let all = bytes.bindMemory(to: UInt32.self)
+            return all.allSatisfy { $0 == all[0] }
+        }
+    }
+
     /// Nil if it is not clear which one it is. The words of another window would be worse than none.
-    private static func window(_ spot: Spot, of pid: pid_t, in windows: [SCWindow]) async -> SCWindow? {
+    private static func window(_ spot: Spot, of pid: pid_t, unseen: Bool, in windows: [SCWindow]) async -> SCWindow? {
         switch spot {
+        // Off the screen there are also closed windows and helpers, so it has to be the one that accessibility has as main.
+        case .largestWindow where unseen:
+            guard let frame = await away({ mainFrame(of: pid) }) else { return nil }
+            return only(frame, in: windows.map(\.frame)).map { windows[$0] }
         case .largestWindow:
             return windows.filter { $0.windowLayer == 0 && $0.frame.width > 60 }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
         case .window(let node), .control(let node, _):
             guard let frame = await away({ windowFrame(of: node) }) else { return nil }
-            let same = windows.filter { isSame($0.frame, frame) }
-            return same.count == 1 ? same[0] : nil
+            return only(frame, in: windows.map(\.frame)).map { windows[$0] }
         case .place(let point):
             let number = window(of: pid, at: point)?.number
             return windows.first { Int($0.windowID) == number }
         }
+    }
+
+    /// Which of them is there, if only one is.
+    nonisolated static func only(_ frame: CGRect, in frames: [CGRect]) -> Int? {
+        let same = frames.indices.filter { isSame(frames[$0], frame) }
+        return same.count == 1 ? same[0] : nil
+    }
+
+    /// The app's main window, or its only one.
+    private nonisolated static func mainFrame(of pid: pid_t) -> CGRect? {
+        let app = AXNode.application(pid: pid)
+        if let main = app.attr(kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() { return AXNode(main as! AXUIElement).frame }
+        return app.windows.count == 1 ? app.windows[0].frame : nil
     }
 
     /// A sheet or an open menu is a window of its own.
@@ -150,12 +186,13 @@ extension Hands {
 }
 
 public enum PictureError: LocalizedError {
-    case needsPermission, noWindow, mayShowPassword
+    case needsPermission, noWindow, mayShowPassword, neverOnScreen
 
     public var errorDescription: String? {
         switch self {
         case .needsPermission: "skymac needs Screen Recording permission for pictures. Use the list of controls."
         case .noWindow: "That app has no window on this desktop."
+        case .neverOnScreen: "There is no picture, since this window has never been on a screen. Use the list of controls."
         case .mayShowPassword: "No picture: a password field may be showing. Use the list of controls."
         }
     }

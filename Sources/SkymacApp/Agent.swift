@@ -151,9 +151,11 @@ final class Agent {
         hands.onWithdraw = dismiss
         hands.isAskingElse = { [questions] in questions.open > 0 }
         hands.hidden.isAllowed = { defaults.bool(forKey: HiddenDisplay.key) }
+        hands.hidden.defaults = defaults
         hands.hidden.onGivenUp = { [weak hands] why in
             defaults.set(false, forKey: HiddenDisplay.key)
             defaults.set(why, forKey: HiddenDisplay.offBecauseKey)
+            defaults.set(false, forKey: HiddenDisplay.uncheckedKey)
             hands?.endTasks(why: "working out of sight was switched off")
         }
         hands.hidden.noteURL = folder.appending(path: "hidden.json")

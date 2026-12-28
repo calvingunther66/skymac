@@ -95,6 +95,7 @@ final class PretendDisplay: HiddenSystem {
     func isHidden(_ pid: pid_t) -> Bool { app(pid)?.isHidden ?? false }
     var frontmost: pid_t?
     var personTurned = false
+    var turnedAgo: Double { personTurned ? 0 : .infinity }
     func windows(_ pid: pid_t) -> [HiddenWindow] { app(pid)?.windows.map { HiddenWindow(handle: $0, frame: $0.frame) } ?? [] }
     func holdsWork(_: pid_t) -> Bool { false }
     func shown(_ pid: pid_t) -> [CGRect] { app(pid).map { $0.isHidden ? [] : $0.windows.map(\.frame) } ?? [] }
@@ -109,6 +110,12 @@ final class PretendDisplay: HiddenSystem {
     var pointer = CGPoint(x: 10, y: 10)
     func watch(_ then: @escaping @MainActor (HiddenEvent) -> Void) { self.then = then }
     func watchWindows(of _: pid_t) {}
+    func watchShowing(_: pid_t, _: @escaping @MainActor () -> Void) {}
+    func openUnseen(_ url: URL) async throws -> pid_t {
+        let pid = try await open(url)
+        app(pid)?.isHidden = true
+        return pid
+    }
     func unwatch() { then = nil }
     func wait(_: Double) async { await Task.yield() }
     func pause(_: Double) {}
@@ -193,6 +200,25 @@ final class PretendDisplay: HiddenSystem {
         return (a, b)
     }
 
+    /// Both ways count alike, and one that is never shown has no display.
+    @Test func tasksOfBothKindsTogether() async throws {
+        let apps = ["Calculator", "TextEdit", "Dictionary", "Chess"]
+        let ids = try apps.map { try beside($0) }
+        for (app, id) in zip(apps, ids) { #expect(await open(app, id) == .done("open \(app) out of sight"), "\(app)") }
+        #expect(desk.online.count == 2 && hands.tasksBeside.compactMap(\.pid).count == 4)
+        #expect(refusal()?.contains("no free place") == true)
+        #expect(desk.done.filter { $0.hasSuffix("unhide") }.count == 2 && !desk.done.contains { $0.hasSuffix("forward") })
+        #expect(["Dictionary", "Chess"].allSatisfy { desk.apps["com.apple.\($0)"]?.isHidden == true })
+    }
+
+    @Test func oneInTheFrontThatIsNeverShownTakesAPlace() async throws {
+        hands.tasksAtOnce = { 2 }
+        let request = hands.begin()
+        #expect(await open("Dictionary", request) == .done("open Dictionary out of sight"))
+        _ = try beside()
+        #expect(refusal()?.contains("no free place") == true && desk.online.isEmpty)
+    }
+
     @Test func howManyFitAMac() {
         let gb = { (n: UInt64) in n << 30 }
         for (memory, tasks) in [(8, 1), (15, 1), (16, 2), (23, 2), (24, 3), (31, 3), (32, 4), (128, 4)] {
@@ -263,7 +289,7 @@ final class PretendDisplay: HiddenSystem {
     @Test func noTwoTasksShareAnApp() async throws {
         let calculator = try beside("Calculator")
         #expect(refusal("Calculator")?.contains("taken") == true)
-        #expect(refusal("Mail")?.contains("only Calculator and TextEdit") == true)
+        #expect(refusal("Mail")?.contains("has not checked Mail") == true)
         let other = try beside()
         #expect(await open("Calculator", other) == .failed("that app is taken by another task."))
         #expect(await open("TextEdit", calculator) == .failed("this task works in one app, and that is another."))
@@ -392,7 +418,7 @@ final class PretendDisplay: HiddenSystem {
         let (a, b) = try await two()
         let theirs = desk.apps["com.apple.TextEdit"]!
         let stranger = PretendWindow()
-        stranger.frame.origin = CGPoint(x: hands.display(for: a).work!.bounds.minX + 50, y: 950)
+        stranger.frame.origin = CGPoint(x: hands.display(for: a).work!.bounds!.minX + 50, y: 950)
         desk.strays = [(theirs.pid, stranger)]
         desk.done = []
         hands.display(for: a).sweep()

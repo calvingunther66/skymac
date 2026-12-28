@@ -1,8 +1,8 @@
 import AppKit
 import SkymacCore
 
-/// Several tasks at once. One is in the foreground, as ever. Beside it others work only out of sight, each on a display of
-/// its own and in an app that no other has. Acting stays one step at a time.
+/// Several tasks at once. One is in the foreground, as ever. Beside it others work only out of sight, each in an app that no
+/// other has, on a display of its own or without ever showing it. Acting stays one step at a time.
 extension Hands {
     /// Settings, "Tasks at once": 1 to 4, or nothing for the number that fits this Mac.
     public static let tasksKey = "tasksAtOnce"
@@ -79,9 +79,12 @@ extension Hands {
         guard hidden.isAllowed() else { return no("working out of sight is switched off. Only the person can turn it on, in skymac's Settings under Safety") }
         var (bundleID, appName): (String?, String?)
         if let name {
-            guard let found = hiddenTarget(name) else { return no("only Calculator and TextEdit can be worked in out of sight") }
-            guard !isTaken(found.bundleID) else { return no("that app is taken by another task") }
-            (bundleID, appName) = (found.bundleID, found.url.deletingPathExtension().lastPathComponent)
+            guard let url = appURL(name.trimmingCharacters(in: .whitespacesAndNewlines)), let id = Bundle(url: url)?.bundleIdentifier
+            else { return no("that is not an app on this Mac that can be worked in out of sight") }
+            let title = url.deletingPathExtension().lastPathComponent
+            do { _ = try hidden.way(name: title, app: url, bundleID: id) } catch { return no(error.why) }
+            guard !isTaken(id) else { return no("that app is taken by another task") }
+            (bundleID, appName) = (id, title)
         }
         guard placesUsed(except: nil) < tasksAllowed else { return no("there is no free place for another task. \(tasksAllowed) at once, out of sight") }
         let up = beside.count + (work == nil ? 0 : 1)
@@ -98,6 +101,7 @@ extension Hands {
         display.tally = hidden
         display.noteURL = hidden.noteURL
         display.fixture = hidden.fixture
+        display.defaults = hidden.defaults
         // Its display ending for any reason is the end of the task, and of no other.
         display.onChange = { [weak self] work, why in if work == nil { self?.endTask(id, why: why ?? "it ended") } }
         task.display = display
@@ -146,10 +150,13 @@ extension Hands {
         return (1...UInt32(Self.mostTasks)).filter { !held.contains($0) && !going.contains($0) && hidden.system.isThere($0) }
     }
 
-    /// Hidden displays that are spoken for, not counting what is `except`'s own.
+    /// Places for work out of sight that are spoken for, not counting what is `except`'s own.
     func placesUsed(except: HiddenDisplay?) -> Int {
-        beside.values.count { $0.display !== except } + (hidden !== except && hidden.serial != nil ? 1 : 0) + leftDisplays.count
+        beside.values.count { $0.display !== except } + (hidden !== except && hidden.isUp ? 1 : 0) + leftDisplays.count
     }
+
+    /// Whether that app is worked in without ever being shown, so it has no display.
+    func isNeverShown(_ pid: pid_t) -> Bool { displays.contains { $0.pid == pid && $0.isNeverShown } }
 
     /// Before a display starts: which other tasks' apps it leaves alone, which serial it may have, and how much memory there has to be.
     func prepare(_ display: HiddenDisplay, for request: String?) {
@@ -158,6 +165,11 @@ extension Hands {
             let held = Set(displays.filter { $0 !== display }.compactMap(\.serial))
             return (1...UInt32(Self.mostTasks)).first { !held.contains($0) && !display.system.isThere($0) }
         }
+        display.hasPlace = { [weak self, weak display] in
+            guard let self, let display else { return false }
+            return placesUsed(except: display) < tasksAllowed
+        }
+        display.note = { [weak self] app, what in self?.log.write(app: app, step: "work out of sight", verdict: "ended", detail: what) }
         display.needs = { [weak self] in
             guard let self else { return 25 }
             let up = beside.count + (work == nil ? 0 : 1)
@@ -183,18 +195,10 @@ extension Hands {
 
     /// Short of memory: the newest one goes first, and the next only if it is still short a few seconds later.
     private func yields(_ display: HiddenDisplay) -> Bool {
-        guard displays.filter({ $0.serial != nil }).max(by: { $0.order < $1.order }) === display else { return false }
+        guard displays.filter(\.isUp).max(by: { $0.order < $1.order }) === display else { return false }
         if let shed, shed.duration(to: .now) < shedAgain { return false }
         shed = .now
         return true
-    }
-
-    /// The bundle of an app that can be worked in out of sight, by its name.
-    private func hiddenTarget(_ name: String) -> (url: URL, bundleID: String)? {
-        guard let url = appURL(name.trimmingCharacters(in: .whitespacesAndNewlines)), let id = Bundle(url: url)?.bundleIdentifier,
-            HiddenDisplay.apps.contains(id) || id == HiddenDisplay.fixtureID && url == hidden.fixture
-        else { return nil }
-        return (url, id)
     }
 
     /// Whether a task has that app, or means to.

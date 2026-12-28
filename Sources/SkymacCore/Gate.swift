@@ -378,6 +378,9 @@ public enum Gate {
     /// The keys held together, however they were named.
     static func combo(_ keys: [String]) -> Set<String> { Set(keys.map { aliases[$0.lowercased()] ?? $0.lowercased() }) }
 
+    /// A terminal, or an editor with one inside.
+    public static func holdsTerminal(_ app: AppContext) -> Bool { isTerminal(app) || editors.contains { app.bundleID?.lowercased().hasPrefix($0) == true } }
+
     private static func isSettings(_ app: AppContext) -> Bool { ["com.apple.systempreferences", "com.apple.systemsettings"].contains(app.bundleID?.lowercased()) }
 
     /// Panes of System Settings that hold nothing about privacy or who may get in. In any other, and in one that skymac
@@ -700,7 +703,7 @@ public enum Gate {
         "com.apple.safari", "com.google.chrome", "org.chromium.", "org.mozilla.", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.",
         "com.vivaldi.", "com.operasoftware.", "com.kagi.", "app.zen-browser.", "ai.perplexity.comet", "com.openai.atlas", "com.duckduckgo.",
     ]
-    static func isBrowser(_ app: AppContext) -> Bool {
+    public static func isBrowser(_ app: AppContext) -> Bool {
         let id = app.bundleID?.lowercased() ?? ""
         return browsers.contains(where: id.hasPrefix) || Words(app.name).containsAny(["browser"])
     }

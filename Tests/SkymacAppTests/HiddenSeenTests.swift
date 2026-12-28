@@ -50,6 +50,16 @@ private let noon = Date(timeIntervalSince1970: 1_800_000_000)
         question.isOutOfSight = true
         #expect(CardView.place(question) == "In TextEdit, on the hidden display. skymac asks because it deletes something.")
         let without = ApprovalCard(question).panel.frame.height
+        // One that is never shown says why there is none.
+        var never = question
+        never.isNeverShown = true
+        #expect(CardView.place(never) == "In TextEdit, out of sight. skymac asks because it deletes something.")
+        #expect(ApprovalCard(never).panel.frame.height >= without)
+        never.noPicture = .mayShowPassword
+        #expect(CardView.noPicture(never) == "There is no picture of its window, since a password field may be showing.")
+        never.noPicture = .neverOnScreen
+        #expect(CardView.noPicture(never) == "There is no picture of its window, since it has never been on a screen.")
+        #expect(CardView.noPicture(question) == "There is no picture of its window.")
         question.picture = try #require(Self.picture(width: 600, height: 800))
         let with = ApprovalCard(question).panel.frame.height
         #expect(here < without && without + 100 < with)
@@ -108,8 +118,12 @@ private let noon = Date(timeIntervalSince1970: 1_800_000_000)
         }
         #expect(!agent.hands.hidden.isAllowed())
         defaults.set(true, forKey: HiddenDisplay.key)
-        #expect(agent.hands.hidden.isAllowed())
+        #expect(agent.hands.hidden.isAllowed() && agent.hands.hidden.defaults === defaults)
+        defaults.set(true, forKey: HiddenDisplay.uncheckedKey)
         agent.hands.hidden.onGivenUp("the screens changed")
+        // The second switch goes with the first.
+        #expect(!defaults.bool(forKey: HiddenDisplay.uncheckedKey))
+        #expect(SafetyPage.names("dev.skymac.none 2 7\ndev.skymac.other 1 1") == "dev.skymac.none 2, dev.skymac.other 1")
         #expect(!agent.hands.hidden.isAllowed() && defaults.string(forKey: HiddenDisplay.offBecauseKey) == "the screens changed")
         var events: [Island.Event] = []
         agent.onIsland = { events.append($0) }

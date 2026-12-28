@@ -15,7 +15,7 @@ public enum Step: Equatable, Sendable {
     case scroll(id: String?, down: Int, right: Int)
     case wait(seconds: Double)
     case open(String, show: Bool)
-    /// An app from a short list, to be worked in on a display that nobody sees. See `HiddenDisplay`.
+    /// An app to be worked in out of sight. See `HiddenDisplay`.
     case openHidden(String)
 }
 
@@ -36,8 +36,12 @@ public struct Question: Equatable, Sendable {
     public var task: String?
     /// Which task asks, such as "Task 2, Calculator". Nil while only one runs.
     public var from: String?
-    /// It is on the hidden display, so the person cannot see what is asked about.
+    /// It is out of sight, so the person cannot see what is asked about.
     public var isOutOfSight = false
+    /// Out of sight by never having been shown, and not on the hidden display.
+    public var isNeverShown = false
+    /// Why there is no picture of it, where it is out of sight.
+    public var noPicture: PictureError?
     /// What it says can hold a secret, so it is not said aloud.
     public var isPrivate = false
     /// Set where the card may offer "Allow for This Task": what that covers, in words.
@@ -263,6 +267,9 @@ public final class Hands {
 
     /// The running app that an open by this name would show. A test puts its own in this place.
     lazy var shownByOpening: @MainActor (String) -> NSRunningApplication? = { [weak self] in self?.app(named: $0) }
+
+    /// The app that a link opens in. A test puts its own in this place.
+    lazy var handler: @MainActor (URL) -> URL? = { [weak self] in self?.executor.defaultHandler($0) }
 
     /// Where pictures come from. A test puts its own in this place.
     lazy var photograph: @MainActor (NSRunningApplication, Spot, String?) async throws -> MaskedPicture = { [weak self] app, spot, request in
@@ -635,6 +642,14 @@ public final class Hands {
         guard let app, !app.isTerminated else { return .failed("that app is not running. Open it first.") }
         if let why = taken(app, for: request) { throw .offLimits(why) }
         let away = try stillAway(app, for: request)
+        let unseen = away && display(for: request).isNeverShown
+        // Its windows are on no screen, so no place in them can be aimed at.
+        if unseen {
+            switch step {
+            case .click, .scroll: return .failed(Self.needsScreen)
+            default: break
+            }
+        }
 
         // In a page that sleeps, nothing says what has the cursor or what is at a place.
         let isBlind =
@@ -648,7 +663,8 @@ public final class Hands {
         if isTerminal, let why = unnamed(step, in: app, for: request) { return .failed(why) }
         let resolved = try await resolving(step, app, isBlind, request)
         try check(request)
-        if away, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
+        if away, !unseen, Self.canLeaveWindow(step, resolved.spot) { return .failed(Self.staysInWindow) }
+        if unseen, let why = Self.refusedUnseen(step, resolved.within, app: context.name) { return .failed(why) }
         // The window of a terminal that this goes to. Where a Claude surely runs, that is the end of it, whatever was allowed.
         var aim: Pane?
         if isTerminal, Gate.types(resolved.action, on: resolved.target) {
@@ -732,11 +748,13 @@ public final class Hands {
         let display = display(for: request)
         if away {
             _ = try stillAway(app, for: request)
-            if Self.canLeaveWindow(step, now.spot) { return .failed(Self.staysInWindow) }
+            if !unseen, Self.canLeaveWindow(step, now.spot) { return .failed(Self.staysInWindow) }
+            if unseen, let why = Self.refusedUnseen(step, now.within, app: context.name) { return .failed(why) }
             if let request, isBeside(request), Self.usesClipboard(step, now.spot) { return .failed(Self.clipboardIsTheirs) }
         }
         if away { display.isStepping = true }
         defer { if away { display.isStepping = false } }
+        let front = unseen ? display.frontmost : nil
         if let ready = now.ready {
             var outcome = try await ready()
             // A window behind may not give its field the cursor. In a terminal it was brought forward before it was judged.
@@ -767,6 +785,11 @@ public final class Hands {
             if !outcome.ok { typedInto = nil } else if case .type = resolved.action { typedInto = (request, aim.number) }
         }
         let result = finish(outcome, told, context, reply: card)
+        if unseen, let why = await display.lookAfterStep(front: front) {
+            return .failed("the step was made, and then the work out of sight in that app ended: \(why). Do not go on there. Tell the person.")
+        }
+        // A press without one of its own is a click by place.
+        if unseen, outcome.error == "no window of that app is there" { return .failed(Self.needsScreen) }
         if case .done(let text) = result { return .done(text + pass.hint) }
         return result
     }
@@ -882,8 +905,14 @@ public final class Hands {
             question.isPrivate = Gate.holdsSecrets(app.bundleID ?? "")
             if let outOfSight {
                 question.isOutOfSight = true
-                let picture = try? await photograph(outOfSight, .largestWindow, request)
-                question.picture = picture.flatMap { NSBitmapImageRep(cgImage: $0.image).representation(using: .jpeg, properties: [.compressionFactor: 0.7]) }
+                question.isNeverShown = display(for: request).isNeverShown
+                // Without a screen, the largest window can be one that was closed. The step's own window is the one to show.
+                var shows = Spot.largestWindow
+                if question.isNeverShown, case .control(let node, _) = spot { shows = .window(of: node) }
+                do {
+                    let picture = try await photograph(outOfSight, shows, request)
+                    question.picture = NSBitmapImageRep(cgImage: picture.image).representation(using: .jpeg, properties: [.compressionFactor: 0.7])
+                } catch { question.noPicture = error as? PictureError }
                 try check(request)
             }
             // Whatever ends a grant while the card is up takes its offer too, and the card with it.
@@ -1223,17 +1252,7 @@ public final class Hands {
         await takeTurn(for: request)
         defer { turns.give() }
         executor.targetApp = nil
-        // A visible open would bring what is worked in out of sight onto the person's screen.
-        var found = shownByOpening(what)
-        if case .app(let path) = executor.resolveOpen(what.trimmingCharacters(in: .whitespacesAndNewlines)), let id = Bundle(url: URL(filePath: path))?.bundleIdentifier {
-            found = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: isHiddenApp) ?? found
-        }
-        if let url = appURL(what.trimmingCharacters(in: .whitespacesAndNewlines)), let id = Bundle(url: url)?.bundleIdentifier, beside.values.contains(where: { $0.bundleID == id }) {
-            return .failed("that app is taken by another task.")
-        }
-        if let found, isHiddenApp(found) {
-            return .failed("that app is being worked in out of sight, or was until just now. Only the person brings it into view. Tell them.")
-        }
+        if let why = refusedShowing(what) { return .failed(why) }
         // An app that is off limits stays so under any name.
         // Unless it is the very app that they allowed to be opened.
         if let app = app(named: what), let why = offLimits(app, for: request), pass.item == nil || identify(app) != opened(what) {
@@ -1248,7 +1267,30 @@ public final class Hands {
         // Nothing may come between this and the step.
         try check(request)
         guard spend(pass, in: nil, context) else { return .failed(Self.accessGone) }
+        // What comes forward now does so for this, and not for a step out of sight.
+        if show { hidden.opened = .now }
         return finish(executor.execute(.open(target: what), mapping: nil), "open \(what)", context)
+    }
+
+    /// A visible open would bring what is worked in out of sight onto the person's screen. Why it is not made.
+    func refusedShowing(_ what: String) -> String? {
+        var found = shownByOpening(what)
+        // A link opens in the app that handles it, which would show that one.
+        let name = what.trimmingCharacters(in: .whitespacesAndNewlines)
+        var opening: URL?
+        if let link = try? OpenTarget.linkURL(name) { opening = handler(link) }
+        else if case .app(let path) = executor.resolveOpen(name) { opening = URL(filePath: path) }
+        if let id = opening.flatMap({ Bundle(url: $0)?.bundleIdentifier }) {
+            if beside.values.contains(where: { $0.bundleID == id }) { return "that app is taken by another task." }
+            found = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: isHiddenApp) ?? found
+        }
+        if let url = appURL(name), let id = Bundle(url: url)?.bundleIdentifier, beside.values.contains(where: { $0.bundleID == id }) {
+            return "that app is taken by another task."
+        }
+        if let found, isHiddenApp(found) {
+            return "that app is being worked in out of sight, or was until just now. Only the person brings it into view. Tell them."
+        }
+        return nil
     }
 
     // MARK: Out of sight
@@ -1296,6 +1338,8 @@ public final class Hands {
         try check(request)
         do {
             task.pid = try await display.start(name: title, app: url, bundleID: id) { [weak self] in (try? self?.check(request)) != nil }
+            // One that a task of this request had before is this one's now.
+            if let pid = task.pid { gone[pid] = nil }
         } catch {
             task.bundleID = had
             try check(request)
@@ -1303,7 +1347,7 @@ public final class Hands {
             log.write(app: title, step: says, verdict: "failed", detail: why)
             return .failed("\(why). It was not opened in sight instead, and do not do that unless the person asks for it.")
         }
-        log.write(app: title, step: says, verdict: "done", detail: "hidden display")
+        log.write(app: title, step: says, verdict: "done", detail: display.isNeverShown ? "never shown" : "hidden display")
         return .done(says)
     }
 
@@ -1325,6 +1369,115 @@ public final class Hands {
         case .folder(let path): URL(filePath: path).lastPathComponent
         case .link, nil: "something"
         }
+    }
+
+    // MARK: An app that is never shown
+
+    /// macOS keeps its windows off the screen, also new ones and sheets. So New, Open and Settings are judged like any step. These are not done.
+    nonisolated static let showsIt = "that would minimise or resize its window, hide or show apps, or open the Help menu. It is not done out of sight."
+    nonisolated static let needsScreen = "its window is never on a screen, so there is no clicking by place, scrolling or dragging. Use the list of controls: press, or type into a field."
+    nonisolated static let leavesByLink = "that opens a link in another app, which would come forward. It is not done out of sight. Tell the person the address instead."
+    nonisolated static let opensAMenu = "that would open a menu, which is not done out of sight. Use the command's keyboard shortcut, or a control in the window."
+
+    nonisolated static func showsIt(keys: [String]) -> Bool {
+        let parsed = keys.map(Keys.parseCombo)
+        guard !parsed.contains(nil) else { return true }
+        let pressed = Set(parsed.compactMap(\.self).flatMap(\.self).map { $0.hasPrefix("right") && $0 != "right" ? String($0.dropFirst(5)) : $0 })
+        if pressed.contains("fn") || pressed.contains("help") { return true }
+        guard pressed.contains("cmd") else { return false }
+        return !pressed.isDisjoint(with: ["m", "h"]) || pressed.contains("control") && pressed.contains("f") || pressed.contains("shift") && pressed.contains("/")
+    }
+
+    /// A menu item, by the selector that AppKit names it after, its shortcut and its English name. `modifiers`: 2 is Option,
+    /// 4 is Control, and 8 means no Command.
+    nonisolated static func showsIt(subrole: String, identifier: String, title: String, shortcut: String?, modifiers: Int, app: String) -> Bool {
+        if ["AXMinimizeButton", "AXFullScreenButton", "AXZoomButton"].contains(subrole) { return true }
+        let selectors = ["performMiniaturize:", "miniaturizeAll:", "performZoom:", "zoomAll:", "toggleFullScreen:", "hide:", "hideOtherApplications:", "unhideAllApplications:", "arrangeInFront:", "showHelp:"]
+        if selectors.contains(identifier) { return true }
+        if modifiers & 8 == 0, let key = shortcut?.lowercased(), key == "m" || key == "h" || key == "f" && modifiers & 4 != 0 { return true }
+        let names = ["minimize", "minimise", "minimize all", "zoom", "zoom all", "enter full screen", "exit full screen", "show all", "hide others", "hide \(app.lowercased())", "bring all to front"]
+        return names.contains(title.lowercased())
+    }
+
+    /// Another app opens it. A link stays only if its kind is known to, and other controls carry addresses of many kinds.
+    nonisolated static func isOutward(_ url: URL?, isLink: Bool = false) -> Bool {
+        guard let scheme = url?.scheme?.lowercased() else { return false }
+        if isLink { return !["file", "x-dictionary", "help"].contains(scheme) }
+        return ["http", "https", "mailto", "tel", "facetime", "facetime-audio", "sms", "imessage", "shortcuts"].contains(scheme)
+    }
+
+    /// What is asked of a control, and of each thing around it.
+    struct Part {
+        var role = ""
+        var subrole = ""
+        var url: URL?
+        var identifier = ""
+        var title = ""
+        var shortcut: String?
+        var modifiers = 0
+        var isInHelpMenu = false
+    }
+
+    /// Why this step is not taken in an app that is never shown. `chain`: the control that it goes to, then what is around it.
+    nonisolated static func refusedUnseen(_ step: Step, on chain: [Part], app: String) -> String? {
+        // Nil for a press.
+        var keys: Set<String>?
+        switch step {
+        case .press: break
+        case .keys(let pressed):
+            if showsIt(keys: pressed) { return showsIt }
+            keys = Set(pressed.compactMap(Keys.parseCombo).flatMap(\.self))
+        // Without a field it goes to what has the cursor, and a space or a new line presses what is no field.
+        case .type(let text, nil, _) where !AXNode.textRoles.contains(chain.first?.role ?? ""):
+            keys = Set((text.contains(" ") ? ["space"] : []) + (text.contains(where: \.isNewline) ? ["return"] : []))
+        default: return nil
+        }
+        guard let node = chain.first else { return nil }
+        let presses = keys.map { !$0.isDisjoint(with: ["return", "space"]) } ?? true
+        let arrows = keys.map { !$0.isDisjoint(with: ["up", "down"]) } ?? false
+        // Nothing measured says that the menu of such a control stays off the screen. In a combo box, keys other than arrows write.
+        let hasMenu = chain.contains { ["AXPopUpButton", "AXMenuButton", "AXColorWell"].contains($0.role) && (presses || arrows) }
+            || chain.contains { $0.role == "AXComboBox" && (keys == nil || arrows) }
+        if hasMenu { return opensAMenu }
+        guard presses else { return nil }
+        // A text in a link is pressed as the link is.
+        if chain.contains(where: { isOutward($0.url, isLink: $0.role == "AXLink") }) { return leavesByLink }
+        if node.role == "AXMenuBarItem" { return opensAMenu }
+        if showsIt(subrole: node.subrole, identifier: node.identifier, title: node.title, shortcut: node.shortcut, modifiers: node.modifiers, app: app) { return showsIt }
+        return node.role == "AXMenuItem" && node.isInHelpMenu ? showsIt : nil
+    }
+
+    private static func refusedUnseen(_ step: Step, _ spot: Spot?, app: String) -> String? {
+        var chain: [Part] = []
+        if case .control(let node, _) = spot {
+            var next: AXNode? = node
+            for _ in 0..<12 {
+                guard let here = next, !["AXWebArea", "AXWindow", "AXApplication", "AXMenuBar"].contains(here.role) else { break }
+                var part = Part(role: here.role, url: here.attr(kAXURLAttribute) as? URL)
+                if chain.isEmpty {
+                    (part.subrole, part.identifier, part.title) = (here.subrole, here.identifier, here.title)
+                    (part.shortcut, part.modifiers) = (here.string("AXMenuItemCmdChar"), here.attr("AXMenuItemCmdModifiers") as? Int ?? 0)
+                    part.isInHelpMenu = part.role == "AXMenuItem" && isInHelpMenu(here)
+                }
+                chain.append(part)
+                next = here.parent
+            }
+        }
+        return refusedUnseen(step, on: chain, app: app)
+    }
+
+    /// The last menu of the bar, if it is the app's Help menu.
+    private static func isInHelpMenu(_ item: AXNode) -> Bool {
+        var next = item.parent
+        for _ in 0..<12 {
+            guard let here = next else { return false }
+            if here.role == "AXMenuBarItem" {
+                guard let last = here.parent?.children.last, CFEqual(last.element, here.element) else { return false }
+                return here.title == "Help" || here.children.contains { $0.children.contains { $0.identifier == "showHelp:" } }
+            }
+            next = here.parent
+        }
+        return false
     }
 
     // MARK: The clipboard
@@ -1389,11 +1542,16 @@ public enum HandsError: LocalizedError, Equatable {
 /// What acts for `HiddenDisplay`. Only that calls it, and only for the app that it started itself,
 /// or for another app's window that macOS put where nobody can see it.
 private final class MacSystem: MacScreens, HiddenSystem {
-    func open(_ app: URL) async throws -> pid_t {
+    func open(_ app: URL) async throws -> pid_t { try await open(app, []) }
+
+    /// With this argument an app does not reopen the person's windows, and what macOS saved of them stays.
+    func openUnseen(_ app: URL) async throws -> pid_t { try await open(app, ["-ApplePersistenceIgnoreState", "YES"]) }
+
+    private func open(_ app: URL, _ arguments: [String]) async throws -> pid_t {
         let how = NSWorkspace.OpenConfiguration()
         (how.activates, how.hides, how.addsToRecentItems) = (false, true, false)
         // Without a document TextEdit begins with its Open panel. This makes it an empty one, for this start alone.
-        how.arguments = ["-NSShowAppCentricOpenPanelInsteadOfUntitledFile", "NO"]
+        how.arguments = ["-NSShowAppCentricOpenPanelInsteadOfUntitledFile", "NO"] + arguments
         return try await NSWorkspace.shared.openApplication(at: app, configuration: how).processIdentifier
     }
 

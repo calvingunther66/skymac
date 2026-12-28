@@ -1,15 +1,17 @@
 import AppKit
 import FreefallClient
 import RecorderShared
+import SkymacCore
 
 /// What skymac works in out of sight, while it does.
 public struct HiddenWork: Equatable, Sendable {
     public let app: String
     public let bundleID: String
     public let pid: pid_t
-    public let display: CGDirectDisplayID
-    /// Of the hidden display, in global points. macOS moves it when another hidden display goes.
-    public var bounds: CGRect
+    /// The hidden display. Nil for an app that is never shown, which has none.
+    public let display: CGDirectDisplayID?
+    /// Of that display, in global points. macOS moves it when another hidden display goes. Nil without one.
+    public var bounds: CGRect?
 }
 
 struct HiddenRefusal: Error { let why: String }
@@ -70,8 +72,10 @@ protocol HiddenSystem: AnyObject {
     func startTime(_ pid: pid_t) -> Double?
     func isHidden(_ pid: pid_t) -> Bool
     var frontmost: pid_t? { get }
-    /// The person clicked or used Command-Tab just now. Moving the mouse or typing does not switch apps.
-    var personTurned: Bool { get }
+    /// Seconds since the person clicked or used Command-Tab. Moving the mouse or typing does not switch apps.
+    var turnedAgo: Double { get }
+    /// Whether that app is in front.
+    func isFront(_ pid: pid_t) -> Bool
     /// By accessibility, also while the app is hidden.
     func windows(_ pid: pid_t) -> [HiddenWindow]
     /// A window of it shows a file or has text in it. Right after the start that is the person's, such as a draft that came back.
@@ -84,6 +88,8 @@ protocol HiddenSystem: AnyObject {
     var pointer: CGPoint { get }
     func watch(_ then: @escaping @MainActor (HiddenEvent) -> Void)
     func watchWindows(of pid: pid_t)
+    /// Calls `then` whenever that app is unhidden or comes forward, for as long as skymac runs. `unwatch` leaves it.
+    func watchShowing(_ pid: pid_t, _ then: @escaping @MainActor () -> Void)
     func unwatch()
     func wait(_ seconds: Double) async
     func pause(_ seconds: Double)
@@ -92,6 +98,8 @@ protocol HiddenSystem: AnyObject {
 
     /// Hidden and without activating it.
     func open(_ app: URL) async throws -> pid_t
+    /// The same, and without the windows that the person had open the last time.
+    func openUnseen(_ app: URL) async throws -> pid_t
     func setHidden(_ pid: pid_t, _ isHidden: Bool)
     /// The app's main window, if it has none. That brings nothing forward.
     func giveMain(_ pid: pid_t)
@@ -104,23 +112,51 @@ protocol HiddenSystem: AnyObject {
 extension HiddenSystem {
     var serial: UInt32 { get { 1 } set {} }
     func isThere(_: UInt32) -> Bool { false }
+    func isFront(_ pid: pid_t) -> Bool { frontmost == pid }
+    var personTurned: Bool { turnedAgo <= 1 }
 }
 
-/// One app, worked in on a display that nobody sees. The rule above all others: none of its windows may show on a
-/// display that the person sees, not for a moment. It is unhidden only once its windows are confirmed on the hidden
-/// display, and hidden before they go back.
+/// One app, worked in out of sight. The rule above all others: none of its windows may show on a display that the person
+/// sees, not for a moment. There are two ways. On a display that nobody sees, the app is unhidden only once its windows are
+/// confirmed there, and hidden before they go back. Never shown, it is started hidden and skymac never unhides it: it has
+/// no display, and `serial` is nil.
 @MainActor
 public final class HiddenDisplay {
     /// Settings: the person's switch, and why skymac turned it off again.
     public static let key = "worksOutOfSight"
     public static let offBecauseKey = "worksOutOfSightOffBecause"
+    /// The second switch, for apps that are on neither list, and what came into sight: a line for each, identifier and version.
+    public static let uncheckedKey = "worksOutOfSightUnchecked"
+    public static let cameIntoSightKey = "outOfSightCameIntoSight"
+    /// Worked in on the hidden display.
     static let apps: Set = ["com.apple.calculator", "com.apple.TextEdit"]
+    /// Never shown. Measured: no window of these comes on screen while the app has never been unhidden.
+    static let neverShown: Set = [
+        "com.apple.Dictionary", "com.apple.Chess", "com.apple.FontBook", "com.apple.grapher", "com.apple.ColorSyncUtility", "com.apple.Numbers",
+        "com.apple.Pages", "com.apple.Keynote", "com.apple.Preview", "com.apple.clock", "com.apple.stocks", "com.apple.helpviewer",
+        "com.apple.reminders", "com.apple.iCal", "com.apple.AddressBook", "com.apple.freeform", "com.apple.iBooksX", "com.apple.Music",
+        "com.apple.weather", "com.apple.Maps", "com.apple.Console",
+    ]
+    /// Never worked in out of sight, also with the second switch: what runs scripts or changes this Mac.
+    private static let never: Set = [
+        "com.apple.shortcuts", "com.apple.automator", "com.apple.scripteditor2", "com.apple.systempreferences", "com.apple.systemsettings",
+        "com.apple.finder", "com.apple.diskutility", "com.apple.migrateassistant", "com.apple.activitymonitor",
+        "com.apple.screensharing", "com.apple.home", "com.apple.folderactionssetup", "com.apple.applescriptutility", "com.apple.directoryutility",
+        "co.zeit.hyper", "org.tabby",
+    ]
+    /// The camera, the microphone or calls.
+    private static let listens: Set = [
+        "com.apple.facetime", "com.apple.mobilephone", "com.apple.photobooth", "com.apple.voicememos", "com.apple.screencontinuity",
+        "com.apple.magnifier", "com.apple.quicktimeplayerx",
+    ]
     /// skymac's test app, in a bundle that a test makes.
     static let fixtureID = "dev.skymac.fixture"
     /// Only a test names one.
     var fixture: URL?
 
     public var isAllowed: () -> Bool = { false }
+    /// Where the second switch and what came into sight are kept. Without it, only the two lists count.
+    public var defaults: UserDefaults?
     /// Where the note for after a crash is. It holds no titles.
     public var noteURL: URL?
     /// Work began, or ended and why.
@@ -135,6 +171,8 @@ public final class HiddenDisplay {
     var needs: () -> Int = { 25 }
     /// Apps that other tasks work in. Their windows are not moved.
     var spared: () -> Set<pid_t> = { [] }
+    /// Whether another app may be worked in, where no serial says so.
+    var hasPlace: () -> Bool = { true }
     /// Whether this one is to go now that memory is critically short.
     var yields: () -> Bool = { true }
     /// A display of this one came or went, or was moved.
@@ -145,22 +183,40 @@ public final class HiddenDisplay {
     weak var tally: HiddenDisplay?
     /// The order in which they started.
     var order = 0
-    /// Of the display, while there is a run.
+    /// Of the display, while there is a run that has one.
     var serial: UInt32? { run?.serial }
+    /// An app is worked in, or one is being started.
+    var isUp: Bool { run != nil }
+    var isNeverShown: Bool { run.map { $0.serial == nil } ?? false }
+    var frontmost: pid_t? { system.frontmost }
+    /// What skymac started without ever showing it. It may be worked in again while nothing has shown it. `isChecked`: it
+    /// opened no document of the person's when it started.
+    private var mine: [String: (pid: pid_t, started: Double, isChecked: Bool)] = [:]
+    /// When skymac itself last brought something forward for the person. Kept by the `tally`.
+    var opened: ContinuousClock.Instant?
+    /// For the log: work in an app that is never shown ended, or that app is not used again.
+    var note: (_ app: String, _ what: String) -> Void = { _, _ in }
     /// What was worked in and ended before the request did, and why. All of them, as each is still running hidden.
     private(set) var ended: [pid_t: String] = [:]
     /// A step in the hidden app is under way. An app that comes forward then, or soon after, is taken to do so because of it.
-    var isStepping = false { didSet { if !isStepping { stepped = .now } } }
+    var isStepping = false { didSet { if isStepping { began = .now } else { stepped = .now } } }
     var settle = Duration.seconds(2)
     private var stepped: ContinuousClock.Instant?
+    /// When the latest step began, or the start of an app that is never shown.
+    private var began: ContinuousClock.Instant?
 
     private final class Run {
         let name: String
         let bundleID: String
         let main: CGDirectDisplayID
-        let serial: UInt32
+        /// Nil for an app that is never shown.
+        let serial: UInt32?
         /// The person's screens, without skymac's hidden ones.
         let screens: [HiddenScreen]
+        /// Of an app that is never shown, as it is in the list of what came into sight.
+        var version = ""
+        /// The person may have asked to see it, so it is not held against the app.
+        var isSpared = false
         var display: CGDirectDisplayID?
         var bounds = CGRect.null
         var pid: pid_t?
@@ -168,7 +224,7 @@ public final class HiddenDisplay {
         /// Where each window was first.
         var homes: [(handle: AnyObject, frame: CGRect)] = []
         var isPlaced = false
-        init(_ name: String, _ bundleID: String, main: CGDirectDisplayID, serial: UInt32, screens: [HiddenScreen]) {
+        init(_ name: String, _ bundleID: String, main: CGDirectDisplayID = 0, serial: UInt32? = nil, screens: [HiddenScreen] = []) {
             (self.name, self.bundleID, self.main, self.serial, self.screens) = (name, bundleID, main, serial, screens)
         }
     }
@@ -198,10 +254,10 @@ public final class HiddenDisplay {
     func start(name: String, app url: URL, bundleID: String, goesOn: @escaping @MainActor () -> Bool) async throws -> pid_t {
         func refuse(_ why: String) -> HiddenRefusal { HiddenRefusal(why: why) }
         guard isAllowed() else { throw refuse("working out of sight is switched off. Only the person can turn it on, in skymac's Settings under Safety") }
-        let isFixture = bundleID == Self.fixtureID && url == fixture
-        guard Self.apps.contains(bundleID) || isFixture else { throw refuse("only Calculator and TextEdit can be worked in out of sight") }
-        guard run == nil else { throw refuse("an app is already worked in out of sight, and there is only one such display") }
+        let way = try way(name: name, app: url, bundleID: bundleID)
+        guard run == nil else { throw refuse("an app is already worked in out of sight, and there is only one such place") }
         guard system.pressure == 1, system.freeLevel >= needs() else { throw refuse("this Mac is short of memory") }
+        if way == .neverShown { return try await startUnseen(name: name, app: url, bundleID: bundleID, goesOn: goesOn) }
         // One that just ended takes a moment to go.
         for _ in 0..<20 {
             if let serial = seat() {
@@ -328,6 +384,192 @@ public final class HiddenDisplay {
         return pid
     }
 
+    // MARK: Which way
+
+    enum Way { case display, neverShown }
+
+    /// How that app is worked in out of sight, or why it is not.
+    func way(name: String, app url: URL, bundleID: String) throws(HiddenRefusal) -> Way {
+        if Self.apps.contains(bundleID) || bundleID == Self.fixtureID && url == fixture { return .display }
+        if Self.neverShown.contains(bundleID) { return .neverShown }
+        func no(_ why: String) -> HiddenRefusal { HiddenRefusal(why: why) }
+        let (id, app) = (bundleID.lowercased(), AppContext(name: name, bundleID: bundleID))
+        if Gate.isBrowser(app) { throw no("skymac does not work in a web browser out of sight") }
+        if Gate.holdsSecrets(bundleID) { throw no("skymac does not work in a password manager or a password prompt out of sight") }
+        if Gate.holdsTerminal(app) { throw no("skymac does not work in a terminal, or in an editor with one, out of sight") }
+        if Self.never.contains(id) || Gate.startsAutomation(app) != nil {
+            throw no("\(name) can run scripts, change this Mac or reach other devices, so skymac does not work in it out of sight")
+        }
+        let info = Self.info(of: url)
+        let listens = info?["NSCameraUsageDescription"] != nil || info?["NSMicrophoneUsageDescription"] != nil
+        if Self.listens.contains(id) || listens { throw no("\(name) can use the camera, the microphone or calls, so skymac does not work in it out of sight") }
+        guard defaults?.bool(forKey: Self.uncheckedKey) == true else {
+            throw no(
+                "skymac has not checked \(name). Out of sight it works in Calculator, TextEdit and apps such as Dictionary, Preview, Numbers and Calendar. The person can let it try others in Settings under Safety")
+        }
+        return .neverShown
+    }
+
+    /// Read from the disk each time. An iPhone or iPad app has it in a wrapped bundle.
+    private static func info(of app: URL) -> NSDictionary? {
+        if let info = NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist")) { return info }
+        let wrapper = app.appending(path: "Wrapper")
+        let inside = (try? FileManager.default.contentsOfDirectory(atPath: wrapper.path))?.first { $0.hasSuffix(".app") }
+        return inside.flatMap { NSDictionary(contentsOf: wrapper.appending(path: "\($0)/Info.plist")) }
+    }
+
+    private static func version(of app: URL) -> String {
+        let info = info(of: app)
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "") \(info?["CFBundleVersion"] as? String ?? "")"
+    }
+
+    private var cameIntoSight: [String] { defaults?.string(forKey: Self.cameIntoSightKey)?.split(separator: "\n").map(String.init) ?? [] }
+
+    /// That version of that app is not worked in again, and what runs of it is no longer skymac's.
+    private func record(_ run: Run) {
+        (tally ?? self).mine[run.bundleID] = nil
+        let line = "\(run.bundleID) \(run.version)"
+        guard !cameIntoSight.contains(line) else { return }
+        defaults?.set((cameIntoSight + [line]).joined(separator: "\n"), forKey: Self.cameIntoSightKey)
+        note(run.name, "a window came into sight, so this version is not used again")
+    }
+
+    // MARK: Never shown
+
+    private func startUnseen(name: String, app url: URL, bundleID: String, goesOn: @escaping @MainActor () -> Bool) async throws -> pid_t {
+        func refuse(_ why: String) -> HiddenRefusal { HiddenRefusal(why: why) }
+        let version = Self.version(of: url)
+        guard !cameIntoSight.contains("\(bundleID) \(version)") else {
+            throw refuse("a window of \(name) once came into sight while skymac worked in it, so this version of it is not used again")
+        }
+        // One that skymac started, the same process, still hidden and with nothing shown.
+        let own = (tally ?? self).mine[bundleID].flatMap { own in
+            system.startTime(own.pid) == own.started && system.isHidden(own.pid) && system.shown(own.pid).isEmpty ? own : nil
+        }
+        guard own != nil || !system.isRunning(bundleID) else { throw refuse("\(name) is running already, and skymac does not take over the person's apps") }
+        guard hasPlace() else { throw refuse("there is no free place for another task") }
+        guard goesOn() else { throw refuse("this request is over") }
+
+        let run = Run(name, bundleID)
+        run.version = version
+        self.run = run
+        began = .now
+        system.watch { [weak self] in self?.handle($0) }
+        do {
+            return try await beginUnseen(run, url, own: own, goesOn: goesOn)
+        } catch {
+            if self.run === run { end(.failed) }
+            throw error as? HiddenRefusal ?? refuse("it could not be started out of sight (\(error.localizedDescription))")
+        }
+    }
+
+    /// Nothing here unhides or activates it.
+    private func beginUnseen(_ run: Run, _ url: URL, own: (pid: pid_t, started: Double, isChecked: Bool)?, goesOn: @MainActor () -> Bool) async throws -> pid_t {
+        func still() throws {
+            guard self.run === run, goesOn() else { throw HiddenRefusal(why: run.pid.flatMap { ended[$0] } ?? "it was ended before it began") }
+        }
+        let pid: pid_t
+        if let own {
+            (pid, run.pid, run.started) = (own.pid, own.pid, own.started)
+        } else {
+            let asked = Date.now.timeIntervalSince1970
+            pid = try await system.openUnseen(url)
+            // One that ran before is the person's, and stays as it is.
+            guard let started = system.startTime(pid), started > asked - 2 else { throw HiddenRefusal(why: "\(run.name) is running already") }
+            // It is skymac's from here, also if the start is ended.
+            let (keeper, bundleID) = (tally ?? self, run.bundleID)
+            keeper.mine[bundleID] = (pid, started, false)
+            keeper.system.watchShowing(pid) { [weak keeper] in
+                if keeper?.mine[bundleID]?.pid == pid { keeper?.mine[bundleID] = nil }
+            }
+            guard self.run === run, goesOn() else {
+                system.setHidden(pid, true)
+                try still()
+                return pid
+            }
+            (run.pid, run.started) = (pid, started)
+        }
+        system.watchWindows(of: pid)
+
+        func unseen(orHidden: Bool = false) throws {
+            if !system.shown(pid).isEmpty || orHidden && !system.isHidden(pid) { surfaced(run, isFront: system.isFront(pid)) }
+            try still()
+        }
+        // It may have none, and can then be given one by New.
+        for _ in 0..<100 {
+            try unseen()
+            if !system.windows(pid).isEmpty { break }
+            await system.wait(0.05)
+            try still()
+        }
+        try unseen(orHidden: true)
+        // Right after the start a document or a text is the person's. Later it is what skymac did there.
+        guard own?.isChecked == true || !system.holdsWork(pid) else {
+            (tally ?? self).mine[run.bundleID] = nil
+            throw HiddenRefusal(why: "\(run.name) opened a document of the person's")
+        }
+        (tally ?? self).mine[run.bundleID]?.isChecked = true
+        guard !system.windows(pid).contains(where: { $0.isFullScreen || $0.isMinimized }) else { throw HiddenRefusal(why: "a window of \(run.name) is in full screen or minimised") }
+        system.giveMain(pid)
+        try unseen(orHidden: true)
+
+        ended[pid] = nil
+        let work = HiddenWork(app: run.name, bundleID: run.bundleID, pid: pid, display: nil, bounds: nil)
+        self.work = work
+        stepped = .now
+        onChange(work, nil)
+        return pid
+    }
+
+    private var isSettled: Bool { !isStepping && (stepped.map { $0.duration(to: .now) >= settle } ?? true) }
+
+    /// The person clicked or used Command-Tab just now, and not before the latest step began, as on the card for it.
+    private var turnedSinceStep: Bool {
+        guard system.personTurned else { return false }
+        return began.map { .seconds(system.turnedAgo) <= $0.duration(to: .now) } ?? true
+    }
+
+    /// Something of an app that is never shown is in sight, or it is no longer hidden. It stays there only if the person surely
+    /// turned to it. Otherwise it is hidden at once. It is not used again, unless the person may have asked for it: it came
+    /// forward after a click of theirs, and no step was under way.
+    private func surfaced(_ run: Run, isFront: Bool) {
+        let mayBeAsked = isFront && !isStepping && turnedSinceStep
+        if mayBeAsked, work != nil, isSettled { return end(.activated) }
+        if mayBeAsked {
+            run.isSpared = true
+            (tally ?? self).mine[run.bundleID] = nil
+        } else {
+            record(run)
+        }
+        end(.lost("a window of \(run.name) came into sight"))
+    }
+
+    /// `sweep`, for an app that is never shown.
+    private func look(_ run: Run) {
+        guard let pid = run.pid else { return }
+        guard system.startTime(pid) == run.started else { return end(.lost("the app quit")) }
+        let isFront = system.isFront(pid)
+        // While it starts it may not yet say that it is hidden.
+        if !system.shown(pid).isEmpty || work != nil && (isFront || !system.isHidden(pid)) { return surfaced(run, isFront: isFront) }
+        if work != nil, system.windows(pid).contains(where: \.isMinimized) { return end(.lost("a window was minimised")) }
+        if system.pressure >= 4, yields() { end(.lost("this Mac is short of memory")) }
+    }
+
+    /// After a step in an app that is never shown: a link or a button may bring another app forward, which cannot be known
+    /// before. Why the work has ended, if it has.
+    func lookAfterStep(front before: pid_t?) async -> String? {
+        guard let run, run.serial == nil, let pid = run.pid else { return nil }
+        // An app takes a moment to come forward.
+        await system.wait(0.25)
+        guard self.run === run else { return ended[pid] }
+        if let now = system.frontmost, now != before, now != pid, now != getpid(), !turnedSinceStep {
+            end(.lost("another app came forward"))
+        } else {
+            sweep()
+        }
+        return ended[pid]
+    }
+
     private func failCheck(_ why: String) -> HiddenRefusal {
         let tally = tally ?? self
         tally.failures += 1
@@ -397,11 +639,18 @@ public final class HiddenDisplay {
         switch event {
         case .changed: sweep()
         case .activated(let pid):
-            guard pid == run.pid else { return sweep() }
-            cameForward()
+            if pid == run.pid { return run.serial == nil ? surfaced(run, isFront: true) : cameForward() }
+            // Soon after a step it is taken to be because of it.
+            if run.serial == nil, work != nil, !isSettled, pid != getpid(), !turnedSinceStep, !openedSinceStep { return end(.lost("another app came forward")) }
+            sweep()
         case .gone(let why): end(.lost(why))
         case .short: if yields() { end(.lost("this Mac is short of memory")) }
         case .pointer:
+            // Without a display the pointer is left alone, and this is when its windows are looked for.
+            if run.serial == nil {
+                if let pid = run.pid, !system.shown(pid).isEmpty { surfaced(run, isFront: system.isFront(pid)) }
+                return
+            }
             guard !run.bounds.isNull else { return }
             let now = system.pointer
             // A place on another hidden display is not one to send it back to.
@@ -409,14 +658,20 @@ public final class HiddenDisplay {
         }
     }
 
+    /// Another request's open, or the person's own in the front, since the latest step here.
+    private var openedSinceStep: Bool {
+        guard !isStepping, let opened = (tally ?? self).opened, let stepped else { return false }
+        return opened > stepped
+    }
+
     /// In sight only if the person surely asked for it. If in doubt it ends hidden.
     private func cameForward() {
-        let isSettled = !isStepping && (stepped.map { $0.duration(to: .now) >= settle } ?? true)
         end(work != nil && isSettled && system.personTurned ? .activated : .lost("the app came forward by itself"))
     }
 
     /// At every event, twice a second and before each step: all is as it has to be, or it goes home and ends.
     func sweep() {
+        if let run, run.serial == nil { return look(run) }
         guard let run, run.display != nil, !run.bounds.isNull else { return }
         guard system.isDisplayHeld else { return end(.lost("the hidden display went away")) }
         guard isAsBefore(run) else { return end(.lost("the screens changed")) }
@@ -490,10 +745,17 @@ public final class HiddenDisplay {
         // Something of it still shows there, and would jump to the person's screen with the display's end.
         var stays = false
         if let pid {
+            if run.serial == nil {
+                switch how {
+                // The person sees it, so it is theirs now.
+                case .activated, .bring: (tally ?? self).mine[run.bundleID] = nil
+                default: if !run.isSpared, !system.shown(pid).isEmpty { record(run) }
+                }
+            }
             if case .activated = how {} else { hide(pid) }
             switch how {
             case .activated, .bring: break
-            default: stays = system.isDisplayHeld && !system.shown(pid).isEmpty
+            default: stays = run.serial != nil && system.isDisplayHeld && !system.shown(pid).isEmpty
             }
             if run.isPlaced, !stays {
                 for window in system.windows(pid) {
@@ -502,10 +764,12 @@ public final class HiddenDisplay {
                 }
             }
         }
-        if stays { system.leaveDisplay() } else { system.stopDisplay() }
-        onReleased(run.serial, stays)
-        onScreens()
-        if let noteURL = noteFile(run.serial) { try? FileManager.default.removeItem(at: noteURL) }
+        if let serial = run.serial {
+            if stays { system.leaveDisplay() } else { system.stopDisplay() }
+            onReleased(serial, stays)
+            onScreens()
+            if let noteURL = noteFile(serial) { try? FileManager.default.removeItem(at: noteURL) }
+        }
         let why =
             switch how {
             case .over, .failed: "it ended"
@@ -521,6 +785,7 @@ public final class HiddenDisplay {
         case .over: break
         default: if let pid { ended[pid] = why }
         }
+        if run.serial == nil, case .lost = how { note(run.name, why) }
         if wasWorking { onChange(nil, why) }
     }
 
@@ -539,7 +804,7 @@ public final class HiddenDisplay {
     }
 
     private func writeNote(_ run: Run) {
-        guard let noteURL = noteFile(run.serial), let pid = run.pid else { return }
+        guard let serial = run.serial, let noteURL = noteFile(serial), let pid = run.pid else { return }
         let note = Note(bundleID: run.bundleID, pid: pid, started: run.started, frames: run.homes.map(\.frame))
         try? JSONEncoder().encode(note).write(to: noteURL, options: .atomic)
     }
@@ -565,6 +830,7 @@ class MacScreens {
     private var input: Pipe?
     private var then: (@MainActor (HiddenEvent) -> Void)?
     private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
+    private var showing: [any NSObjectProtocol] = []
     private var timers: [Timer] = []
     private var memory: (any DispatchSourceMemoryPressure)?
     private var windowObserver: AXObserver?
@@ -676,11 +942,14 @@ class MacScreens {
         if !isCommand { isSwitching = false }
     }
 
-    var personTurned: Bool {
+    var turnedAgo: Double {
         noteSwitching()
-        return [CGEventType.leftMouseDown, .leftMouseUp].contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= 1 }
-            || ProcessInfo.processInfo.systemUptime - switched <= 1
+        let clicks = [CGEventType.leftMouseDown, .leftMouseUp].map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
+        return min(clicks.min() ?? .infinity, ProcessInfo.processInfo.systemUptime - switched)
     }
+
+    /// The app's own answer, as for `isHidden`: NSWorkspace can learn of it later than the window list shows the window.
+    func isFront(_ pid: pid_t) -> Bool { AXNode.application(pid: pid).attr(kAXFrontmostAttribute) as? Bool ?? (frontmost == pid) }
 
     func windows(_ pid: pid_t) -> [HiddenWindow] {
         AXNode.application(pid: pid).windows.compactMap { node in
@@ -788,6 +1057,16 @@ class MacScreens {
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         windowObserver = observer
+    }
+
+    func watchShowing(_ pid: pid_t, _ then: @escaping @MainActor () -> Void) {
+        for name in [NSWorkspace.didUnhideApplicationNotification, NSWorkspace.didActivateApplicationNotification] {
+            showing.append(
+                NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { note in
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    if app?.processIdentifier == pid { MainActor.assumeIsolated { then() } }
+                })
+        }
     }
 
     func unwatch() {

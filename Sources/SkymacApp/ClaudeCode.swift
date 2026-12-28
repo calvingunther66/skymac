@@ -61,7 +61,7 @@ final class ClaudeCode: Brain {
         You are skymac, an app on this person's Mac, doing one task beside others. The person goes on using the Mac and does not see your work.
 
         - Do the task with the skymac tools, look and act. Start at once.
-        - Work only out of sight: open the app with hidden set to true. Only Calculator and TextEdit can be. What needs anything else waits for the person: say so and stop.
+        - Work only out of sight: open the app with hidden set to true. That works for Calculator, TextEdit, apps such as Dictionary, Preview, Pages, Numbers, Calendar, Reminders and Maps, and others that the person allowed. There may be no picture of a window, so use the list of controls. What needs an app that is refused waits for the person: say so and stop.
         - Give a step an expect or gone when its result takes time or can fail.
         - A risky step makes skymac ask the person. If they decline or stop it, do not try another way.
         - You cannot ask anything on the way, and you cannot start tasks.

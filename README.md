@@ -13,7 +13,7 @@ It asks with a card before anything is sent, deleted or paid for. Claude can
 A [model of your own](docs/models.md#room-for-your-own-model), run as its own program, can say which control you mean when no rule can tell, and skymac then asks you before it presses.
 Apple's model on this Mac [can do the same](docs/models.md#apples-on-device-model), by default only when there is no internet. Gemma, on the Mac or the iPhone, is not built.
 Once you turn that on, [Claude Code and the command line can use it too](docs/outside.md).
-An experiment, off at first, lets it [work in Calculator or TextEdit out of sight](docs/hidden-display.md), also in one of them beside what you asked for. Both at once needs **Tasks at once** set higher (it is automatic from 16 GB) and enough free memory. One hidden display was tried with these apps on one 8 GB Mac. Several tasks with real apps were not tried yet, and no Mac with more memory.
+An experiment, off at first, lets it [work in some apps out of sight](docs/hidden-display.md), such as Calculator, Dictionary or Preview, also in one of them beside what you asked for. Two at once needs **Tasks at once** set higher (it is automatic from 16 GB) and enough free memory. One hidden display was tried with these apps on one 8 GB Mac. Several tasks with real apps were not tried yet, and no Mac with more memory.
 It also records your screen on your Mac, if you turn that on, can look in that history, and can learn a task by watching you do it once. The projects are here as submodules, with a review of
 the first five and the merge plan.
 
