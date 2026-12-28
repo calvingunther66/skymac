@@ -142,6 +142,9 @@ an empty field without a name was not listed; and Dictionary starts with two win
 Then every app on the list was opened, read and ended once: 0 sightings, and a picture from all but Preview, which had nothing open. Music was
 not found by its name at first, as that is also a folder.
 
+In the installed app two requests from outside ran at once, each with a Claude of its own: a word in Dictionary took 17 s and a look at the board in
+Chess 14 s. Nothing of theirs was on the real screen in 541 looks, and the memory level went from 42 to 37.
+
 Not tried: an app that is not on the list, and longer work in most of those that are.
 
 **One display.**
