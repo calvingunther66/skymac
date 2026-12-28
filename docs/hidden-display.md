@@ -120,7 +120,9 @@ Later that day, on the same Mac, with the code above and Calculator and TextEdit
 - In one run Calculator was refused, since macOS moved its display while it was being shown, as the other one went. It was hidden at once and not seen.
   Now it is hidden and placed once more, at most twice. That is tested against the pretended Mac only.
 
-Not tried: that one task goes on when the other ends, with real apps, and more than two at once with apps. **No Mac with more than 8 GB was tried**,
+On 2026-12-28 both live tests passed: 9.1 s at once and 13.1 s one after the other, and one task went on when the other ended.
+
+Not tried: more than two at once with apps. **No Mac with more than 8 GB was tried**,
 so the numbers for those are a rule and not a measurement. On this Mac a task beside a request that is at work may often be refused.
 
 **Never shown.** On 2026-12-28, on macOS 27.4, with the window server as the witness:
