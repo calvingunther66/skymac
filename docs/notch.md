@@ -62,19 +62,38 @@ socket verb, command or shortcut reads or picks from it. What Claude may do with
 
 Not kept: copies marked by the nspasteboard.org types (and the older ones of password managers), files, what comes from another
 device, what a password manager, Passwords or Keychain Access copied (by the copy's own source mark, else the app in front, which is
-a guess), anything while a password field is active, short codes, private keys and tokens, card numbers, recovery phrases,
+a guess), anything while a password field is active (see below), short codes, private keys and tokens, card numbers, recovery phrases,
 web addresses that sign in by themselves, and one long word of mixed characters. What no rule recognises is kept.
+
+macOS says that a password is typed whenever a terminal with Secure Keyboard Entry is in front. That says nothing about what is
+copied, so while a terminal in front is the one that holds secure input, its copies are kept like any other, by the rules above.
+A password that you copy from a terminal's output is kept unless a rule knows it. To keep none, add the terminal to the apps to ignore.
 
 Emptied by Clear, switching it off, switching the notch off, Delete All Data, Reset All, quitting, sleep, screen sleep, a change of
 user and a locked screen. The last four also close the notch. "Cleared", not wiped: memory is freed, not overwritten.
 
 A row puts its text back for this Mac only, marked as skymac's own, and you press ⌘V. Nothing is pasted for you.
 
+For one copy that looks like any other text, such as a short password from a note:
+
+- **The ✕ at a row's end** removes that copy from the history and from the list, at once (with VoiceOver, **Remove**, also an
+  action of the row). The clipboard itself is not touched: what is on it now can still be pasted, so copy something else to
+  replace it. The buttons then take no press for 0.6 s, so that a second click does not hit the row that moved up.
+- **Skip next copy** keeps the next change of the clipboard out. Neither its types nor its text are read. It is then over,
+  and also after 2 minutes, on lock, sleep, a change of user, switching off, Clear, or **Cancel**. A row put back by skymac
+  does not use it up. Something that was copied just before the press is taken first, not skipped. A change first seen just
+  after the 2 minutes is still skipped, since it may have been made within them.
+- **Hide copied text until you point at it** (Notch page, off to begin with): a row shows its age and how long its text is,
+  and the text only while the pointer is on that row, not counting its ✕. VoiceOver says the same and reads the text only on the action **Show**.
+- **Apps to ignore** (Notch page): copies from these apps are not kept. The app is the one the copy names itself, else the app
+  in front, which is a guess. The settings hold their bundle ids and no copied text. A copy already kept is not looked for:
+  Clear empties what is there. Reset All empties the list.
+
 macOS decides who may read the pasteboard. Switching it on reads once, which is when macOS may ask. Without "Allow" for good,
 skymac notes the version of macOS and its own signature, and after either changes it reads nothing until you switch it on again.
 It notes them only if that first read got text: with nothing to read macOS had nothing to ask about, so copy some text and
 switch it on again.
-While macOS says ask or no, nothing is read and no timer runs. While it is on, one timer looks every 0.5 s at one number.
+While macOS says ask or no, nothing is read and no timer runs. While it is on, one timer looks every 0.5 s at one number. "Skip next copy" ends by that same timer.
 
 ## What was tried
 
@@ -100,9 +119,15 @@ macOS 27.4, only what says so below.
 15. Activity Monitor over 10 idle minutes: not tried yet.
 16. Memory over 20 open and close rounds: not tried yet.
 17. The timeline's share button does not lift it over the cards: not tried yet.
-18. The clipboard rows searched for in the history, recorded with the list open: not tried yet. The list must not ship before 1 and this pass.
+18. The clipboard rows searched for in the history, recorded with the list open: passed. Three random words copied with Finder in front,
+   all three in the list, open for 35 s: 4 pictures, all read, none with a word. A test window elsewhere was read in 2 of the 4.
 19. "Keep my clipboard" on a freshly signed build: what macOS 27.4 asks, and what `accessBehavior` says after "Allow" once and for good: not tried yet.
 20. A copy from a password manager, Passwords and a password field is not kept: not tried yet.
 21. A clicked row pastes with ⌘V in another app: not tried yet.
 22. Lock, sleep and a change of user empty it and close the notch: not tried yet.
 23. A scroll through 20 rows, and a click on a row, in the panel that is never key: not tried yet.
+24. The pointer over a hidden row in the panel that is never key shows that row alone, also after a scroll, and leaving hides it: not tried yet.
+25. A click on ✕, "Skip next copy" and Cancel in the panel: not tried yet.
+26. VoiceOver's "Show" and "Remove" on a row: not tried yet.
+27. "Add…" on the Notch page opens in /Applications and takes several apps: not tried yet.
+28. A copy made in Terminal with Secure Keyboard Entry on is kept: not tried yet.

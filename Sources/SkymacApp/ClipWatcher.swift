@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Security
+import SkymacCore
 
 /// The pasteboard as far as the history needs it, so that the tests have one of their own.
 @MainActor
@@ -47,7 +48,9 @@ enum ClipState: Equatable {
 /// without their switch, and none after an update until they switch it on again.
 @MainActor
 final class ClipWatcher {
-    static let keepsKey = "keepsClipboard", minutesKey = "clipboardMinutes", probedKey = "clipboardProbedOn"
+    static let keepsKey = "keepsClipboard", minutesKey = "clipboardMinutes", probedKey = "clipboardProbedOn", hidesKey = "clipboardHidesText"
+    /// "Skip next copy" is over by itself after this long.
+    static let skipLasts: TimeInterval = 120
 
     /// Something that is shown changed. And the history was emptied. And the Mac was locked, slept or changed users.
     var onChange: () -> Void = {}
@@ -64,6 +67,8 @@ final class ClipWatcher {
     private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
     private var timer: Timer?
     private var seen = 0
+    /// While the next copy is not to be kept: when that is over.
+    private var skipsUntil: Date?
     /// Why they are away. Nothing is read meanwhile.
     private var away: Set<String> = []
     private(set) var isRunning = false
@@ -71,7 +76,7 @@ final class ClipWatcher {
 
     init(
         board: any ClipBoard = SystemClipBoard(), defaults: UserDefaults = .standard, identity: @escaping () -> String = ClipWatcher.signature,
-        isSecureInput: @escaping () -> Bool = { IsSecureEventInputEnabled() },
+        isSecureInput: @escaping () -> Bool = ClipWatcher.isPasswordTyped,
         front: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
         workspace: NotificationCenter = NSWorkspace.shared.notificationCenter, everywhere: NotificationCenter = DistributedNotificationCenter.default()
     ) {
@@ -83,6 +88,8 @@ final class ClipWatcher {
 
     var isKept: Bool { defaults.bool(forKey: Self.keepsKey) }
     var minutes: Int { defaults.object(forKey: Self.minutesKey) as? Int ?? 60 }
+    var hidesText: Bool { defaults.bool(forKey: Self.hidesKey) }
+    var isSkipping: Bool { skipsUntil != nil }
 
     var rows: [Clip] {
         history.prune(at: .now, keeping: Double(minutes) * 60)
@@ -123,7 +130,19 @@ final class ClipWatcher {
     /// They may have allowed it in System Settings meanwhile. Asking for that is not a read.
     func lookAgain() { arm() }
 
+    /// One row. The clipboard itself is not touched.
+    func remove(_ text: String) { history.remove(text) }
+
+    /// Their button, and its Cancel.
+    func skip(_ on: Bool, at now: Date = .now) {
+        // What was copied before the press is taken first, so that it is not what gets skipped.
+        if on { tick(at: now) }
+        skipsUntil = on && timer != nil ? now + Self.skipLasts : nil
+        onChange()
+    }
+
     func clear() {
+        skipsUntil = nil
         history.clear()
         onCleared()
     }
@@ -189,6 +208,7 @@ final class ClipWatcher {
     }
 
     private func disarm() {
+        skipsUntil = nil
         timer?.invalidate()
         timer = nil
     }
@@ -197,9 +217,21 @@ final class ClipWatcher {
         history.prune(at: now, keeping: Double(minutes) * 60)
         guard timer != nil else { return }
         let count = board.changeCount
-        guard count != seen else { return }
+        // The skip runs out only while nothing has changed: a copy first seen after its end may have been made before it.
+        guard count != seen else {
+            if let skipsUntil, now >= skipsUntil {
+                self.skipsUntil = nil
+                onChange()
+            }
+            return
+        }
         guard mayRead else {
             disarm()
+            return onChange()
+        }
+        // The copy they asked to have skipped: neither its types nor its text are read.
+        if skipsUntil != nil {
+            (skipsUntil, seen) = (nil, count)
             return onChange()
         }
         // What is copied while a password field is active is dropped unread.
@@ -209,7 +241,8 @@ final class ClipWatcher {
         // The marks first: a marked copy is not read at all.
         guard ClipFilter.reason(types: types, source: nil, isSecureInput: false) == nil else { return seen = count }
         let named = types.contains(ClipFilter.source) ? board.string(ClipFilter.source) : nil
-        guard ClipFilter.reason(types: types, source: named?.isEmpty == false ? named : front(), isSecureInput: isSecure) == nil, let text = board.string(ClipFilter.plain)
+        let source = named?.isEmpty == false ? named : front(), ignored = IgnoredApps.ids(defaults.string(forKey: IgnoredApps.key) ?? "")
+        guard ClipFilter.reason(types: types, source: source, isSecureInput: isSecure, ignored: ignored) == nil, let text = board.string(ClipFilter.plain)
         else { return seen = count }
         // It changed while it was read: the next tick takes the new one.
         guard board.changeCount == count else { return }
@@ -219,6 +252,20 @@ final class ClipWatcher {
 
     /// Onto the clipboard again, for their own ⌘V.
     func put(_ text: String) { seen = board.put(text) }
+
+    /// Whether secure input stands for a password field. A terminal has it on all the time with Secure Keyboard Entry, so
+    /// there it says nothing about what is copied. Anyone else's counts, and so does one whose holder is not known.
+    nonisolated static func isPasswordField(holder: String?, front: String?) -> Bool {
+        guard let holder, holder == front else { return true }
+        return !Gate.isTerminal(AppContext(name: "", bundleID: holder))
+    }
+
+    nonisolated static func isPasswordTyped() -> Bool {
+        guard IsSecureEventInputEnabled() else { return false }
+        let pid = (CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionSecureInputPID"] as? pid_t
+        let holder = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+        return isPasswordField(holder: holder, front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    }
 
     /// The version of macOS and how skymac is signed: a change of either can make macOS ask again.
     nonisolated static func signature() -> String { signed }

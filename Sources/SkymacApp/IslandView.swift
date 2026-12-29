@@ -11,6 +11,8 @@ struct IslandView: View {
     var clips = ClipLook()
     var keep: () -> Void = {}
     var pick: (Int) -> Void = { _ in }
+    var remove: (Int) -> Void = { _ in }
+    var skip: (Bool) -> Void = { _ in }
     var clear: () -> Void = {}
     var tab: (Island.Tab) -> Void = { _ in }
     var click: () -> Void = {}
@@ -193,7 +195,9 @@ struct IslandView: View {
                 if tasks.isEmpty {
                     switch island.tab {
                     case .power: PowerTab(power: notch.power, isBrief: island.mood != nil)
-                    case .clipboard: ClipboardTab(look: clips, isQuiet: !island.isOn, keep: keep, pick: pick, clear: clear)
+                    case .clipboard:
+                        let isTight = notch.safeTop > 0 || island.awayLine != nil || island.accessLine != nil
+                        ClipboardTab(look: clips, isQuiet: !island.isOn, isTight: isTight, keep: keep, pick: pick, remove: remove, skip: skip, clear: clear)
                     }
                 }
             }

@@ -91,7 +91,7 @@ struct Island: Equatable {
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, shell, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String), tasks }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), clearClips }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -119,8 +119,8 @@ struct Island: Equatable {
         case crowded(Bool)
         /// A tab of the open notch, pressed. And a click anywhere else.
         case tab(Tab), dismissed
-        /// Pressed on the Clipboard tab: keep the history, take one up again, and Clear.
-        case keepClips, pickClip(Int), clearClips
+        /// Pressed on the Clipboard tab: keep the history, take one up again, remove one, skip the next copy (or cancel that), and Clear.
+        case keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips
     }
 
     /// Seconds. The hold bridges the short wait between two steps.
@@ -257,6 +257,9 @@ struct Island: Equatable {
         case .dismissed: (isOpen, isPinned, opensAt, closesAt) = (false, false, nil, nil)
         case .keepClips: if showsClipboardList, mayPress(now) { effects.append(.keepClips) }
         case .pickClip(let id): if showsClipboardList, mayPress(now) { effects.append(.pickClip(id)) }
+        // The rows move up under the pointer, or another button takes this one's place: the guard starts again.
+        case .removeClip(let id): if showsClipboardList, mayPress(now) { (effects, buttonsSince) = (effects + [.removeClip(id)], now) }
+        case .skipClip(let on): if showsClipboardList, mayPress(now) { (effects, buttonsSince) = (effects + [.skipClip(on)], now) }
         case .clearClips: if showsClipboardList, mayPress(now) { effects.append(.clearClips) }
         case .stop(let target): if target == self.target, mayPress(now) { effects.append(.stop(target)) }
         case .away(let app): away = app

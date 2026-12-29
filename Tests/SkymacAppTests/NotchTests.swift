@@ -362,6 +362,9 @@ struct NotchPictureTests {
             ("clipboard-off", ClipLook()), ("clipboard-on", ClipLook(state: .on, rows: rows, now: now)),
             ("clipboard-empty", ClipLook(state: .on, now: now)), ("clipboard-paused", ClipLook(state: .paused, rows: Array(rows.prefix(2)), now: now, isCopied: true)),
             ("clipboard-blocked", ClipLook(state: .blocked)),
+            ("clipboard-skipping", ClipLook(state: .on, rows: rows, now: now, isSkipping: true)),
+            ("clipboard-hidden", ClipLook(state: .on, rows: rows, now: now, hidesText: true)),
+            ("clipboard-hidden-one-shown", ClipLook(state: .on, rows: rows, now: now, hidesText: true)),
         ]
         let all = pictures.map { ($0.0, $0.1, $0.2, ClipLook(isHidden: $0.0 == "busy")) } + clipboards.map { ($0.0, list, PowerFacts.onBattery, $0.1) }
         for (name, island, power, clips) in all {
@@ -373,14 +376,21 @@ struct NotchPictureTests {
             window.contentView = host
             window.setFrame(NSRect(origin: .zero, size: size), display: true)
             RunLoop.main.run(until: .now + 0.05)
+            // As if the pointer rested on the second row.
+            if name == "clipboard-hidden-one-shown" {
+                try #require(ClipNotchTests.areas(in: host).first).moved(36)
+                RunLoop.main.run(until: .now + 0.2)
+            }
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try #require(bitmap.representation(using: .png, properties: [:])).write(to: folder.appending(path: "notch-\(name).png"))
         }
-        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let host = NSHostingView(rootView: NotchRows(shows: .constant(true), opensOnClick: .constant(false), isSmall: .constant(false), showsBattery: .constant(true), keeps: .constant(true)).frame(width: 640, height: 640).background(Color(nsColor: .windowBackgroundColor)))
+        let settings = [("light", NSAppearance.Name.aqua, [String]()), ("dark", .darkAqua, []), ("ignored-light", .aqua, ["Mail", "Messages"]), ("ignored-dark", .darkAqua, ["Mail", "Messages"])]
+        for (name, look, ignored) in settings {
+            let rows = NotchRows(shows: .constant(true), opensOnClick: .constant(false), isSmall: .constant(false), showsBattery: .constant(true), keeps: .constant(true), ignored: ignored, appName: { $0 })
+            let host = NSHostingView(rootView: rows.frame(width: 640, height: 900).background(Color(nsColor: .windowBackgroundColor)))
             host.appearance = NSAppearance(named: look)
-            host.frame = NSRect(x: 0, y: 0, width: 640, height: 640)
+            host.frame = NSRect(x: 0, y: 0, width: 640, height: 900)
             host.layoutSubtreeIfNeeded()
             let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)

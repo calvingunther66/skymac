@@ -276,7 +276,7 @@ final class FenceTests {
         limits = Fence.Limits()
         limits.memory = 50_000_000
         let memory = await run("/usr/bin/perl -e '$x = \"a\" x 200_000_000; sleep 30'", limits: limits)
-        #expect(memory.outcome.ending == .memory && memory.outcome.seconds < 20)
+        #expect(memory.outcome.ending == .memory && memory.outcome.seconds < 20, "\(memory.outcome) \(memory.error)")
         limits = Fence.Limits()
         limits.pressure = { 4 }
         #expect(await run("sleep 30", limits: limits).outcome.ending == .memory)

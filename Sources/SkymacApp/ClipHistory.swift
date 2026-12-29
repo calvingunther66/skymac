@@ -23,13 +23,15 @@ struct ClipHistory {
         while clips.count > Self.most || clips.reduce(0, { $0 + $1.text.utf8.count }) > Self.mostBytes { clips.removeLast() }
     }
 
+    /// By its text: the same text copied again since has a new id.
+    mutating func remove(_ text: String) { clips.removeAll { $0.text == text } }
     mutating func prune(at now: Date, keeping age: TimeInterval) { clips.removeAll { now.timeIntervalSince($0.copied) >= age } }
     mutating func clear() { clips = [] }
 }
 
 /// What is not kept. A secret that an app does not mark, and that no rule here knows, is kept.
 enum ClipFilter {
-    enum Reason: Equatable { case marked, file, secretsApp, secureInput, notText, empty, tooLong, code, key, card, phrase, address, token }
+    enum Reason: Equatable { case marked, file, secretsApp, ignoredApp, secureInput, notText, empty, tooLong, code, key, card, phrase, address, token }
 
     static let ours = "io.github.calvingunther66.skymac.from-history"
     static let source = "org.nspasteboard.source", plain = "public.utf8-plain-text"
@@ -42,10 +44,11 @@ enum ClipFilter {
     ]
 
     /// From the types and who copied, before any of the text is read.
-    static func reason(types: Set<String>, source: String?, isSecureInput: Bool) -> Reason? {
+    static func reason(types: Set<String>, source: String?, isSecureInput: Bool, ignored: [String] = []) -> Reason? {
         if !types.isDisjoint(with: marks) { return .marked }
         if types.contains("public.file-url") || types.contains("NSFilenamesPboardType") { return .file }
         if let source, Gate.holdsSecrets(source) || ["com.apple.passwords", "com.apple.keychainaccess"].contains(source.lowercased()) { return .secretsApp }
+        if let source, ignored.contains(where: { $0.caseInsensitiveCompare(source) == .orderedSame }) { return .ignoredApp }
         if isSecureInput { return .secureInput }
         return types.contains(plain) ? nil : .notText
     }

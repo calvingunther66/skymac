@@ -162,6 +162,20 @@ struct ClipLook: Equatable {
     /// While skymac works, the list is not in the view tree.
     var isHidden = false
     var isCopied = false
+    /// The next copy is not kept.
+    var isSkipping = false
+    /// Their switch: a row shows its text only under the pointer.
+    var hidesText = false
+
+    /// In place of a hidden row's text.
+    static func hidden(_ text: String) -> String { "Hidden text, \(text.count) character\(text.count == 1 ? "" : "s")" }
+
+    /// Which row the pointer is on, from how far down the list's window it is and how far the list is scrolled.
+    static func row(at pointer: CGFloat?, scrolled: CGFloat, count: Int) -> Int? {
+        guard let pointer else { return nil }
+        let row = Int(((pointer + scrolled) / ClipboardTab.rowHeight).rounded(.down))
+        return (0..<count).contains(row) ? row : nil
+    }
 
     static func age(_ seconds: TimeInterval) -> String { seconds < 60 ? "now" : seconds < 3600 ? "\(Int(seconds / 60)) min" : "\(Int(seconds / 3600)) h" }
 
@@ -182,13 +196,24 @@ struct ClipLook: Equatable {
 struct ClipboardTab: View {
     static let offer = "skymac can keep your last 20 text copies, in memory only. Password managers are skipped. macOS may ask you to allow it."
     static let button = "Keep my clipboard"
+    static let skipping = "The next copy is not kept."
+    static let paused = "Paused for a password field."
+    static let rowHeight: CGFloat = 24, removeWidth: CGFloat = 24
 
     let look: ClipLook
     /// With "Show what skymac is doing" off, nothing is said about why.
     var isQuiet = false
+    /// Extra access, work out of sight or a real notch takes room above.
+    var isTight = false
     var keep: () -> Void = {}
     var pick: (Int) -> Void = { _ in }
+    var remove: (Int) -> Void = { _ in }
+    var skip: (Bool) -> Void = { _ in }
     var clear: () -> Void = {}
+
+    /// Of the pointer on the list while the text is hidden, and how far the list is scrolled.
+    @State private var pointer: CGFloat?
+    @State private var scrolled: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -220,35 +245,87 @@ struct ClipboardTab: View {
         if look.rows.isEmpty {
             words("Nothing yet. What you copy shows here.")
         } else {
+            let shown = ClipLook.row(at: pointer, scrolled: scrolled, count: look.rows.count)
             ScrollView {
-                VStack(spacing: 0) { ForEach(look.rows) { row($0) } }
+                VStack(spacing: 0) { ForEach(Array(look.rows.enumerated()), id: \.element.id) { row($0.element, isShown: $0.offset == shown) } }
             }
-            .frame(height: CGFloat(min(look.rows.count, 6)) * 24)
+            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { scrolled = $1 }
+            // Not over the ✕ column: pointing at the button that removes a secret must not show it.
+            .background { if look.hidesText { PointerArea { pointer = $0 }.padding(.trailing, Self.removeWidth) } }
+            // Gone without a word from the pointer, so what it was on is forgotten.
+            .onDisappear { (pointer, scrolled) = (nil, 0) }
+            // What moves up under a pointer that rests is not shown until it moves.
+            .onChange(of: look.rows) { pointer = nil }
+            // One row less where something above the tabs takes room, so that it all stays within 300 points.
+            .frame(height: CGFloat(min(look.rows.count, isTight ? 5 : 6)) * Self.rowHeight)
         }
-        if look.state == .paused { words("Paused while a password field is active.") }
-        if !look.rows.isEmpty {
-            HStack(spacing: 8) {
-                Text(verbatim: look.isCopied ? "Copied. Press ⌘V." : "In memory for \(ClipLook.kept(look.minutes)). Cleared when the Mac locks.")
-                    .font(.system(size: 11)).foregroundStyle(SkyColor.quiet).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                Button("Clear", action: clear).buttonStyle(IslandButton(height: 22)).fixedSize()
-            }
+        Text(verbatim: footer).font(.system(size: 11)).foregroundStyle(SkyColor.quiet).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 8) {
+            Button(look.isSkipping ? "Cancel" : "Skip next copy") { skip(!look.isSkipping) }.fixedSize()
+            Spacer(minLength: 0)
+            if !look.rows.isEmpty { Button("Clear", action: clear).fixedSize() }
         }
+        .buttonStyle(IslandButton(height: 22))
     }
 
-    private func row(_ clip: Clip) -> some View {
-        let age = look.now.timeIntervalSince(clip.copied), line = ClipLook.line(clip.text)
-        return Button { pick(clip.id) } label: {
-            HStack(spacing: 8) {
-                Text(verbatim: line).font(.system(size: 12)).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: ClipLook.age(age)).font(.system(size: 11)).monospacedDigit().foregroundStyle(SkyColor.quiet).fixedSize()
+    /// One line for what there is to say, so that nothing more is stacked under the list. Two things fit on it.
+    private var footer: String {
+        let now = [look.state == .paused ? Self.paused : nil, look.isSkipping ? Self.skipping : nil, look.isCopied ? "Copied. Press ⌘V." : nil].compactMap(\.self).prefix(2)
+        return now.isEmpty ? "In memory for \(ClipLook.kept(look.minutes)). Cleared when the Mac locks." : now.joined(separator: " ")
+    }
+
+    private func row(_ clip: Clip, isShown: Bool) -> some View {
+        let age = look.now.timeIntervalSince(clip.copied), line = ClipLook.line(clip.text), hidden = ClipLook.hidden(clip.text)
+        return HStack(spacing: 0) {
+            Button { pick(clip.id) } label: {
+                HStack(spacing: 8) {
+                    Text(verbatim: look.hidesText && !isShown ? hidden : line).font(.system(size: 12)).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: ClipLook.age(age)).font(.system(size: 11)).monospacedDigit().foregroundStyle(SkyColor.quiet).fixedSize()
+                }
+                .frame(height: Self.rowHeight)
+                .contentShape(Rectangle())
             }
-            .frame(height: 24)
-            .contentShape(Rectangle())
+            // VoiceOver says the same also under the pointer, and reads hidden text only when asked.
+            .accessibilityLabel(look.hidesText ? hidden : String(line.prefix(80)))
+            .accessibilityValue(ClipLook.spokenAge(age))
+            .accessibilityHint("Copies it again")
+            .accessibilityActions {
+                if look.hidesText { Button("Show") { AccessibilityNotification.Announcement(line).post() } }
+                Button("Remove") { remove(clip.id) }
+            }
+            Button { remove(clip.id) } label: {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(SkyColor.quiet)
+                    .frame(width: Self.removeWidth, height: Self.rowHeight, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Remove")
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(line.prefix(80)))
-        .accessibilityValue(ClipLook.spokenAge(age))
-        .accessibilityHint("Copies it again")
     }
+}
+
+/// Says how far down the pointer is on it, and nil once it has left. One tracking area, which also works in a panel
+/// that is never key, and it takes no click.
+struct PointerArea: NSViewRepresentable {
+    let moved: (CGFloat?) -> Void
+
+    final class Area: NSView {
+        var moved: (CGFloat?) -> Void = { _ in }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+        override func mouseMoved(with event: NSEvent) { moved(convert(event.locationInWindow, from: nil).y) }
+        override func mouseExited(with _: NSEvent) { moved(nil) }
+    }
+
+    func makeNSView(context _: Context) -> Area { Area() }
+    func updateNSView(_ area: Area, context _: Context) { area.moved = moved }
 }

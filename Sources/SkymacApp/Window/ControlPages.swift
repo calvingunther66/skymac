@@ -113,6 +113,8 @@ struct NotchPage: View {
     var clearClipboard: () -> Void = {}
     @AppStorage(ClipWatcher.keepsKey) private var keeps = false
     @AppStorage(ClipWatcher.minutesKey) private var minutes = 60
+    @AppStorage(ClipWatcher.hidesKey) private var hides = false
+    @AppStorage(IgnoredApps.key) private var ignored = ""
     @State private var state = ClipState.off
     /// `NotchSettings`, watched here, so that the status menu's switch shows too.
     @AppStorage(NotchSettings.shows) private var shows = true
@@ -124,7 +126,8 @@ struct NotchPage: View {
         NotchRows(
             shows: $shows, opensOnClick: $opensOnClick, isSmall: $isSmall, showsBattery: $showsBattery,
             // Through the watcher: switching it on reads once.
-            keeps: Binding(get: { keeps }, set: { keepClipboard($0); look() }), minutes: $minutes, state: state, clear: clearClipboard, target: target
+            keeps: Binding(get: { keeps }, set: { keepClipboard($0); look() }), minutes: $minutes, state: state, clear: clearClipboard, hides: $hides, ignored: IgnoredApps.ids(ignored),
+            addApps: { IgnoredApps.choose { ignored = IgnoredApps.adding($0, to: ignored) } }, removeApp: { ignored = IgnoredApps.removing($0, from: ignored) }, target: target
         )
         .onChange(of: [shows, opensOnClick, isSmall, showsBattery]) { changed() }
         .onAppear { look() }
@@ -143,6 +146,12 @@ struct NotchRows: View {
     var minutes: Binding<Int> = .constant(60)
     var state = ClipState.off
     var clear: () -> Void = {}
+    var hides: Binding<Bool> = .constant(false)
+    /// Bundle ids.
+    var ignored: [String] = []
+    var appName: (String) -> String = IgnoredApps.name
+    var addApps: () -> Void = {}
+    var removeApp: (String) -> Void = { _ in }
     var target: String?
 
     var body: some View {
@@ -184,6 +193,16 @@ struct NotchRows: View {
                     .labelsHidden().fixedSize()
                 }
                 SettingRow("Clear now", help: "Empties the history.", id: "notch.clear") { Button("Clear", action: clear) }
+                SettingToggle("Hide copied text until you point at it", help: "A row shows its age and how long its text is.", id: "notch.hides", isOn: hides)
+                SettingRow(
+                    "Apps to ignore",
+                    help: "Their copies are not kept. skymac goes by the copy’s own mark, else by the app in front, which is a guess. Copies already kept stay: Clear empties what is there.",
+                    id: "notch.ignored"
+                ) { Button("Add…", action: addApps).accessibilityLabel("Add apps to ignore") }
+                ForEach(ignored, id: \.self) { id in
+                    let name = appName(id)
+                    SettingRow(name, id: "notch.ignored." + id) { Button("Remove") { removeApp(id) }.accessibilityLabel("Remove \(name)") }
+                }
             }
         }
     }
