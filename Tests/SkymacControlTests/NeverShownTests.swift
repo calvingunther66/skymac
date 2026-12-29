@@ -319,6 +319,14 @@ import Testing
         #expect(says(.keys(["return"]), [Part(role: "AXComboBox")]) == nil && says(.type("a b", id: nil, replacing: false), [Part(role: "AXComboBox")]) == nil)
         #expect(says(.press(id: "1"), [Part(role: "AXMenuItem", isInHelpMenu: true)]) == Hands.showsIt)
         #expect(says(.press(id: "1"), [Part(role: "AXMenuItem", title: "Minimize")]) == Hands.showsIt)
+        for keys in [["cmd", "p"], ["cmd+P"], ["command", "shift", "p"]] { #expect(says(.keys(keys), field) == Hands.printsIt, "\(keys)") }
+        #expect(says(.keys(["p"]), field) == nil && says(.keys(["ctrl", "p"]), field) == nil)
+        for part in [Part(role: "AXMenuItem", title: "Print…"), Part(role: "AXButton", title: "Print"), Part(role: "AXMenuItem", title: "Page Setup…"),
+            Part(role: "AXMenuItem", identifier: "printDocument:", title: "Drucken"), Part(role: "AXMenuItem", title: "x", shortcut: "P")]
+        {
+            #expect(says(.press(id: "1"), [part]) == Hands.printsIt, "\(part)")
+        }
+        #expect(says(.press(id: "1"), [Part(role: "AXButton", title: "Printers and what they do")]) == nil)
         #expect(says(.press(id: "1"), [Part(role: "AXMenuItem", title: "New")]) == nil && says(.press(id: "1"), [Part(role: "AXButton")]) == nil)
     }
 
@@ -431,6 +439,7 @@ import Testing
             #expect(result == .failed(Hands.needsScreen), "\(result)")
         }
         #expect(await hands.run(.keys(["cmd", "h"]), in: app, for: request) == .failed(Hands.showsIt))
+        #expect(await hands.run(.keys(["cmd", "p"]), in: app, for: request) == .failed(Hands.printsIt))
         #expect(performed.isEmpty)
         // New and Settings are steps like any other.
         for keys in [["cmd", "n"], ["cmd", ","]] {
