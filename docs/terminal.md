@@ -107,11 +107,15 @@ the group; time, output, folder size, file size, memory and number of processes;
 filled: no fork loop was run); a chain of folders too deep to measure; output and time with 3,000 files in the folder; the
 quarantine mark; removal with links and a very deep tree. Consent, refusals and endings are tested with a pretended runner.
 
-On 29 December the installed app ran two commands of a real Claude after one real card, with no second question.
+On 29 December the installed app ran two commands of a real Claude after one real card, with no second question, and **End** ended the access.
 
-Not tried: **End** and **Show Files**, on the Now page or in Activity, by hand in the installed app, Xcode's developer folder in place of the command line
-tools, and these ways out: files by their number (`/.vol`) or through `/System/Volumes/Data`, `searchfs`, cloning a file in,
-POSIX shared memory, UDP and DNS.
+Not tried by hand in the installed app: **End** while a command runs, and **Show Files**, on the Now page or in Activity. Nor
+Xcode's developer folder in place of the command line tools.
+
+On 29 December, by hand with the same profile and a made-up file outside: reaching it by its number (`/.vol`) and through
+`/System/Volumes/Data`, searching the disk for its name (`searchfs`), cloning, linking and moving it in or out, POSIX shared
+memory, UDP to this Mac, looking up a web address, and renaming, marking or changing the rights of the folder itself. All were
+refused. Without the fence, the same steps on the file, the search, shared memory and the network worked.
 
 ## What is not covered
 
