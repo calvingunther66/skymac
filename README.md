@@ -88,7 +88,7 @@ The first launch shows which permissions skymac needs. Only you can grant them. 
 as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` picks another certificate.
 With Bluetooth headphones, skymac listens with the Mac's own microphone and answers through its own speakers, so
 AirPods can stay with the phone.
-The shortcut is ⌥⇧Space, or ⌃⇧Space while DeskDive is installed, since DeskDive uses the first.
+The shortcut is both ⇧ keys pressed together and let go. **Voice and Shortcuts** in skymac's window has others, such as ⌃⌥Space.
 Opening skymac or clicking it in the Dock shows its window. It only listens after the shortcut, **Talk to Claude** in the menu bar or the
 Shortcuts action of that name.
 
