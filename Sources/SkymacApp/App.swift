@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before the journal is read. It holds them also when skymac's tools do not start, so that no key goes too early.
         journal.sessions = SessionFiles.standard(seal: journal.details)
         do {
-            agent = try Agent(journal: journal, models: models, apple: apple, consent: ConsentCard.ask, prove: ConsentCard.prove)
+            agent = try Agent(voice: Voice(natural: .shared), journal: journal, models: models, apple: apple, consent: ConsentCard.ask, prove: ConsentCard.prove)
         } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
         WaysIn.agent = agent
@@ -126,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.agent?.close()
             await self?.agent?.hands.removeCommandFolders()
             models.deleteEverything()
+            NaturalVoice.shared.letGo()
+            VoiceFiles.standard.remove()
             await journal.deleteEverything()
         }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
@@ -139,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window = MainWindow(
             WindowServices(
                 journal: journal, skills: agent?.memory.skills ?? SkillStore(), history: agent?.memory.history ?? History(), settings: settings,
+                voiceFiles: .standard, hearVoice: { [weak self] in self?.agent?.sampleVoice() },
                 island: { [weak self] in self?.island?.island ?? Island() },
                 stop: { [weak self] in if let target = self?.island?.island.target { self?.stop(target) } },
                 watch: { [weak self] in self?.choose(.watch) },

@@ -145,6 +145,8 @@ let package = Package(
         .package(path: "freefall/app"),
         // SQLite, with the encryption that a history may use.
         .package(url: "https://github.com/skiptools/swift-sqlcipher.git", exact: "1.7.0"),
+        // The natural voice. Only its speech synthesis: the text normalizer and the speaker diarization are left out.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8", traits: ["TTS"]),
         // Dates in plain words, for the timeline's search.
         .package(url: "https://github.com/batmac/SwiftyChrono.git", revision: "e1bf3bde0f09112909157360b6bf39302f10ae5f"),
     ],
@@ -185,6 +187,7 @@ let package = Package(
             dependencies: [
                 "SkymacCore", "SkymacControl", "SkymacMemory", "SkymacSenses", "SkymacMCP", "SkymacModel", "SkymacSpawn", "Recorder",
                 "SkymacLook", "RecorderShared",
+                .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             linkerSettings: nativeLibrariesInApp),
         // Makes the display that nobody sees, and keeps it while it runs.

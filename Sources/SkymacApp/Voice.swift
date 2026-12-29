@@ -15,15 +15,41 @@ protocol Speaker: AnyObject {
     @discardableResult func say(_ text: String) -> UUID?
     func chime()
     func quiet()
+    /// Speech may come soon.
+    func prepare()
+    /// Says it even after a request without speech.
+    func sample(_ text: String)
 }
 
-/// Reads answers aloud.
+/// Says one text in a voice of its own. A test plays one.
+@MainActor
+protocol Talker: AnyObject {
+    /// `done` comes once, unless `quiet()` comes first.
+    func say(_ text: String, began: @escaping @MainActor (Double) -> Void, done: @escaping @MainActor (Voice.Speech) -> Void)
+    func quiet()
+}
+
+/// Plays 24 kHz samples. A test plays one that makes no sound.
+@MainActor
+protocol SoundOut: AnyObject {
+    /// False if it did not start. `done` says whether all of it was played.
+    func play(_ samples: [Float], done: @escaping @MainActor (Bool) -> Void) -> Bool
+    func stop()
+}
+
+extension Speaker {
+    func prepare() {}
+    func sample(_ text: String) { say(text) }
+}
+
+/// Reads answers aloud, in the natural voice if it is there and else in macOS's own.
 ///
 /// It plays through a device it names, and never through Bluetooth headphones: a sound from
 /// the Mac makes AirPods leave the phone they are playing from.
 @MainActor
 final class Voice: Speaker {
     enum Speech: Equatable {
+        /// Sent again when more is known about how long it takes.
         case began(seconds: Double)
         /// To its last word.
         case spoken
@@ -31,11 +57,6 @@ final class Voice: Speaker {
         case ended
     }
 
-    private var speaker: AVSpeechSynthesizer?
-    private var player: AVAudioPlayer?
-    /// The player does not hold on to it.
-    private var watch: EndOfSound?
-    private var saying: UUID?
     /// Every `say` that returned an id reports one end, however it ends.
     var onSpeech: (UUID, Speech) -> Void = { _, _ in }
     private var sound: NSSound?
@@ -43,38 +64,112 @@ final class Voice: Speaker {
     var isMuted = false
     var isAudible: Bool { OutputDevice.isAudible() }
 
+    private let natural: NaturalVoice?
+    private let old: any Talker
+    private let out: any SoundOut
+    private var saying: UUID?
+    /// The natural voice at work: what says it, the piece being made next, and who waits for the one being played.
+    private var work: Task<Void, Never>?
+    private var ahead: Task<[Float]?, Never>?
+    private var playing: CheckedContinuation<Heard, Never>?
+    private var plays = 0
+
+    private enum Heard { case all, cut, never }
+
+    /// Without `natural`, only macOS's own voice speaks.
+    init(natural: NaturalVoice? = nil, old: any Talker = SystemTalker(), out: any SoundOut = PlayerOut()) {
+        (self.natural, self.old, self.out) = (natural, old, out)
+    }
+
     /// Nil if there is nothing to say.
     @discardableResult func say(_ text: String) -> UUID? {
+        say(text, wait: natural?.times.ready ?? .zero)
+    }
+
+    /// For Settings: the chosen voice, even if its load takes a while.
+    func sample(_ text: String) {
+        let wasMuted = isMuted
+        isMuted = false
+        say(text, wait: .seconds(30))
+        isMuted = wasMuted
+    }
+
+    func prepare() { natural?.prepare() }
+
+    @discardableResult private func say(_ text: String, wait: Duration) -> UUID? {
         // Marks that Claude was asked to leave out sound odd when read.
         let plain = text.replacing(/[*_`#]+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !plain.isEmpty, !isMuted else { return nil }
         quiet()
         let id = UUID()
         saying = id
-        let speaker = AVSpeechSynthesizer()
-        self.speaker = speaker
-        Task {
-            defer { Self.letGo(speaker) }
-            guard let (file, isComplete) = await Self.record(plain, with: speaker) else { return finish(id) }
-            defer { try? FileManager.default.removeItem(at: file) }
-            // Something newer may have been said, or silence asked for, in the meantime.
-            guard self.speaker === speaker, let player = try? AVAudioPlayer(contentsOf: file) else { return finish(id) }
-            player.currentDevice = OutputDevice.best()
-            let watch = EndOfSound { [weak self] isWhole in Task { @MainActor in self?.finish(id, isWhole && isComplete ? .spoken : .ended) } }
-            player.delegate = watch
-            (self.player, self.watch) = (player, watch)
-            if player.play() { onSpeech(id, .began(seconds: player.duration)) } else { finish(id) }
+        let pieces = SpokenText.pieces(SpokenText.plain(text))
+        if let natural, let voice = natural.chosen, !pieces.isEmpty {
+            natural.hold()
+            work = Task {
+                defer { natural.release() }
+                await speak(pieces, plain, id, natural, voice, wait)
+            }
+        } else {
+            sayOld(plain, id)
         }
         return id
     }
 
-    /// The end of the system's voice waits for its audio service. If that does not answer, no window and no Stop may wait too, so
-    /// the last one to hold it is a thread of its own.
-    private static func letGo(_ speaker: AVSpeechSynthesizer) {
-        nonisolated(unsafe) var last: AVSpeechSynthesizer? = speaker
-        Thread.detachNewThread {
-            Thread.sleep(forTimeInterval: 1)
-            last = nil
+    /// Piece by piece, each made while the one before it plays. A piece is only played once all of it is made, so that
+    /// macOS's voice can take over from there with nothing left out and nothing twice.
+    private func speak(_ pieces: [String], _ plain: String, _ id: UUID, _ natural: NaturalVoice, _ voice: String, _ wait: Duration) async {
+        // Silenced, or something newer, before it began.
+        guard saying == id, !Task.isCancelled else { return }
+        func make(_ index: Int) -> Task<[Float]?, Never> {
+            let (wait, within) = index == 0 ? (wait, natural.times.first) : (natural.times.stall, natural.times.longest)
+            return Task { await natural.speech(pieces[index], voice: voice, wait: wait, within: within) }
+        }
+        ahead = make(0)
+        for index in pieces.indices {
+            let samples = await ahead?.value
+            guard saying == id, !Task.isCancelled else { return }
+            let next = index + 1
+            if next < pieces.count { ahead = make(next) }
+            var heard = Heard.never
+            if let samples {
+                let rest = pieces.dropFirst(next).reduce(0) { $0 + SpokenText.seconds($1) }
+                heard = await play(samples, seconds: Double(samples.count) / 24_000 + rest, id)
+                guard saying == id, !Task.isCancelled else { return }
+            }
+            switch heard {
+            case .all: continue
+            case .cut: return finish(id)
+            case .never:
+                ahead?.cancel()
+                return sayOld(index == 0 ? plain : pieces.dropFirst(index).joined(separator: " "), id)
+            }
+        }
+        finish(id, .spoken)
+    }
+
+    /// `seconds`: of this piece and about those after it.
+    private func play(_ samples: [Float], seconds: Double, _ id: UUID) async -> Heard {
+        plays += 1
+        let number = plays
+        return await withCheckedContinuation { done in
+            playing = done
+            let began = out.play(samples) { [weak self] isWhole in self?.played(number, isWhole ? .all : .cut) }
+            if began { onSpeech(id, .began(seconds: seconds)) } else { played(number, .never) }
+        }
+    }
+
+    private func played(_ number: Int, _ heard: Heard) {
+        guard number == plays else { return }
+        playing?.resume(returning: heard)
+        playing = nil
+    }
+
+    private func sayOld(_ text: String, _ id: UUID) {
+        old.say(text) { [weak self] seconds in
+            if self?.saying == id { self?.onSpeech(id, .began(seconds: seconds)) }
+        } done: { [weak self] end in
+            self?.finish(id, end)
         }
     }
 
@@ -94,12 +189,13 @@ final class Voice: Speaker {
     }
 
     func quiet() {
-        speaker?.stopSpeaking(at: .immediate)
-        speaker.map(Self.letGo)
-        speaker = nil
-        player?.stop()
-        (player, watch) = (nil, nil)
+        work?.cancel()
+        ahead?.cancel()
+        (work, ahead) = (nil, nil)
+        old.quiet()
+        out.stop()
         // A player that is stopped does not say so.
+        played(plays, .cut)
         if let saying { finish(saying) }
     }
 
@@ -135,13 +231,6 @@ private final class EndOfSpeech: NSObject, AVSpeechSynthesizerDelegate {
     init(_ done: @escaping @Sendable (Bool) -> Void) { self.done = done }
     func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) { done(true) }
     func speechSynthesizer(_: AVSpeechSynthesizer, didCancel _: AVSpeechUtterance) { done(false) }
-}
-
-private final class EndOfSound: NSObject, AVAudioPlayerDelegate {
-    private let done: @Sendable (Bool) -> Void
-    init(_ done: @escaping @Sendable (Bool) -> Void) { self.done = done }
-    func audioPlayerDidFinishPlaying(_: AVAudioPlayer, successfully isWhole: Bool) { done(isWhole) }
-    func audioPlayerDecodeErrorDidOccur(_: AVAudioPlayer, error _: (any Error)?) { done(false) }
 }
 
 private final class Recording: @unchecked Sendable {

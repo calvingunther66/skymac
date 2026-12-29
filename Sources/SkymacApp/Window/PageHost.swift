@@ -9,6 +9,9 @@ struct WindowServices {
     var skills = SkillStore()
     var history = History()
     var settings: VoiceSettings?
+    /// The natural voice's download, and the button to hear the chosen voice.
+    var voiceFiles: VoiceFiles?
+    var hearVoice: () -> Void = {}
     var island: () -> Island = { Island() }
     var stop: () -> Void = {}
     var watch: () -> Void = {}
@@ -104,7 +107,7 @@ struct PageHost: View {
         case .history: HistoryHost(model: model, history: services.history)
         case .health: RecorderScreen(content: .health)
         case .voice:
-            if let settings = services.settings { VoicePage(settings: settings, target: model.target, islandChanged: services.islandChanged) }
+            if let settings = services.settings { VoicePage(settings: settings, voiceFiles: services.voiceFiles, hear: services.hearVoice, target: model.target, islandChanged: services.islandChanged) }
         case .claude: ClaudeHost(services: services, target: model.target)
         case .models:
             if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }

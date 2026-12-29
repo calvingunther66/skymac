@@ -63,6 +63,21 @@ import Testing
         #expect(stage.voice.said.count == count)
     }
 
+    @Test func hearItSaysNothingIntoAMicrophone() async throws {
+        let stage = try Stage()
+        stage.isTalking = true
+        stage.agent.sampleVoice()
+        #expect(stage.voice.said.isEmpty)
+        stage.isTalking = false
+        let reply = try await listening(stage, try await stage.ask("one"))
+        stage.agent.sampleVoice()
+        #expect(stage.voice.said == ["Which Ana, Berg or Costa?"])
+        stage.ears.hear(.utterance("Berg."))
+        _ = await reply.value
+        stage.agent.sampleVoice()
+        #expect(stage.voice.said.count == 2)
+    }
+
     @Test func sayEndsWithItsRequest() async throws {
         let stage = try Stage()
         let id = try await stage.ask("one")

@@ -314,7 +314,10 @@ final class Agent {
     }
 
     /// They turned to skymac, and will soon ask for something.
-    func listenUp() { quick.apps.refresh() }
+    func listenUp() {
+        quick.apps.refresh()
+        voice.prepare()
+    }
 
     /// The person's own new request also lifts a Stop. One that is still running is replaced.
     /// `front`: the app that was in front when they began to speak or type. `origin`: for the journal, if `typed` does not say it.
@@ -340,6 +343,7 @@ final class Agent {
         notes.began(request, id: id, origin: origin, rule: rule, model: model)
         begin(request, id, on: rule == nil ? brain.place : QuickWork.place)
         voice.isMuted = !speaking
+        if speaking { voice.prepare() }
         if rule.flatMap({ QuickRules.answer($0) }) == nil { voice.chime() }
         work = Task {
             if let rule, hands.request == id {
@@ -486,6 +490,12 @@ final class Agent {
 
     /// For when the person starts to talk.
     func quiet() { voice.quiet() }
+
+    /// Settings' button: how the chosen voice sounds. Not while a microphone is or may soon be open, which would hear it.
+    func sampleVoice() {
+        guard !conversation.isOpen, conversation.panel?.isTaken() != true else { return }
+        voice.sample("Hello. This is how I sound when I answer you.")
+    }
 
     func close() {
         talkOver?.cancel()

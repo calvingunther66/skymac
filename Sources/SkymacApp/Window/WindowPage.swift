@@ -64,7 +64,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .now, .skills, .history, .health: ""
         case .activity: "keep activity for show details without unlocking touch id unlock clear activity"
         case .voice:
-            "keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
+            "natural voice speak read aloud hear download remove pocket tts keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
         case .claude:
             "claude code model installed let claude look in the history what it may use tools let claude look in the history let it ask for more extra access consent let claude code and the command line use skymac other programs outside terminal mcp copy"
         case .models: "apple's model apple intelligence offline without internet this mac your own model add python connect compare choose plan agree remove key claude"
@@ -98,6 +98,7 @@ enum SettingsSearch {
     /// The rows of the control side's pages, with other words for them.
     static let control: [(hit: Hit, words: String)] = [
         (Hit(page: .voice, id: "voice.shortcut", label: "Keyboard shortcut"), "hot key microphone talk"),
+        (Hit(page: .voice, id: "voice.voice", label: "Voice"), "natural speak read aloud hear download remove pocket tts"),
         (Hit(page: .voice, id: "voice.sendsOnPause", label: "Send when I pause"), ""),
         (Hit(page: .voice, id: "voice.island", label: "Show what skymac is doing"), "island"),
         (Hit(page: .voice, id: "voice.openAtLogin", label: "Open at login"), "launch at login startup start automatically"),

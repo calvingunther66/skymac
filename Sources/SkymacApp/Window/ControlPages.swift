@@ -7,17 +7,28 @@ import SwiftUI
 
 struct VoicePage: View {
     @Bindable var settings: VoiceSettings
+    var voiceFiles: VoiceFiles?
+    var hear: () -> Void = {}
     var target: String?
     var islandChanged: () -> Void = {}
     @AppStorage("sendsOnPause") private var sendsOnPause = true
     /// `IslandPanel.isWanted`, watched here, so that the status menu's switch shows too.
     @AppStorage("showsIsland") private var showsIsland = true
+    @AppStorage(NaturalVoice.key) private var voice = NaturalVoice.standard
 
     var body: some View {
         VoiceRows(
-            shortcut: $settings.hotKey, sendsOnPause: $sendsOnPause, showsIsland: $showsIsland, opensAtLogin: $settings.opensAtLogin, target: target
+            shortcut: $settings.hotKey, sendsOnPause: $sendsOnPause, showsIsland: $showsIsland, opensAtLogin: $settings.opensAtLogin, target: target,
+            voice: $voice, files: voiceFiles?.state ?? .missing, size: voiceFiles?.total ?? VoiceFiles.manifest.reduce(0) { $0 + $1.size },
+            hear: hear, download: { voiceFiles?.download() }, cancel: { voiceFiles?.cancel() }, remove: {
+                NaturalVoice.shared.letGo()
+                voiceFiles?.remove()
+            }
         )
-        .onAppear { settings.readOpensAtLogin() }
+        .onAppear {
+            settings.readOpensAtLogin()
+            voiceFiles?.refresh()
+        }
         .onChange(of: showsIsland) { islandChanged() }
         // The recorder's reminder to start at login reads this.
         .onChange(of: settings.opensAtLogin) { UserDefaults.standard.set(settings.opensAtLogin, forKey: "launchAtLogin") }
@@ -31,6 +42,14 @@ struct VoiceRows: View {
     @Binding var showsIsland: Bool
     @Binding var opensAtLogin: Bool
     var target: String?
+    var voice: Binding<String> = .constant(NaturalVoice.standard)
+    var files = VoiceFiles.State.missing
+    /// Bytes of all the files.
+    var size = VoiceFiles.manifest.reduce(0) { $0 + $1.size }
+    var hear: () -> Void = {}
+    var download: () -> Void = {}
+    var cancel: () -> Void = {}
+    var remove: () -> Void = {}
 
     var body: some View {
         SettingsScroll("Voice and Shortcuts", target: target) {
@@ -43,12 +62,45 @@ struct VoiceRows: View {
                 }
                 SettingToggle("Send when I pause", id: "voice.sendsOnPause", isOn: $sendsOnPause)
             }
+            PageSection(title: "How it sounds") { voiceRows }
             PageSection(title: "While it works") {
                 SettingToggle("Show what skymac is doing", id: "voice.island", isOn: $showsIsland)
             }
             PageSection(title: "Startup") {
                 SettingToggle("Open at login", id: "voice.openAtLogin", isOn: $opensAtLogin)
             }
+        }
+    }
+}
+
+extension VoiceRows {
+    @ViewBuilder var voiceRows: some View {
+        SettingRow("Voice", help: "Reads the answers aloud.", id: "voice.voice") {
+            Picker("Voice", selection: voice) {
+                ForEach(NaturalVoice.voices, id: \.self) { Text(NaturalVoice.title($0)).tag($0) }
+                Divider()
+                Text("macOS’s own voice").tag(NaturalVoice.system)
+            }
+            .labelsHidden().fixedSize()
+        }
+        SettingRow("Try the voice", help: "Says a sentence in the chosen one.") { Button("Hear It", action: hear) }
+        SettingNote("The voices with names are made on this Mac by Kyutai’s Pocket TTS. They need a download, once, from Hugging Face (\(VoiceFiles.source)), \(VoiceFiles.megabytes(size)). Without it, macOS’s own voice speaks.")
+        switch files {
+        case .missing:
+            SettingRow("Natural voices", help: "Not downloaded.") { Button("Download \(VoiceFiles.megabytes(size))", action: download) }
+        case .downloading(let done):
+            SettingRow("Natural voices", help: "\(VoiceFiles.megabytes(done)) of \(VoiceFiles.megabytes(size))") {
+                HStack {
+                    ProgressView(value: Double(done), total: Double(max(size, 1))).frame(width: 140)
+                        .accessibilityLabel("Downloading the natural voices")
+                    Button("Cancel", action: cancel)
+                }
+            }
+        case .ready:
+            SettingRow("Natural voices", help: "Downloaded.") { Button("Remove Voice", action: remove) }
+        case .failed(let why):
+            SettingRow("Natural voices", help: "Not downloaded.") { Button("Try Again", action: download) }
+            SettingNote(why)
         }
     }
 }
