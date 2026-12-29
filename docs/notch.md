@@ -27,7 +27,8 @@ the remedy.
 
 ## What stays out of the screen history
 
-`sharingType = .none` alone does not keep a window out of skymac's own recording. So a window that shows words (the pill,
+The recorder's own notes say that `sharingType = .none` alone does not always keep a window out of its pictures (on 29 December it
+did for the old pill, in three pictures). So that nothing hangs on it, a window that shows words (the pill,
 the open notch, with its clipboard rows, and the voice panel) is registered, and every picture is painted over there, at any
 level. The paint covers where the window was just before and just after the picture, and the largest frame that held words, until 0.5 s after it
 shrank or went. The voice panel's window has 24 points of clear room around the panel for the glass's shadow, and that margin
@@ -77,14 +78,17 @@ While macOS says ask or no, nothing is read and no timer runs. While it is on, o
 
 ## What was tried
 
-Tried with made-up windows and pictures in the tests: the painting, the sizes and the states. Nothing below was tried on the screen.
+Tried with made-up windows and pictures in the tests: the painting, the sizes and the states. On the screen, on 29 December 2026 with
+macOS 27.4, only what says so below.
 
-1. A sentinel string in the open notch, recorded, then searched for in the history: not tried yet.
+1. A sentinel string in the open notch, recorded, then searched for in the history: passed. Three random words in the request, twice, with
+   the notch open: 4 pictures, all read, none with a word. An ordinary window with such words in the same place was read in the one
+   picture taken of it, so the check can fail.
 2. The same with an excluded app open: not tried yet.
 3. The voice panel's words searched for in the history: not tried yet.
-4. The notch sits in the menu bar band, above status items: not tried yet.
+4. The notch sits in the menu bar band: yes, 192 x 30 at the top middle. Above status items: not tried yet.
 5. Menus open above it: not tried yet.
-6. The pointer pushed to the very top stays on it: not tried yet.
+6. The pointer pushed to the very top stays on it: yes, open for 18 s until the pointer was moved.
 7. It is gone in full screen and Split View, and back after: not tried yet.
 8. It stays put in Mission Control: not tried yet.
 9. An auto-hidden menu bar makes it a lip: not tried yet.
