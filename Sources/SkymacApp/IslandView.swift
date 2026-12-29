@@ -10,6 +10,7 @@ struct IslandView: View {
     var finish: () -> Void = {}
     var bring: () -> Void = {}
     var endAccess: () -> Void = {}
+    var showFiles: () -> Void = {}
     var endTask: (String) -> Void = { _ in }
 
     @Environment(\.colorSchemeContrast) private var contrast
@@ -60,10 +61,10 @@ struct IslandView: View {
     private var sentence: String? { island.shape == .peek ? island.says : nil }
 
     /// While an app is worked in out of sight, or more than usual is open, the pill says so in place of its one word.
-    private var away: String? { island.shape == .pill && island.mood != .listening ? island.besideLine ?? island.awayLine ?? island.accessLine : nil }
+    private var away: String? { island.shape == .pill && island.mood != .listening ? island.besideLine ?? island.awayLine ?? island.commandLine ?? island.accessLine : nil }
 
     /// The pill speaks of the extra access, so it can end it too.
-    private var endsAccess: Bool { away != nil && away == island.accessLine }
+    private var endsAccess: Bool { island.access != nil && away != nil && (away == island.accessLine || away == island.commandLine) }
 
     private var hint: String {
         if island.canFinish { return "Shows Finish and Discard" }
@@ -79,7 +80,7 @@ struct IslandView: View {
             cursor
             // The sentence says it.
             if sentence == nil, away == nil { word }
-            if let away = endsAccess ? island.accessBrief : away { Text(verbatim: away).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).layoutPriority(1) }
+            if let away = endsAccess && away == island.accessLine ? island.accessBrief : away { Text(verbatim: away).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).layoutPriority(1) }
             if island.shape == .peek {
                 Text(verbatim: (island.mood == .failed ? island.line : sentence ?? island.subject) ?? "")
                     .font(.system(size: 12)).foregroundStyle(quiet).lineLimit(1).truncationMode(.tail)
@@ -127,6 +128,7 @@ struct IslandView: View {
                     Text(verbatim: line).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
+                    if island.access?.showsFiles == true { RealClickButton(title: "Show Files", action: showFiles).frame(width: 90, height: 28) }
                     Button("End", action: endAccess).accessibilityLabel("End extra access").fixedSize()
                 }
                 .buttonStyle(IslandButton())

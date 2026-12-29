@@ -301,7 +301,7 @@ extension SettingsView {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { deleteAllData() }
         } message: {
-            Text("This deletes for good all your recordings, your activity, the conversations skymac stored, earlier ones too, and your own models with what comparing found, and then quits skymac. Settings, skills you taught, skymac’s action log, the keys in your keychain and Rewind’s data stay.")
+            Text("This deletes for good all your recordings, your activity, the conversations skymac stored, earlier ones too, your own models with what comparing found and the downloaded voice, and then quits skymac. Settings, skills you taught, skymac’s action log, the keys in your keychain and Rewind’s data stay.")
         }
     }
 

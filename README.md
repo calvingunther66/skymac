@@ -31,6 +31,7 @@ The recorder is in [`Recorder/`](Recorder/README.md). It began as a fork of [Ret
 - [docs/merge-plan.md](docs/merge-plan.md): the design, what comes from where, and the build order
 - [docs/outside.md](docs/outside.md): using skymac from Claude Code or the command line
 - [docs/consent.md](docs/consent.md): extra access for a session: the card, what it can open and what nothing can
+- [docs/terminal.md](docs/terminal.md): commands in an empty folder without the internet: the fence and its limits
 - [docs/hidden-display.md](docs/hidden-display.md): working in an app out of sight: what it does, its limits, what was tried
 - [docs/models.md](docs/models.md): Claude, Apple's model, on-device Gemma on the Mac or iPhone (not built), and room for your own model
 
@@ -88,6 +89,7 @@ The first launch shows which permissions skymac needs. Only you can grant them. 
 as long as the certificate and bundle id stay the same; `SKYMAC_SIGN_IDENTITY` picks another certificate.
 With Bluetooth headphones, skymac listens with the Mac's own microphone and answers through its own speakers, so
 AirPods can stay with the phone.
+skymac speaks with macOS's own voice until you download the natural one under **Voice and Shortcuts**: [docs/voice.md](docs/voice.md).
 The shortcut is both ⇧ keys pressed together and let go. **Voice and Shortcuts** in skymac's window has others, such as ⌃⌥Space.
 Opening skymac or clicking it in the Dock shows its window. It only listens after the shortcut, **Talk to Claude** in the menu bar or the
 Shortcuts action of that name.

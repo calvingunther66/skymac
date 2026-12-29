@@ -9,6 +9,9 @@ struct WindowServices {
     var skills = SkillStore()
     var history = History()
     var settings: VoiceSettings?
+    /// The natural voice's download, and the button to hear the chosen voice.
+    var voiceFiles: VoiceFiles?
+    var hearVoice: () -> Void = {}
     var island: () -> Island = { Island() }
     var stop: () -> Void = {}
     var watch: () -> Void = {}
@@ -39,6 +42,8 @@ struct WindowServices {
     var stopWorkingOutOfSight: () -> Void = {}
     /// The person's End of extra access, and their switch for asking for more.
     var endAccess: () -> Void = {}
+    /// The person's Show Files, for the folder of the commands.
+    var showFiles: () -> Void = {}
     var asksForMore: () -> Bool = { true }
     var setAsksForMore: (Bool) -> Void = { _ in }
     /// The person's End and "Bring it here" for one task beside.
@@ -102,7 +107,7 @@ struct PageHost: View {
         case .history: HistoryHost(model: model, history: services.history)
         case .health: RecorderScreen(content: .health)
         case .voice:
-            if let settings = services.settings { VoicePage(settings: settings, target: model.target, islandChanged: services.islandChanged) }
+            if let settings = services.settings { VoicePage(settings: settings, voiceFiles: services.voiceFiles, hear: services.hearVoice, target: model.target, islandChanged: services.islandChanged) }
         case .claude: ClaudeHost(services: services, target: model.target)
         case .models:
             if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }
@@ -147,6 +152,7 @@ private struct NowHost: View {
                 services.endAccess()
                 state = NowState(services.island())
             },
+            showFiles: services.showFiles,
             endTask: {
                 services.endTask($0)
                 state = NowState(services.island())

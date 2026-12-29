@@ -148,6 +148,8 @@ final class Agent {
             await ask()
         }
         mayAskForMore = defaults.object(forKey: Self.asksKey) as? Bool ?? true
+        hands.shellFolder = folder.appending(path: "Shell")
+        hands.onCommand = { [notes] request, command, run in notes.command(request, command, run) }
         hands.onWithdraw = dismiss
         hands.isAskingElse = { [questions] in questions.open > 0 }
         hands.hidden.isAllowed = { defaults.bool(forKey: HiddenDisplay.key) }
@@ -179,8 +181,9 @@ final class Agent {
         hands.onConsent = { [weak self] event in
             guard let self else { return }
             notes.consent(event)
-            onIsland(.access(Island.Access(hands.openGrants)))
+            showAccess()
         }
+        hands.onCommandRunning = { [weak self] in self?.showAccess() }
         // At once, since skymac does not always get to quit in order.
         hands.onHold = { defaults.set($0, forKey: Self.outsideHeldKey) }
         hands.onStop = { [weak self] in
@@ -231,6 +234,11 @@ final class Agent {
 
     /// Nobody answers, which is no.
     static func noCard(_: Consent.Request) async -> Set<Int> { [] }
+
+    /// What is open beyond the gate, for the island and the Now page.
+    private func showAccess() {
+        onIsland(.access(Island.Access(hands.openGrants, commands: hands.commandCount, isRunningOne: hands.isCommandRunning)))
+    }
 
     /// The person turned their switch. Off ends what was allowed.
     func setMayAskForMore(_ on: Bool) {
@@ -306,7 +314,10 @@ final class Agent {
     }
 
     /// They turned to skymac, and will soon ask for something.
-    func listenUp() { quick.apps.refresh() }
+    func listenUp() {
+        quick.apps.refresh()
+        voice.prepare()
+    }
 
     /// The person's own new request also lifts a Stop. One that is still running is replaced.
     /// `front`: the app that was in front when they began to speak or type. `origin`: for the journal, if `typed` does not say it.
@@ -332,6 +343,7 @@ final class Agent {
         notes.began(request, id: id, origin: origin, rule: rule, model: model)
         begin(request, id, on: rule == nil ? brain.place : QuickWork.place)
         voice.isMuted = !speaking
+        if speaking { voice.prepare() }
         if rule.flatMap({ QuickRules.answer($0) }) == nil { voice.chime() }
         work = Task {
             if let rule, hands.request == id {
@@ -479,10 +491,17 @@ final class Agent {
     /// For when the person starts to talk.
     func quiet() { voice.quiet() }
 
+    /// Settings' button: how the chosen voice sounds. Not while a microphone is or may soon be open, which would hear it.
+    func sampleVoice() {
+        guard !conversation.isOpen, conversation.panel?.isTaken() != true else { return }
+        voice.sample("Hello. This is how I sound when I answer you.")
+    }
+
     func close() {
         talkOver?.cancel()
         keeping?.cancel()
         hands.endConsent(.quit)
+        hands.endCommandsNow()
         for task in side.running { task.ending = .quit }
         hands.endTasks(why: "skymac quit")
         halt(.quit)

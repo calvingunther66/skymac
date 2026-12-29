@@ -126,7 +126,8 @@ elsewhere. In any other app, a field in a window behind that does not take the c
 on the same terms.
 
 A terminal that you cannot see, on the hidden display, is not possible with Terminal: it is running already, and the hidden
-display takes a whole app. A shell of skymac's own could be one later.
+display takes a whole app. skymac can instead [run commands of its own](terminal.md) in an empty folder, fenced in by
+macOS. That is one more kind of item on the card, and nothing above about terminal windows changes with it.
 
 In System Settings, `settings` covers changes in the panes that skymac knows by name, and without it each change asks. In
 Privacy & Security, and in other panes (also Bluetooth and Focus, which are names in both places), only exact steps are

@@ -28,8 +28,10 @@ extension Hands {
 
     private func asking(_ why: String, _ wishes: [Consent.Wish], for request: String?) async throws(HandsError) -> StepResult {
         try check(request)
-        // What is allowed belongs to the foreground request alone.
-        guard request == self.request, let session, mayAskConsent(isOutside) else { return .failed("asking for more is not offered here. Do not try another way.") }
+        // What is allowed belongs to the foreground request alone, and commands to the person's own.
+        guard request == self.request, let session, mayAskConsent(isOutside), !(isOutside && wishes.contains { $0.kind == .shell }) else {
+            return .failed("asking for more is not offered here. Do not try another way.")
+        }
         let why = why.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !why.isEmpty, why.count <= 200, Self.shows(why) else { return .failed("why must be one short sentence.") }
         guard (1...Consent.mostItems).contains(wishes.count) else { return .failed("ask for 1 to \(Consent.mostItems) items.") }
@@ -90,6 +92,13 @@ extension Hands {
         let theirs = "skymac's and Claude's own windows, macOS's permission and password prompts, the login window and password fields are for the person. Nothing can allow them"
         let text = wish.kind == .type ? wish.text : wish.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let dialog = wish.dialog.flatMap { $0.isEmpty ? nil : $0 }
+        if wish.kind == .shell {
+            if !wish.app.isEmpty, let app = installed(wish.app), Gate.neverOpened(AppContext(name: app.name, bundleID: app.bundleID)) != nil { return no(theirs) }
+            guard wish.app.isEmpty, wish.text.isEmpty, wish.may.isEmpty, wish.times == 1, dialog == nil, (wish.window ?? "").isEmpty else {
+                return no("shell takes no app, no text, no may, no times, no dialog and no window")
+            }
+            return .success(Consent.Item(kind: .shell, app: nil))
+        }
         guard Self.shows(text), Self.shows(dialog ?? ""), text.count <= (wish.kind == .type ? 500 : 200), (dialog?.count ?? 0) <= 2000 else {
             return no("a text of an item is too long or holds characters that do not show")
         }
@@ -99,6 +108,7 @@ extension Hands {
         let never = Gate.Risk.allCases.filter(wish.may.intersection(Gate.Risk.never).contains)
         if !never.isEmpty { return no("may cannot hold \(never.map(\.rawValue).joined(separator: ", ")): those are asked about each time, or are exact steps") }
         if wish.kind == .open {
+            if opensCommandFiles(text) { return no(Self.commandFiles) }
             if ["skymac:", "claude:", "claude-cli:"].contains(where: text.lowercased().hasPrefix) { return no(theirs) }
             let app = opened(text)
             if let app, Gate.neverOpened(AppContext(name: app.name, bundleID: app.bundleID)) != nil { return no(theirs) }
@@ -121,7 +131,7 @@ extension Hands {
                 return no("in a terminal, ask for each line as an item of its own")
             }
         case .keys: if let why = Gate.refusedKeys(text.split(separator: "+").map(String.init)) { return no(why) }
-        case .press, .open: break
+        case .press, .open, .shell: break
         }
         return .success(Consent.Item(kind: wish.kind, app: app, text: text, dialog: dialog, window: window, times: wish.times))
     }
@@ -296,8 +306,14 @@ extension Hands {
         ended(gone, why)
     }
 
+    /// The access to commands of one grant ends, and the rest of what was ticked with it stays.
+    func endCommands(of grant: UUID) {
+        ended(consent.drop(.shell, of: grant).map { [$0] } ?? [], .fence)
+    }
+
     private func ended(_ gone: [Consent.Grant], _ why: Consent.Ending) {
         let open = gone.filter { !$0.items.isEmpty }
+        endShell(open)
         consentChanged()
         guard !open.isEmpty else { return }
         note("ended", open.flatMap(\.items), why.rawValue)

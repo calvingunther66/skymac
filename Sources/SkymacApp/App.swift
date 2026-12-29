@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before the journal is read. It holds them also when skymac's tools do not start, so that no key goes too early.
         journal.sessions = SessionFiles.standard(seal: journal.details)
         do {
-            agent = try Agent(journal: journal, models: models, apple: apple, consent: ConsentCard.ask, prove: ConsentCard.prove)
+            agent = try Agent(voice: Voice(natural: .shared), journal: journal, models: models, apple: apple, consent: ConsentCard.ask, prove: ConsentCard.prove)
         } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
         WaysIn.agent = agent
@@ -124,7 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Also their yes for after a restart.
             self?.agent?.setLetsOutside(false)
             self?.agent?.close()
+            await self?.agent?.hands.removeCommandFolders()
             models.deleteEverything()
+            NaturalVoice.shared.letGo()
+            VoiceFiles.standard.remove()
             await journal.deleteEverything()
         }
         settings = VoiceSettings { [weak self] in self?.hotKey() }
@@ -132,11 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandPanel(
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
             stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() },
-            endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) })
+            endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) },
+            showFiles: { [weak self] in self?.showCommandFiles() })
         island?.send(.on(IslandPanel.isWanted))
         window = MainWindow(
             WindowServices(
                 journal: journal, skills: agent?.memory.skills ?? SkillStore(), history: agent?.memory.history ?? History(), settings: settings,
+                voiceFiles: .standard, hearVoice: { [weak self] in self?.agent?.sampleVoice() },
                 island: { [weak self] in self?.island?.island ?? Island() },
                 stop: { [weak self] in if let target = self?.island?.island.target { self?.stop(target) } },
                 watch: { [weak self] in self?.choose(.watch) },
@@ -154,14 +159,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 bringHere: { [weak self] in self?.agent?.bringHere() },
                 stopWorkingOutOfSight: { [weak self] in self?.agent?.stopWorkingOutOfSight() },
                 endAccess: { [weak self] in self?.agent?.hands.endConsent() },
+                showFiles: { [weak self] in self?.showCommandFiles() },
                 asksForMore: { [weak self] in self?.agent?.mayAskForMore ?? true },
                 setAsksForMore: { [weak self] in self?.agent?.setMayAskForMore($0) },
                 endTask: { [weak self] in self?.agent?.endTask($0) }, bringTaskHere: { [weak self] in self?.agent?.bringTaskHere($0) }))
         if let wanted { window?.open(wanted) }
+        // What a crash left running.
+        Task { [weak self] in await self?.agent?.hands.cleanUpCommands() }
         // At launch, and then once a day.
-        Task { [journal = journal] in
+        Task { [weak self, journal = journal] in
             while !Task.isCancelled {
                 await journal.tidy()
+                await self?.agent?.hands.tidyCommandFolders()
                 try? await Task.sleep(for: .seconds(86_400))
             }
         }
@@ -183,6 +192,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         showRecording()
         Task { await recorder.start() }
+    }
+
+    /// The person's Show Files: the folder that the open commands write in, in Finder.
+    private func showCommandFiles() {
+        if let folder = agent?.hands.shownFolder { NSWorkspace.shared.open(folder) }
     }
 
     /// The history is put away first. macOS waits for that, but never for long.

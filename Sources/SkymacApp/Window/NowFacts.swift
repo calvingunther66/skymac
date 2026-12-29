@@ -106,6 +106,8 @@ struct NowState: Equatable {
     var away: String?
     /// "Extra access: Shortcuts, 24 min", as long as it lasts.
     var access: String?
+    /// Commands are open and none runs, so there is a folder to show.
+    var hasFiles = false
     /// The tasks beside the request.
     var beside: [Island.Beside] = []
 
@@ -116,13 +118,14 @@ struct NowState: Equatable {
     init(_ island: Island, now: Date = .now) {
         // Worked out anew: the island may be off, and then nothing wakes it.
         let access = island.access.flatMap { $0.until > now ? $0.line(at: now) : nil }
+        let hasFiles = access != nil && island.access?.showsFiles == true
         let who = island.place == QuickWork.place ? "skymac" : island.place == Agent.outsidePlace ? "Claude Code" : "Claude"
         let sentence: String
         let count = island.beside.count
         let tasks = count == 1 ? "1 task is working out of sight." : "\(count) tasks are working out of sight."
         if island.isOnlyBeside {
             self.init(cursor: island.cursor, sentence: tasks, canStop: true)
-            (self.access, beside) = (access, island.beside)
+            (self.access, beside, self.hasFiles) = (access, island.beside, hasFiles)
             return
         }
         switch island.mood {
@@ -130,7 +133,7 @@ struct NowState: Equatable {
             // The request's end can still be shown while its tasks run on.
             self.init()
             if count > 0 { (cursor, self.sentence) = (island.beside.contains { $0.step != nil } ? .acting : .thinking, tasks) }
-            (self.access, beside, canStop) = (access, island.beside, count > 0)
+            (self.access, beside, canStop, self.hasFiles) = (access, island.beside, count > 0, hasFiles)
             return
         case .listening: sentence = "The microphone is open."
         case .thinking: sentence = "\(who) is thinking."
@@ -143,7 +146,7 @@ struct NowState: Equatable {
         // A card and the microphone say more.
         let away = [.needsYou, .listening].contains(island.mood) ? nil : island.awayLine.map { $0 + "." }
         self.init(cursor: island.cursor, sentence: away ?? sentence, canStop: island.canStop || !island.beside.isEmpty, away: island.away)
-        (self.access, beside) = (access, island.beside)
+        (self.access, beside, self.hasFiles) = (access, island.beside, hasFiles)
     }
 }
 

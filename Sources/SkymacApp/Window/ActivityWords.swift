@@ -121,6 +121,7 @@ enum ActivityWords {
             case "keys": "keys"
             case "type": "typing"
             case "open": "opening"
+            case "shell": "running commands"
             default: "something"
             }
         let why = access.ending.map {
@@ -134,10 +135,29 @@ enum ActivityWords {
             case "time": "after its time"
             case "off": "because a switch was turned off"
             case "used up": "since it was used up"
+            case "fence": "because macOS did not hold the fence"
             default: "for another reason"
             }
         }
         return [what, access.app, kind, why].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// How many commands ran, and then how each ended.
+    static func commands(_ commands: [Journal.Entry.Command]) -> [String] {
+        let ran = commands.count { $0.ending != "not run" }
+        return ["\(count(ran, "command")) ran"] + commands.map { command in
+            let how =
+                switch command.ending {
+                case "time": "Ended for time"
+                case "memory": "Ended for memory"
+                case "size": "Ended for size"
+                case "processes": "Ended for too many processes"
+                case "access": "Ended with the access"
+                case "not run": "Not run"
+                default: command.code.map { "Exit \($0)" } ?? "Ended by a signal"
+                }
+            return "\(how) · \(command.seconds.formatted(.number.precision(.fractionLength(1)))) s"
+        }
     }
 
     /// The journal keeps a short code, never the gate's own sentence, which can quote the screen.
