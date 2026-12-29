@@ -137,6 +137,109 @@ final class ExcludedWindowMaskingTests: XCTestCase {
         XCTAssertNil(frame)
     }
 
+    // MARK: - Windows with words, at any level (the notch, the pill, the voice panel)
+
+    private static let notch = CGRect(x: 30, y: 0, width: 40, height: 10)
+
+    func testRegisteredWindowAboveTheOrdinaryLevelIsPaintedAndTheFrameKeepsItsName() async throws {
+        PrivateWindow.setOverlay(2, Self.notch)
+        defer { PrivateWindow.setOverlay(2, nil) }
+        let windows = [window(2, "skymac status", Self.notch, own: true, sharing: 0, layer: 25), window(1, "Editor", Self.displayBounds)]
+        let capture = try await startedCapture(readings: [windows], titlePatterns: [])
+
+        let captured = await capture.captureFrame(displayID: 1)
+        let frame = try XCTUnwrap(captured)
+        try assertHidden([Self.notch], in: frame)
+        XCTAssertNil(frame.metadata.redactionReason)
+        XCTAssertEqual(frame.metadata.windowName, "Editor")
+        // Solid: #100D26, as BGRA.
+        let pixel = [UInt8](frame.imageData[(5 * frame.bytesPerRow + 100 * 4)..<(5 * frame.bytesPerRow + 100 * 4 + 3)])
+        for (value, wanted) in zip(pixel, [0x26, 0x0D, 0x10]) { XCTAssertEqual(Double(value), Double(wanted), accuracy: 3) }
+    }
+
+    func testUnregisteredWindowAboveTheOrdinaryLevelIsUntouched() async throws {
+        let windows = [window(2, "skymac status", Self.notch, own: true, sharing: 0, layer: 25), window(1, "Editor", Self.displayBounds)]
+        let captured = try await startedCapture(readings: [windows], titlePatterns: []).captureFrame(displayID: 1)
+        try assertHidden([], in: XCTUnwrap(captured))
+    }
+
+    func testRegisteredWindowIsPaintedAlsoWithAnExcludedApp() async throws {
+        PrivateWindow.setOverlay(3, Self.notch)
+        defer { PrivateWindow.setOverlay(3, nil) }
+        let secret = CGRect(x: 10, y: 20, width: 20, height: 20)
+        let windows = [window(3, "skymac status", Self.notch, layer: 25), window(2, "Secret plans", secret), window(1, "Editor", Self.displayBounds)]
+        let captured = try await captureFrame(windows: windows)
+        let frame = try XCTUnwrap(captured)
+        try assertHidden([Self.notch, secret], in: frame)
+        XCTAssertNotNil(frame.metadata.redactionReason)
+    }
+
+    func testWindowThatShrankOrWentWhileThePictureWasTakenIsPaintedAtItsOldSize() async throws {
+        let large = CGRect(x: 30, y: 0, width: 40, height: 30)
+        let editor = window(1, "Editor", Self.displayBounds)
+        PrivateWindow.setOverlay(2, Self.notch)
+        defer { PrivateWindow.setOverlay(2, nil) }
+        // Read for the rules, just before the picture, and just after it.
+        for after in [[window(2, "skymac status", Self.notch, layer: 25), editor], [editor]] {
+            let before = [window(2, "skymac status", large, layer: 25), editor]
+            let captured = try await startedCapture(readings: [before, before, after], titlePatterns: []).captureFrame(displayID: 1)
+            try assertHidden([large], in: XCTUnwrap(captured))
+        }
+    }
+
+    func testTheRegisteredFrameIsPaintedThoughTheListShowsLess() async throws {
+        let large = CGRect(x: 30, y: 0, width: 40, height: 30)
+        PrivateWindow.setOverlay(2, large)
+        defer { PrivateWindow.setOverlay(2, nil) }
+        let windows = [window(2, "skymac status", Self.notch, layer: 25), window(1, "Editor", Self.displayBounds)]
+        let captured = try await startedCapture(readings: [windows], titlePatterns: []).captureFrame(displayID: 1)
+        try assertHidden([large], in: XCTUnwrap(captured))
+    }
+
+    func testFrameIsDroppedWhenARegisteredWindowAppearsWhileThePictureIsTaken() async throws {
+        let editor = window(1, "Editor", Self.displayBounds)
+        let notch = window(2, "skymac status", Self.notch, layer: 25)
+        let source = WindowListReadings([[editor], [notch, editor]])
+        let screenshot = try makeScreenshot()
+        let capture = CGWindowListCapture(windowServer: WindowServerAccess(
+            onScreenWindows: { source.next() },
+            // It is registered while the picture is taken.
+            displayImage: { _ in
+                PrivateWindow.setOverlay(2, CGRect(x: 30, y: 0, width: 40, height: 10))
+                return screenshot
+            },
+            displayBounds: { _ in Self.displayBounds },
+            foregroundPID: { Self.foregroundPID }
+        ))
+        defer { PrivateWindow.setOverlay(2, nil) }
+        try await capture.startCapture(config: CaptureConfig(excludePrivateWindows: false), displayID: 1)
+
+        let frame = await capture.captureFrame(displayID: 1)
+        XCTAssertNil(frame)
+    }
+
+    func testUnreadableListOrBoundsDropFramesWhileAWindowIsRegistered() async throws {
+        PrivateWindow.setOverlay(2, Self.notch)
+        defer { PrivateWindow.setOverlay(2, nil) }
+        var unreadable = window(2, "skymac status", Self.notch, layer: 25)
+        unreadable.removeValue(forKey: kCGWindowBounds as String)
+        let windows = [window(1, "Editor", Self.displayBounds)]
+        let readings: [[[[String: Any]]?]] = [[nil], [windows, nil, windows], [windows, windows, nil], [[unreadable] + windows]]
+        for reading in readings {
+            let frame = try await startedCapture(readings: reading, titlePatterns: []).captureFrame(displayID: 1)
+            XCTAssertNil(frame)
+        }
+    }
+
+    func testPaintReturnsNoImageWhenAStepFails() throws {
+        let image = try makeScreenshot()
+        let regions = [CGRect(x: 0, y: 0, width: 40, height: 40)]
+
+        XCTAssertNil(ExcludedWindowMasker.paint(image, regions: regions, contextFactory: { _ in nil }))
+        XCTAssertNil(ExcludedWindowMasker.paint(image, regions: regions, imageFactory: { _ in nil }))
+        XCTAssertNil(ExcludedWindowMasker.paint(image, regions: [.null]))
+    }
+
     func testMaskerReturnsNoImageWhenAnyStepFails() throws {
         let image = try makeScreenshot()
         let regions = [CGRect(x: 0, y: 0, width: 40, height: 40)]
@@ -179,7 +282,8 @@ final class ExcludedWindowMaskingTests: XCTestCase {
         _ bounds: CGRect,
         alpha: Double = 1,
         own: Bool = false,
-        sharing: Int = 1
+        sharing: Int = 1,
+        layer: Int = 0
     ) -> [String: Any] {
         [
             kCGWindowSharingState as String: sharing,
@@ -188,7 +292,7 @@ final class ExcludedWindowMaskingTests: XCTestCase {
             kCGWindowOwnerName as String: "Test App",
             kCGWindowOwnerPID as String: own ? ProcessInfo.processInfo.processIdentifier : Self.foregroundPID,
             kCGWindowBounds as String: bounds.dictionaryRepresentation,
-            kCGWindowLayer as String: 0,
+            kCGWindowLayer as String: layer,
             kCGWindowAlpha as String: alpha,
             kCGWindowIsOnscreen as String: true
         ]

@@ -24,10 +24,15 @@ enum Main {
 /// Floats over every Space and full-screen app. It takes keys for Return and
 /// Escape without activating skymac, so the app in front stays in front.
 final class VoicePanel: NSPanel {
+    /// What is said here is painted over in skymac's own history too.
+    private let mask = HistoryMask()
+    private var moved: (any NSObjectProtocol)?
+
     init(_ model: VoiceModel, settings: VoiceSettings?) {
         super.init(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
-            defer: true)
+            // It has its number at once, so that it is covered before it shows anything.
+            defer: false)
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         backgroundColor = .clear
@@ -50,9 +55,27 @@ final class VoicePanel: NSPanel {
                 .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] in self?.fit($0) })
         host.sizingOptions = .intrinsicContentSize
         contentView = host
+        // It can be dragged.
+        moved = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: self, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.isVisible { self.mask.words(in: self.frame, window: self.windowNumber) } }
+        }
+    }
+
+    isolated deinit {
+        if let moved { NotificationCenter.default.removeObserver(moved) }
     }
 
     override var canBecomeKey: Bool { true }
+
+    override func setFrame(_ frame: NSRect, display: Bool) {
+        if !frame.isEmpty { mask.words(in: frame, window: windowNumber) }
+        super.setFrame(frame, display: display)
+    }
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        mask.words(in: nil, window: windowNumber)
+    }
 
     /// The text grows upward, so the buttons stay under the pointer.
     private func fit(_ size: CGSize) {
@@ -90,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private var panel: VoicePanel?
     private var island: IslandPanel?
+    /// Reads nothing until they switch it on.
+    private let clips = ClipWatcher()
     private var model: VoiceModel?
     private var listener: Listener?
     private var reading: Task<Void, Never>?
@@ -115,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.models.stopUsing()
                 self?.apple.watch()
                 self?.settings?.wasReset()
+                self?.clips.wasReset()
                 self?.showIsland()
                 _ = Task { await journal.settingsWereReset() }
             }
@@ -124,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Also their yes for after a restart.
             self?.agent?.setLetsOutside(false)
             self?.agent?.close()
+            self?.clips.clear()
             await self?.agent?.hands.removeCommandFolders()
             models.deleteEverything()
             NaturalVoice.shared.letGo()
@@ -136,8 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
             stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() },
             endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) },
-            showFiles: { [weak self] in self?.showCommandFiles() })
+            showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips)
         island?.send(.on(IslandPanel.isWanted))
+        island?.send(.notch(NotchSettings.notch()))
         window = MainWindow(
             WindowServices(
                 journal: journal, skills: agent?.memory.skills ?? SkillStore(), history: agent?.memory.history ?? History(), settings: settings,
@@ -164,7 +192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showKeptFiles: { [weak self] in self?.showKeptFiles($0) },
                 asksForMore: { [weak self] in self?.agent?.mayAskForMore ?? true },
                 setAsksForMore: { [weak self] in self?.agent?.setMayAskForMore($0) },
-                endTask: { [weak self] in self?.agent?.endTask($0) }, bringTaskHere: { [weak self] in self?.agent?.bringTaskHere($0) }))
+                endTask: { [weak self] in self?.agent?.endTask($0) }, bringTaskHere: { [weak self] in self?.agent?.bringTaskHere($0) },
+                clipboard: { [clips] in
+                    clips.lookAgain()
+                    return clips.state
+                },
+                keepClipboard: { [clips] in clips.keep($0) }, clearClipboard: { [clips] in clips.clear() }))
         if let wanted { window?.open(wanted) }
         // What a crash left running.
         Task { [weak self] in await self?.agent?.hands.cleanUpCommands() }
@@ -261,6 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showIsland() {
         statusMenu?.showIsland()
         island?.send(.on(IslandPanel.isWanted))
+        island?.send(.notch(NotchSettings.notch()))
     }
 
     private func choose(_ choice: StatusMenu.Choice) {
@@ -282,6 +316,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .permissions: open(.permissions)
         case .island:
             IslandPanel.isWanted.toggle()
+            showIsland()
+        case .notch:
+            NotchSettings.isShown.toggle()
             showIsland()
         }
     }

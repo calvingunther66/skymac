@@ -388,8 +388,7 @@ extension SettingsView {
     }
 
     func copyMasterKeyRecoveryPhrase(_ recoveryPhrase: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(recoveryPhrase, forType: .string)
+        NSPasteboard.general.copySecret(recoveryPhrase)
         Task { @MainActor in
             showSettingsToast("Recovery phrase copied")
         }

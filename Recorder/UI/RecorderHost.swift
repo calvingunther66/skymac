@@ -315,8 +315,7 @@ public final class RecorderHost: NSObject {
                 )
                 return
             case .alertSecondButtonReturn:
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(recoveryPhrase, forType: .string)
+                NSPasteboard.general.copySecret(recoveryPhrase)
                 await recordMasterKeyLaunchMetric(
                     coordinator: coordinator,
                     action: "startup_missing_key_recovery_copied"

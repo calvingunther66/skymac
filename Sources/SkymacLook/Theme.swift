@@ -28,6 +28,11 @@ public enum SkyColor {
     public static let cellBlue = Color(sky: 0x3F6BF5)
     public static let cellSky = Color(sky: 0x6F93FF)
 
+    /// The notch is dark in both looks: the dark paper, its ink and its quiet ink.
+    public static let night = Color(sky: 0x100D26)
+    public static let ink = Color(sky: 0xF1EFFF)
+    public static let quiet = Color(sky: 0xB4ADD9)
+
     /// Nothing is happening.
     public static let rest = Color(sky: 0x7D779C)
     /// A hairline or a quiet edge. 3 to 1 or more on both papers.

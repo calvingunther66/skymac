@@ -94,6 +94,26 @@ The shortcut is both ⇧ keys pressed together and let go. **Voice and Shortcuts
 Opening skymac or clicking it in the Dock shows its window. It only listens after the shortcut, **Talk to Claude** in the menu bar or the
 Shortcuts action of that name.
 
+## The notch
+
+A dark notch at the top of the screen shows the battery and, while skymac works, what it is doing. It opens when the pointer
+rests on it, or on a click, to two tabs:
+
+- **Power**: the charge, the time left or until full, the charger, Low Power Mode and heat.
+- **Clipboard**: your last 20 text copies, after you choose **Keep my clipboard**. Click one to put it back, then press ⌘V.
+  It is off until then.
+
+The clipboard promise: copies that are marked secret or that skymac recognises as one (password managers, one-time codes, keys,
+card numbers, recovery phrases) are dropped. The rest stays in memory only, for an hour unless you choose otherwise, and is cleared
+when the Mac locks or sleeps and when skymac quits. Its limit: a secret that an app does not mark and no rule recognises is kept,
+such as a short password typed in a plain field, or something copied in a private browser window that sets no mark.
+
+The voice panel's words and the notch's are painted over in skymac's own history. Other programs' screenshots, screen sharing or
+recording may still capture them, and apps with the Accessibility grant may read them. Claude gets no tool for the history.
+
+On the Notch page: show the notch, hover or click, full or small lip, the battery when closed, the clipboard history, how long a
+copy is kept, and Clear now. See [docs/notch.md](docs/notch.md).
+
 ## Memory and skills
 
 skymac records the screen, the text on it and, if you allow it, clicks, all on this Mac. A new installation records nothing until you choose

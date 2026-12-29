@@ -15,7 +15,7 @@ extension WindowPage {
         case .ai: .ai
         case .general: .general
         case .advanced: .advanced
-        case .now, .activity, .skills, .history, .health, .voice, .claude, .models, .safety, .permissions: nil
+        case .now, .activity, .skills, .history, .health, .voice, .notch, .claude, .models, .safety, .permissions: nil
         }
     }
 

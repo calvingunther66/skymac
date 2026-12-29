@@ -1,10 +1,18 @@
 import SkymacLook
 import SwiftUI
 
-/// The pill below the menu bar, and what it opens to. It says what happens, and never asks.
+/// The notch, or the pill below the menu bar, and what they open to. It says what happens, and never asks.
 struct IslandView: View {
     let island: Island
     var voice: VoiceModel?
+    /// Nil for the pill.
+    var notch: NotchLook?
+    /// The open notch's clipboard.
+    var clips = ClipLook()
+    var keep: () -> Void = {}
+    var pick: (Int) -> Void = { _ in }
+    var clear: () -> Void = {}
+    var tab: (Island.Tab) -> Void = { _ in }
     var click: () -> Void = {}
     var stop: () -> Void = {}
     var finish: () -> Void = {}
@@ -24,23 +32,30 @@ struct IslandView: View {
     static let openWidth: CGFloat = 360
 
     var body: some View {
-        content
-            .skyCard(.quiet)
-            .contentShape(SkySteppedRectangle())
-            .onTapGesture(perform: click)
+        if let notch, island.shape == .rest || island.shape == .lip {
+            NotchView(isLip: island.shape == .lip, isRecording: island.isRecording, look: notch, click: click)
+        } else if notch != nil {
+            content.modifier(NotchSurface(hasEdge: true)).onTapGesture(perform: click)
+        } else {
+            content
+                .skyCard(.quiet)
+                .contentShape(SkySteppedRectangle())
+                .onTapGesture(perform: click)
+        }
     }
 
     @ViewBuilder private var content: some View {
         if island.shape == .open {
-            open.padding(12)
+            open.padding([.horizontal, .bottom], 12).padding(.top, notch?.safeTop ?? 12)
                 .frame(idealWidth: Self.openWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("skymac status")
+                .accessibilityLabel(notch == nil ? "skymac status" : "skymac notch")
         } else {
             let size = island.mood == .failed ? Self.failed : sentence != nil || away != nil ? Self.said : island.shape == .peek ? Self.peek : Self.pill
-            // Clear of the stepped corners.
+            // Clear of the stepped corners. In the notch the row is the menu bar's height, or lies below a real notch.
             closed.padding(.horizontal, 12)
-                .frame(idealWidth: size.width, maxWidth: .infinity, idealHeight: size.height, maxHeight: .infinity)
+                .padding(.top, notch?.safeTop ?? 0)
+                .frame(idealWidth: size.width, maxWidth: .infinity, idealHeight: notch?.rowHeight ?? size.height, maxHeight: .infinity)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("skymac")
                 .accessibilityValue([sentence ?? away ?? island.word, island.place].compactMap(\.self).joined(separator: ", "))
@@ -92,7 +107,7 @@ struct IslandView: View {
                 // Not only after a click on the pill: nothing said that there was more to see.
                 if endsAccess {
                     Spacer(minLength: 0)
-                    Button("End", action: endAccess).buttonStyle(IslandButton()).fixedSize()
+                    Button("End", action: endAccess).buttonStyle(IslandButton(height: notch == nil ? 28 : 22)).fixedSize()
                 }
             }
         }
@@ -101,19 +116,34 @@ struct IslandView: View {
 
     private var open: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                cursor
-                word
-                place
-                Spacer(minLength: 0)
-                if island.canStop {
-                    // Beside Finish, Stop would sound like the end of a recording that is kept.
-                    Button(island.canFinish ? "Discard" : "Stop", action: stop).accessibilityLabel(stopLabel)
+            if let notch {
+                // The top band says what this is and how full the battery is. What is live comes below it.
+                HStack(spacing: 8) {
+                    cursor
+                    if island.word.isEmpty { Text("skymac").font(.system(size: 13, weight: .semibold)) } else { word }
+                    place
+                    Spacer(minLength: 0)
+                    if let percent = notch.power.percent { Text(verbatim: "\(percent)%").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(quiet) }
                 }
-                if island.canFinish { Button("Finish", action: finish).accessibilityLabel("Finish watching") }
+                .frame(height: 30)
+                if island.canStop {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        stopButtons
+                    }
+                    .buttonStyle(IslandButton())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    cursor
+                    word
+                    place
+                    Spacer(minLength: 0)
+                    stopButtons
+                }
+                .buttonStyle(IslandButton())
+                .frame(height: 30)
             }
-            .buttonStyle(IslandButton())
-            .frame(height: 30)
             if let line = island.awayLine {
                 HStack(spacing: 8) {
                     Text(verbatim: line).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary).lineLimit(2)
@@ -157,12 +187,30 @@ struct IslandView: View {
                 }
                 .buttonStyle(IslandButton(height: 18))
             }
+            if let notch {
+                NotchTabs(tab: island.tab, choose: tab)
+                // Live controls are never pushed out of sight: with tasks the tabs have no body, and with a request one line.
+                if tasks.isEmpty {
+                    switch island.tab {
+                    case .power: PowerTab(power: notch.power, isBrief: island.mood != nil)
+                    case .clipboard: ClipboardTab(look: clips, isQuiet: !island.isOn, keep: keep, pick: pick, clear: clear)
+                    }
+                }
+            }
         }
+    }
+
+    @ViewBuilder private var stopButtons: some View {
+        if island.canStop {
+            // Beside Finish, Stop would sound like the end of a recording that is kept.
+            Button(island.canFinish ? "Discard" : "Stop", action: stop).accessibilityLabel(stopLabel)
+        }
+        if island.canFinish { Button("Finish", action: finish).accessibilityLabel("Finish watching") }
     }
 
     /// The words beside it say the same.
     private var cursor: some View {
-        SkyCursor(state: island.cursor, level: island.mood == .listening ? voice?.levels.last ?? 0 : 0).accessibilityHidden(true)
+        SkyCursor(state: island.cursor, cell: notch == nil ? 2 : 1, level: island.mood == .listening ? voice?.levels.last ?? 0 : 0).accessibilityHidden(true)
     }
 
     private var word: some View {
@@ -173,7 +221,7 @@ struct IslandView: View {
         if let place = island.place { Text(verbatim: place).font(.system(size: 11, weight: .medium)).foregroundStyle(quiet).lineLimit(1) }
     }
 
-    private var quiet: Color { .primary.opacity(contrast == .increased ? 1 : 0.7) }
+    private var quiet: Color { contrast == .increased ? .primary : notch != nil ? SkyColor.quiet : .primary.opacity(0.7) }
 }
 
 extension Island {
@@ -194,15 +242,16 @@ extension Island {
 }
 
 /// Smooth, since cells are skymac's own, and not orange, since that means live.
-private struct IslandButton: ButtonStyle {
+struct IslandButton: ButtonStyle {
     var height: CGFloat = 28
+    var isSelected = false
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)
             .padding(.horizontal, 12).frame(height: height)
-            .background(.primary.opacity((contrast == .increased ? 0.2 : 0.12) + (configuration.isPressed ? 0.16 : 0)), in: .capsule)
+            .background(.primary.opacity((contrast == .increased ? 0.2 : 0.12) + (configuration.isPressed || isSelected ? 0.16 : 0)), in: .capsule)
             .overlay { if contrast == .increased { Capsule().strokeBorder(.primary, lineWidth: 1) } }
             .contentShape(.capsule)
     }

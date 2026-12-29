@@ -105,6 +105,90 @@ extension VoiceRows {
     }
 }
 
+struct NotchPage: View {
+    var target: String?
+    var changed: () -> Void = {}
+    var clipboard: () -> ClipState = { .off }
+    var keepClipboard: (Bool) -> Void = { _ in }
+    var clearClipboard: () -> Void = {}
+    @AppStorage(ClipWatcher.keepsKey) private var keeps = false
+    @AppStorage(ClipWatcher.minutesKey) private var minutes = 60
+    @State private var state = ClipState.off
+    /// `NotchSettings`, watched here, so that the status menu's switch shows too.
+    @AppStorage(NotchSettings.shows) private var shows = true
+    @AppStorage(NotchSettings.opensOnClick) private var opensOnClick = false
+    @AppStorage(NotchSettings.isSmall) private var isSmall = false
+    @AppStorage(NotchSettings.battery) private var showsBattery = true
+
+    var body: some View {
+        NotchRows(
+            shows: $shows, opensOnClick: $opensOnClick, isSmall: $isSmall, showsBattery: $showsBattery,
+            // Through the watcher: switching it on reads once.
+            keeps: Binding(get: { keeps }, set: { keepClipboard($0); look() }), minutes: $minutes, state: state, clear: clearClipboard, target: target
+        )
+        .onChange(of: [shows, opensOnClick, isSmall, showsBattery]) { changed() }
+        .onAppear { look() }
+    }
+
+    private func look() { state = clipboard() }
+}
+
+/// Plain values, so that it can be drawn without the person's settings.
+struct NotchRows: View {
+    @Binding var shows: Bool
+    @Binding var opensOnClick: Bool
+    @Binding var isSmall: Bool
+    @Binding var showsBattery: Bool
+    var keeps: Binding<Bool> = .constant(false)
+    var minutes: Binding<Int> = .constant(60)
+    var state = ClipState.off
+    var clear: () -> Void = {}
+    var target: String?
+
+    var body: some View {
+        SettingsScroll("Notch", target: target) {
+            PageSection(title: "At the top of the screen") {
+                SettingToggle("Show the notch", id: "notch.shows", isOn: $shows)
+                SettingRow("Opens on", id: "notch.opens") {
+                    Picker("Opens on", selection: $opensOnClick) {
+                        Text("Hover").tag(false)
+                        Text("Click").tag(true)
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                SettingRow("Size", help: "Small leaves the menu bar free.", id: "notch.size") {
+                    Picker("Size", selection: $isSmall) {
+                        Text("Full").tag(false)
+                        Text("Small lip").tag(true)
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                SettingToggle("Show battery when closed", id: "notch.battery", isOn: $showsBattery)
+            }
+            PageSection(title: "Clipboard") {
+                SettingToggle(
+                    "Keep clipboard history",
+                    help: "Text only, in memory only, never sent anywhere by skymac. macOS may ask you to allow it. macOS keeps its own history in Spotlight; this does not change that.",
+                    id: "notch.clipboard", isOn: keeps)
+                    // It can still be switched off.
+                    .disabled(!shows && !keeps.wrappedValue)
+                if !shows { SettingNote("Nothing is kept while the notch is off.") }
+                if state == .stale { SettingNote("Nothing is kept now. Copy some text, then turn clipboard history off and on again.") }
+                if state == .blocked { SettingNote("macOS does not let skymac read the clipboard. Allow it in System Settings, Privacy & Security, Paste from Other Apps.") }
+                SettingRow("Keep each copy for", id: "notch.keeps") {
+                    Picker("Keep each copy for", selection: minutes) {
+                        Text("10 minutes").tag(10)
+                        Text("1 hour").tag(60)
+                        Text("8 hours").tag(480)
+                    }
+                    .labelsHidden().fixedSize()
+                }
+                SettingRow("Clear now", help: "Empties the history.", id: "notch.clear") { Button("Clear", action: clear) }
+            }
+        }
+    }
+}
+
 struct ClaudePage: View {
     static let outsideLabel = "Let Claude Code and the command line use skymac"
     static let asksLabel = "Let it ask for more"

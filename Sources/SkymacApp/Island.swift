@@ -2,7 +2,8 @@ import Foundation
 import SkymacControl
 import SkymacCore
 
-/// What skymac is doing, for the pill below the menu bar. Facts go in, and what is shown follows from them.
+/// What skymac is doing and what shape is shown, for the notch and the pill. Facts go in, and what is shown follows from them.
+/// Clipboard text and power values do not go in.
 ///
 /// It has no clock: `now` is passed in. Claude's answer, what it says or asks on the way, what is typed, keys, words
 /// that are searched for and Claude's error output have no way in. What a rule did on this Mac has: those are skymac's own words.
@@ -80,14 +81,17 @@ struct Island: Equatable {
 
     /// `needsYou` is never drawn: the approval card is the question.
     enum Mood: CaseIterable { case listening, thinking, remembering, acting, needsYou, watching, speaking, done, stopped, failed }
-    enum Shape { case none, pill, peek, open }
+    enum Shape { case none, lip, rest, pill, peek, open }
+    /// The notch as they have set it. Without one there is only the pill.
+    struct Notch: Equatable { var opensOnHover = true, isSmall = false }
+    enum Tab { case power, clipboard }
     enum Failure: Equatable { case missing, start, noAnswer, other, said(String) }
     /// `says`: only for what was done on this Mac, without Claude.
     enum Ending: Equatable { case done(isSilent: Bool, says: String? = nil), stopped, failed(Failure) }
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, shell, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String), tasks }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String) }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), clearClips }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -109,11 +113,21 @@ struct Island: Equatable {
         case showFiles
         /// A task beside began, or ended. And its End, pressed.
         case beside(id: String, number: Int, app: String?), besideEnded(String), endTask(String)
+        /// Nil when it is switched off.
+        case notch(Notch?)
+        /// The app's menus reach under it, or the menu bar is hidden.
+        case crowded(Bool)
+        /// A tab of the open notch, pressed. And a click anywhere else.
+        case tab(Tab), dismissed
+        /// Pressed on the Clipboard tab: keep the history, take one up again, and Clear.
+        case keepClips, pickClip(Int), clearClips
     }
 
     /// Seconds. The hold bridges the short wait between two steps.
     static let stepHold = 0.4
     static let openDwell = 0.25, closeDelay = 0.4
+    /// At rest it takes longer, so that a pointer on its way to the menus does not open it.
+    static let restDwell = 0.35
     static let peekDone = 2.0, peekStopped = 1.5, peekFailed = 5.0
     static let peekAfterLeave = 1.0, peekLimit = 10.0
     /// `Voice.record` gives up after 15.
@@ -131,11 +145,15 @@ struct Island: Equatable {
     }
     private struct Peek: Equatable { var ends, limit: Date }
 
+    /// Whether what skymac does is shown. The notch itself has its own switch.
     private(set) var isOn = true
+    private(set) var notch: Notch?
+    private(set) var isCrowded = false
+    private(set) var tab = Tab.power
     private var isCovered = false
     private var isAsking = false
     private var isListening = false
-    private var isRecording = false
+    private(set) var isRecording = false
     private var lesson: Teacher.Lesson?
     private(set) var away: String?
     private(set) var beside: [Beside] = []
@@ -159,7 +177,7 @@ struct Island: Equatable {
     private var peek: Peek?
 
     private(set) var isInside = false
-    private var isOpen = false
+    private(set) var isOpen = false
     private var isPinned = false
     private var opensAt: Date?
     private var closesAt: Date?
@@ -171,9 +189,11 @@ struct Island: Equatable {
     // MARK: Facts
 
     mutating func take(_ event: Event, at now: Date) -> [Effect] {
-        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id))
+        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id), tab: tab, mood: mood, list: showsClipboardList)
         // First what is due, so that nothing old comes back after it was hidden.
         var effects = expire(now)
+        // Also when the clock alone brought the list back, so that this very press is not taken.
+        if showsClipboardList, !before.list { buttonsSince = now }
         let wasOpen = isOpen
         switch event {
         case .on(let isOn): self.isOn = isOn
@@ -221,7 +241,7 @@ struct Island: Equatable {
             guard !isInside else { break }
             (isInside, closesAt) = (true, nil)
             // They turned to it again, and what they did in between belonged to the task.
-            if isOpen { effects += turn(now) } else { opensAt = now + Self.openDwell }
+            if isOpen { effects += turn(now) } else if notch?.opensOnHover != false { opensAt = now + ([.rest, .lip].contains(shape) ? Self.restDwell : Self.openDwell) }
         case .left:
             (isInside, opensAt) = (false, nil)
             if isOpen, !isPinned { closesAt = now + Self.closeDelay }
@@ -231,6 +251,13 @@ struct Island: Equatable {
             isPinned.toggle()
             (isOpen, opensAt, closesAt) = (isPinned, nil, nil)
         case .tick: break
+        case .notch(let notch): self.notch = notch
+        case .crowded(let isCrowded): self.isCrowded = isCrowded
+        case .tab(let tab): if isOpen { self.tab = tab }
+        case .dismissed: (isOpen, isPinned, opensAt, closesAt) = (false, false, nil, nil)
+        case .keepClips: if showsClipboardList, mayPress(now) { effects.append(.keepClips) }
+        case .pickClip(let id): if showsClipboardList, mayPress(now) { effects.append(.pickClip(id)) }
+        case .clearClips: if showsClipboardList, mayPress(now) { effects.append(.clearClips) }
         case .stop(let target): if target == self.target, mayPress(now) { effects.append(.stop(target)) }
         case .away(let app): away = app
         case .bring: if canBring, mayPress(now) { effects.append(.bring) }
@@ -253,7 +280,9 @@ struct Island: Equatable {
         accessTick = access.map { $0.until - Double($0.minutes(at: now) - 1) * 60 }
         // After a card or a full-screen app it comes back as a pill.
         if shape == .none { (isInside, isOpen, isPinned, opensAt, closesAt) = (false, false, false, nil, nil) }
-        if target != before.target || away != before.away || access?.apps != before.apps || beside.map(\.id) != before.beside || isOpen && !before.isOpen { buttonsSince = now }
+        // It always opens on Power, and something new that runs goes back there.
+        if !isOpen || mood != nil && before.mood == nil { tab = .power }
+        if tab != before.tab || target != before.target || away != before.away || access?.apps != before.apps || beside.map(\.id) != before.beside || isOpen && !before.isOpen || showsClipboardList && !before.list { buttonsSince = now }
         return effects
     }
 
@@ -337,10 +366,26 @@ struct Island: Equatable {
     }
 
     var shape: Shape {
-        guard isOn, !isCovered, !isAsking, !isIdle else { return .none }
+        guard !isCovered, !isAsking, notch != nil || isOn && !isIdle else { return .none }
         if isOpen { return .open }
-        return mood.map { [.done, .stopped, .failed].contains($0) } == true ? .peek : .pill
+        if isOn && !isIdle { return mood.map { [.done, .stopped, .failed].contains($0) } == true ? .peek : .pill }
+        return isCrowded || notch?.isSmall == true ? .lip : .rest
     }
+
+    /// At the top edge. While menus reach there and something is shown about skymac, it is the pill below them instead.
+    var isAtTop: Bool { notch != nil && !(isCrowded && isOn && !isIdle) }
+
+    /// What a view may say. With the switch off nothing about what skymac does, only the shape and the power.
+    var shown: Island {
+        guard !isOn else { return self }
+        var quiet = Island()
+        (quiet.isOn, quiet.notch, quiet.isCrowded, quiet.isCovered, quiet.isAsking) = (false, notch, isCrowded, isCovered, isAsking)
+        (quiet.isRecording, quiet.isOpen, quiet.isPinned, quiet.tab) = (isRecording, isOpen, isPinned, tab)
+        return quiet
+    }
+
+    /// Never while anything runs, shown or not.
+    var showsClipboardList: Bool { shape == .open && tab == .clipboard && mood == nil && beside.isEmpty && lesson == nil }
 
     /// Nothing to show: nothing happens, and nothing is open.
     var isIdle: Bool { mood == nil && access == nil }
@@ -348,7 +393,8 @@ struct Island: Equatable {
     /// When to send the next tick. Nil when nothing is due. Below a full-screen app only the end of
     /// a request counts, so that nobody goes on looking for a change of Space after it.
     var wake: Date? {
-        guard isOn, !isAsking, !isIdle else { return nil }
+        guard isOn || notch != nil, !isAsking else { return nil }
+        if isIdle { return isCovered ? nil : [opensAt, closesAt].compactMap(\.self).min() }
         let ends = [speech?.deadline, peekEnds]
         return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt, accessTick] + beside.map(\.stepEnds)).compactMap(\.self).min()
     }
