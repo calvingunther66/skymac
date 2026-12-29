@@ -123,7 +123,7 @@ Mac's own interfaces without a bridge. The Rust code stays the reference for how
 
 | Clash | Decision |
 |---|---|
-| ⌃Space is the default in skyfall and freefall; DeskDive uses ⌥⇧Space | Keep ⌥⇧Space. While DeskDive is installed skymac starts with ⌃⇧Space, or one press would open both |
+| ⌃Space is the default in skyfall and freefall; DeskDive uses ⌥⇧Space | Both ⇧ keys together, since other assistants answer to Space with Option or Control. The others can be chosen |
 | Each tags its own input differently, so each sees the others as "the user" | One tag and one event tap, in the app |
 | Element names: letters (skyfall), numbers (freefall), `e12` (skyfall MCP) | One element store with stable ids; each brain gets its own short alias |
 | Coordinates: frame pixels, 0 to 1, or 0 to 1000 | Global points inside the app; convert at the edge |
