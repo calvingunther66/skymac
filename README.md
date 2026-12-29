@@ -97,12 +97,15 @@ Shortcuts action of that name.
 ## The notch
 
 A dark notch at the top of the screen shows the battery and, while skymac works, what it is doing. It opens when the pointer
-rests on it, or on a click, to two tabs:
+rests on it, or on a click, to three tabs:
 
 - **Power**: the charge, the time left or until full, the charger, Low Power Mode and heat.
 - **Clipboard**: your last 20 text copies, after you choose **Keep my clipboard**. Click one to put it back, then press ⌘V.
   It is off until then. ✕ removes one copy, **Skip next copy** keeps the next one out, and the Notch page can hide the text
   until you point at it.
+- **Files**: a shelf. Drag files to the notch, go elsewhere, and drag them out again, or send them with AirDrop. skymac only
+  points to them: nothing is moved, copied or deleted. Files from Mail, Photos or a browser that have no place yet are kept as
+  skymac's own copies, which go to the Trash when you remove them. Claude gets no tool for the shelf.
 
 The clipboard promise: copies that are marked secret or that skymac recognises as one (password managers, one-time codes, keys,
 card numbers, recovery phrases) are dropped, as are copies from apps you list to be ignored. The rest stays in memory only, for an hour unless you choose otherwise, and is cleared
@@ -113,7 +116,7 @@ The voice panel's words and the notch's are painted over in skymac's own history
 recording may still capture them, and apps with the Accessibility grant may read them. Claude gets no tool for the history.
 
 On the Notch page: show the notch, hover or click, full or small lip, the battery when closed, the clipboard history, how long a
-copy is kept, Clear now, hidden text and the apps to ignore. See [docs/notch.md](docs/notch.md).
+copy is kept, Clear now, hidden text, the apps to ignore, the file shelf and Clear the shelf. See [docs/notch.md](docs/notch.md).
 
 ## Memory and skills
 

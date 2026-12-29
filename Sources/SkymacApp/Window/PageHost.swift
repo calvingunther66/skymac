@@ -57,6 +57,8 @@ struct WindowServices {
     var clipboard: () -> ClipState = { .off }
     var keepClipboard: (Bool) -> Void = { _ in }
     var clearClipboard: () -> Void = {}
+    /// "Clear the shelf". It says why if something stays.
+    var clearShelf: () -> String? = { nil }
 }
 
 private struct ClaudeHost: View {
@@ -117,7 +119,7 @@ struct PageHost: View {
         case .voice:
             if let settings = services.settings { VoicePage(settings: settings, voiceFiles: services.voiceFiles, hear: services.hearVoice, target: model.target, islandChanged: services.islandChanged) }
         case .notch:
-            NotchPage(target: model.target, changed: services.islandChanged, clipboard: services.clipboard, keepClipboard: services.keepClipboard, clearClipboard: services.clearClipboard)
+            NotchPage(target: model.target, changed: services.islandChanged, clipboard: services.clipboard, keepClipboard: services.keepClipboard, clearClipboard: services.clearClipboard, clearShelf: services.clearShelf)
         case .claude: ClaudeHost(services: services, target: model.target)
         case .models:
             if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }

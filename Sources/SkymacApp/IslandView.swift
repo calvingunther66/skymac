@@ -15,6 +15,14 @@ struct IslandView: View {
     var skip: (Bool) -> Void = { _ in }
     var clear: () -> Void = {}
     var tab: (Island.Tab) -> Void = { _ in }
+    /// The open notch's files.
+    var shelf = ShelfLook()
+    var removeFile: (Int) -> Void = { _ in }
+    var showFile: (Int) -> Void = { _ in }
+    var clearShelf: () -> Void = {}
+    var airDrop: () -> Void = {}
+    var files: (Int?) -> [URL] = { _ in [] }
+    var dragging: (Bool) -> Void = { _ in }
     var click: () -> Void = {}
     var stop: () -> Void = {}
     var finish: () -> Void = {}
@@ -167,7 +175,8 @@ struct IslandView: View {
             }
             // With tasks the island covers no more than it did without them: the request has one line of its words, and with many not that.
             let tasks = island.beside.prefix(Island.mostBeside)
-            if tasks.count <= 2 && island.subject != nil || tasks.isEmpty && island.line != nil {
+            // The shelf takes the room of a request that is over: the word at the top still says how it ended.
+            if !island.showsShelf, tasks.count <= 2 && island.subject != nil || tasks.isEmpty && island.line != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     if let subject = island.subject {
                         Text(verbatim: subject).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(tasks.isEmpty ? 3 : 1)
@@ -190,13 +199,20 @@ struct IslandView: View {
                 .buttonStyle(IslandButton(height: 18))
             }
             if let notch {
-                NotchTabs(tab: island.tab, choose: tab)
+                NotchTabs(tab: island.tab, hasShelf: island.notch?.hasShelf == true, choose: tab)
                 // Live controls are never pushed out of sight: with tasks the tabs have no body, and with a request one line.
                 if tasks.isEmpty {
+                    // Something above the tabs takes room that the lists then do not have.
+                    let isTight = notch.safeTop > 0 || island.awayLine != nil || island.accessLine != nil
+                    // The shelf's rows are higher: with a real notch and a line above, both take room.
+                    let shelfRows = notch.safeTop > 0 && (island.awayLine != nil || island.accessLine != nil) ? 2 : isTight ? 4 : 5
                     switch island.tab {
                     case .power: PowerTab(power: notch.power, isBrief: island.mood != nil)
+                    case .files:
+                        FilesTab(
+                            look: shelf, isQuiet: !island.isOn, most: shelfRows, remove: removeFile, show: showFile, clear: clearShelf, airDrop: airDrop,
+                            files: files, dragging: dragging)
                     case .clipboard:
-                        let isTight = notch.safeTop > 0 || island.awayLine != nil || island.accessLine != nil
                         ClipboardTab(look: clips, isQuiet: !island.isOn, isTight: isTight, keep: keep, pick: pick, remove: remove, skip: skip, clear: clear)
                     }
                 }
