@@ -90,6 +90,60 @@ import Testing
         #expect(events.contains { if case .access(let access?) = $0 { access.commands == 1 } else { false } })
     }
 
+    @Test func theEntryKeepsTheFoldersIdAndNothingOfThePath() async throws {
+        let id = try await person()
+        #expect(await agent.tools.call("consent", Self.consent(), for: id).isError == false)
+        _ = await agent.tools.call("shell", ["command": "ls"], for: id)
+        let grant = try #require(agent.hands.commandGrant).uuidString
+        let talk = UUID().uuidString
+        brain.finish("Done", session: talk)
+        try await until { self.agent.current == nil }
+        // The next request of the conversation runs under the same yes.
+        let second = try await person()
+        #expect(await agent.tools.call("shell", ["command": "ls"], for: second).isError == false)
+        brain.finish("Done", session: talk)
+        try await until { self.agent.current == nil }
+        #expect(desk.journal.entries.map(\.commandFolders) == [[grant], [grant]])
+        desk.journal.flush()
+        let written = try String(contentsOf: desk.file, encoding: .utf8)
+        #expect(written.contains("\"commandFolders\":[\"\(grant)\"]") && !written.contains("Shell"))
+        let read = Journal(file: desk.file, details: DetailLock(folder: nil, authenticator: desk.touch, defaults: desk.defaults), defaults: desk.defaults)
+        await read.load()
+        #expect(read.entries.map(\.commandFolders) == [[grant], [grant]])
+        // One from before this was kept still reads.
+        let old = written.replacingOccurrences(of: "\"commandFolders\":[\"\(grant)\"],", with: "").replacingOccurrences(of: ",\"commandFolders\":[\"\(grant)\"]", with: "")
+        #expect(!old.contains("commandFolders"))
+        try Data(old.utf8).write(to: desk.file)
+        let before = Journal(file: desk.file, details: DetailLock(folder: nil, authenticator: desk.touch, defaults: desk.defaults), defaults: desk.defaults)
+        await before.load()
+        #expect(before.entries.count == 2 && before.entries.allSatisfy { $0.commandFolders == nil })
+    }
+
+    @Test func anEntryKeepsTheFolderOfEveryYes() async throws {
+        let id = try await person()
+        var grants: [String] = []
+        for _ in 0..<2 {
+            #expect(await agent.tools.call("consent", Self.consent(), for: id).isError == false)
+            // Twice under one yes, which is one folder.
+            for _ in 0..<2 { #expect(await agent.tools.call("shell", ["command": "ls"], for: id).isError == false) }
+            grants.append(try #require(agent.hands.commandGrant).uuidString)
+            agent.hands.endConsent()
+        }
+        brain.finish("Done", session: UUID().uuidString)
+        try await until { self.agent.current == nil }
+        #expect(grants[0] != grants[1] && desk.journal.entries.map(\.commandFolders) == [grants])
+    }
+
+    @Test func activitySaysUntilWhenTheFilesAreKept() {
+        let noon = Date(timeIntervalSince1970: 1_800_000_000)
+        let day = noon.formatted(.dateTime.day().month(.wide))
+        #expect(ActivityWords.files(.kept(until: noon, canOpen: true), now: noon) == "Files are kept until \(day).")
+        #expect(ActivityWords.files(.kept(until: noon, canOpen: true), now: noon.addingTimeInterval(1)) == "The files are deleted soon.")
+        let waits = " Show Files waits until commands there are done and their files are marked."
+        #expect(ActivityWords.files(.kept(until: noon, canOpen: false), now: noon) == "Files are kept until \(day)." + waits)
+        #expect(ActivityWords.files(.gone, now: noon) == "The files were deleted.")
+    }
+
     @Test func theSealedDetailsAreCut() {
         let journal = Journal(file: nil, details: DetailLock(folder: nil, authenticator: desk.touch, defaults: desk.defaults), defaults: desk.defaults)
         let notes = RequestNotes(journal)

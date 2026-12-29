@@ -19,8 +19,18 @@ your own are not told of the tool, and are refused if they ask or call.
 
 The pill says "Running a command" while one runs. The pill and the Now page show "Extra access: 3 commands, 29 min" with
 **End**. **Show Files** (a real click) opens the folder in Finder: it is on the Now page, and on the pill once it is opened.
-It is there only while the access is open, and not while a command runs, since what a command makes is marked (below) when
-it ends. After that the folder is in `~/Library/Application Support/io.github.calvingunther66.skymac/Shell/`.
+There it is only while the access is open, and not while a command runs, since what a command makes is marked (below) when
+it ends.
+
+Later it is in Activity. An open row of a request whose commands ran has **Show Files** and "Files are kept until …", with
+the day in your own date format, without unlocking the details. A request that ran commands under two yeses has two folders,
+and a button and line for each one that is still there. The button is off, and the line says why, while a command runs in
+that folder, while an ended access is still being marked, and, just after a start, until what an earlier one left is marked.
+Past its time, until the daily look deletes it, it says "The files are deleted soon.", and once all of a request's folders
+are gone "The files were deleted.", with no button. The entry remembers only the random id of each folder, which is looked up
+directly in `Shell/` and never through a link. Removing an entry or **Clear Activity** leaves the files. A request from outside
+skymac gets none of this.
+
 Activity says how many commands ran and how each ended (exit code and time). The commands and what they printed, each cut to
 2,000 characters and at most the last 40, are only in the sealed details. `actions.log` has the count, the code and the time,
 and no command text or output. A command that is stopped with its request leaves its text in the sealed details, and its
@@ -29,7 +39,8 @@ output nowhere.
 ## The folder
 
 `Shell/<id>` in skymac's support folder, readable by you alone, empty at first and the same for all commands of one yes. It
-is kept for 7 days after its last use, and **Delete All Data** removes it. Removing it follows no link out of it.
+is kept for 7 days after its last use (looked at once a day, so it can stay up to a day longer), and **Delete All Data**
+removes it. Removing it follows no link out of it.
 
 What a command made is not trusted. After each command, and when the access ends, every file there gets macOS's quarantine
 mark, so Gatekeeper asks before an app among them starts. `act` does not open anything in `Shell/`, by any spelling or
@@ -96,10 +107,10 @@ the group; time, output, folder size, file size, memory and number of processes;
 filled: no fork loop was run); a chain of folders too deep to measure; output and time with 3,000 files in the folder; the
 quarantine mark; removal with links and a very deep tree. Consent, refusals and endings are tested with a pretended runner.
 
-On 29 December the installed app ran two commands of a real Claude after one real card, with no second question.
+On 29 December the installed app ran two commands of a real Claude after one real card, with no second question, and **End** ended the access.
 
-Not tried: **End** and **Show Files** by hand in the installed app, Xcode's developer folder in place of the command line
-tools.
+Not tried by hand in the installed app: **End** while a command runs, and **Show Files**, on the Now page or in Activity. Nor
+Xcode's developer folder in place of the command line tools.
 
 On 29 December, by hand with the same profile and a made-up file outside: reaching it by its number (`/.vol`) and through
 `/System/Volumes/Data`, searching the disk for its name (`searchfs`), cloning, linking and moving it in or out, POSIX shared

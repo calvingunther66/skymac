@@ -291,4 +291,80 @@ import Testing
         await hands.removeCommandFolders()
         #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "Shell").path))
     }
+
+    private func until(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
+
+    @Test func theDayThatIsSaidIsTheDayThatDeletes() async throws {
+        await hands.cleanUpCommands()
+        let id = hands.begin(session: "a")
+        _ = await allow(id)
+        _ = await hands.shell("x", for: id)
+        let made = jobs[0].folder, name = hands.commandGrant!.uuidString
+        hands.endConsent()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_800_000_000)], ofItemAtPath: made)
+        let last = Date(timeIntervalSince1970: 1_800_000_000 + 7 * 86_400)
+        try await until { hands.keptFiles(name) == .kept(until: last, canOpen: true) }
+        #expect(hands.keptFolder(name)?.path == made && hands.keptFiles(name.lowercased()) == hands.keptFiles(name))
+        await hands.tidyCommandFolders(now: last)
+        #expect(hands.keptFolder(name) != nil)
+        await hands.tidyCommandFolders(now: last.addingTimeInterval(1))
+        #expect(hands.keptFiles(name) == .gone && hands.keptFolder(name) == nil)
+    }
+
+    @Test func onlyAFolderDirectlyInTheShellFolderIsShown() async throws {
+        await hands.cleanUpCommands()
+        let files = FileManager.default, root = folder.appending(path: "Shell")
+        let elsewhere = folder.appending(path: "elsewhere")
+        try files.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try files.createDirectory(at: root.appending(path: "plain"), withIntermediateDirectories: true)
+        let link = UUID(), file = UUID()
+        try files.createSymbolicLink(at: root.appending(path: link.uuidString), withDestinationURL: elsewhere)
+        try Data().write(to: root.appending(path: file.uuidString))
+        for name in [link.uuidString, file.uuidString, UUID().uuidString, "plain", "..", ".", "", "../elsewhere", elsewhere.path] {
+            #expect(hands.keptFiles(name) == .gone && hands.keptFolder(name) == nil, "\(name)")
+        }
+    }
+
+    @Test func notWhileACommandRunsInIt() async throws {
+        await hands.cleanUpCommands()
+        let id = hands.begin(session: "a")
+        _ = await allow(id)
+        whileRunning = { [self] in
+            let name = hands.commandGrant!.uuidString
+            #expect(hands.keptFolder(name) == nil)
+            guard case .kept(_, false) = hands.keptFiles(name) else { return #expect(Bool(false), "open while a command runs") }
+        }
+        _ = await hands.shell("x", for: id)
+        #expect(hands.keptFolder(hands.commandGrant!.uuidString) != nil)
+    }
+
+    @Test func notUntilAllHasItsMark() async throws {
+        let marked = DispatchSemaphore(value: 0)
+        // It waits on the thread that marks, which is one of its own.
+        hands.shell.mark = { _ in marked.wait() }
+        await hands.cleanUpCommands()
+        let id = hands.begin(session: "a")
+        _ = await allow(id)
+        _ = await hands.shell("x", for: id)
+        let name = hands.commandGrant!.uuidString
+        #expect(hands.keptFolder(name) != nil)
+        hands.endConsent()
+        #expect(hands.keptFolder(name) == nil && hands.keptFiles(name) != .gone)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(hands.keptFolder(name) == nil)
+        marked.signal()
+        try await until { hands.keptFolder(name) != nil }
+    }
+
+    @Test func whatAnEarlierStartLeftWaitsForTheCleanUp() async throws {
+        let name = UUID().uuidString
+        try FileManager.default.createDirectory(at: folder.appending(path: "Shell/\(name)"), withIntermediateDirectories: true)
+        #expect(hands.keptFolder(name) == nil && hands.keptFiles(name) != .gone)
+        hands.shell.mark = { _ in }
+        await hands.cleanUpCommands()
+        #expect(hands.keptFolder(name) != nil)
+    }
 }

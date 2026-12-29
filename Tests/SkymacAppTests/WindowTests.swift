@@ -214,6 +214,11 @@ struct WindowPictureTests {
             .init(what: .ended, app: "Shortcuts", kind: "use", ending: "button"),
         ]
 
+        var ran = entry(0.2)
+        ran.commands = [.init(code: 0, ending: "done", seconds: 1)]
+        let older = UUID().uuidString, newer = UUID().uuidString
+        ran.commandFolders = [older, newer]
+
         func tasks(_ count: Int) -> AnyView {
             var closed = Island()
             for number in 0..<count { _ = closed.take(.beside(id: "\(number)", number: number + 2, app: number % 2 == 0 ? "Calculator" : "TextEdit"), at: noon) }
@@ -250,6 +255,15 @@ struct WindowPictureTests {
             })),
             ("now-access", AnyView(NowPage(state: NowState(open, now: noon), history: HistoryLine(recording: .off, bytes: 0)))),
             ("activity-access", AnyView(ActivityPage(entries: [extra], now: noon, open: .constant([extra.id])))),
+            (
+                "activity-files",
+                AnyView(ActivityPage(
+                    entries: [ran], now: noon, open: .constant([ran.id]), files: [
+                        older: .kept(until: .now.addingTimeInterval(5 * 86_400), canOpen: true),
+                        newer: .kept(until: .now.addingTimeInterval(7 * 86_400), canOpen: false),
+                    ]))
+            ),
+            ("activity-files-gone", AnyView(ActivityPage(entries: [ran], now: noon, open: .constant([ran.id]), files: [older: .gone, newer: .gone]))),
             ("card-away", AnyView(CardView(question: shownThere) { _ in })),
             ("card-away-no-picture", AnyView(CardView(question: asking) { _ in })),
             ("island-away", AnyView(VStack(spacing: 24) {
