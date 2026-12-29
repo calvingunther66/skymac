@@ -1,4 +1,5 @@
 import Recorder
+import SkymacControl
 import SkymacMemory
 import SkymacModel
 import SwiftUI
@@ -41,6 +42,9 @@ struct WindowServices {
     var endAccess: () -> Void = {}
     /// The person's Show Files, for the folder of the commands.
     var showFiles: () -> Void = {}
+    /// The folder that an entry of Activity names by its id, and the person's Show Files there.
+    var keptFiles: (String) -> Hands.KeptFiles? = { _ in nil }
+    var showKeptFiles: (String) -> Void = { _ in }
     var asksForMore: () -> Bool = { true }
     var setAsksForMore: (Bool) -> Void = { _ in }
     /// The person's End and "Bring it here" for one task beside.
@@ -255,6 +259,7 @@ private struct ActivityHost: View {
     @State private var stored: [SessionFiles.Kept] = []
     @State private var continuable: Set<UUID> = []
     @State private var message: String?
+    @State private var files: [String: Hands.KeptFiles] = [:]
 
     /// What makes it look again at what is kept.
     private struct Stamp: Equatable {
@@ -292,11 +297,17 @@ private struct ActivityHost: View {
                     await services.forgot()
                     await look()
                 }
-            }
+            },
+            files: files, showFiles: services.showKeptFiles
         )
         .task(id: Stamp(count: journal.entries.count, open: model.openRows)) {
             await journal.load()
             await look()
+            // A command ends, the mark is put on, a folder is deleted: looked at again while a row with files is open.
+            repeat {
+                lookAtFiles()
+                try? await Task.sleep(for: .seconds(1))
+            } while !Task.isCancelled && !files.isEmpty
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {}
         // Before any detail is drawn, and whether or not a row is open.
@@ -305,6 +316,14 @@ private struct ActivityHost: View {
             lock.lock()
             services.keepOut(false)
         }
+    }
+
+    private func lookAtFiles() {
+        var found: [String: Hands.KeptFiles] = [:]
+        for entry in services.journal.entries where model.openRows.contains(entry.id) {
+            for folder in entry.commandFolders ?? [] { found[folder] = services.keptFiles(folder) }
+        }
+        if found != files { files = found }
     }
 
     private func look() async {

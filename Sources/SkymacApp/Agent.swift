@@ -149,7 +149,7 @@ final class Agent {
         }
         mayAskForMore = defaults.object(forKey: Self.asksKey) as? Bool ?? true
         hands.shellFolder = folder.appending(path: "Shell")
-        hands.onCommand = { [notes] request, command, run in notes.command(request, command, run) }
+        hands.onCommand = { [notes, weak hands] request, command, run in notes.command(request, command, run, folder: hands?.commandGrant) }
         hands.onWithdraw = dismiss
         hands.isAskingElse = { [questions] in questions.open > 0 }
         hands.hidden.isAllowed = { defaults.bool(forKey: HiddenDisplay.key) }

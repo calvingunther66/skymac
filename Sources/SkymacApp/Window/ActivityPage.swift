@@ -1,4 +1,5 @@
 import Charts
+import SkymacControl
 import SkymacLook
 import SwiftUI
 
@@ -29,6 +30,10 @@ struct ActivityPage: View {
     var stored: [SessionFiles.Kept] = []
     var keep: (Int) -> Void = { _ in }
     var remove: (UUID) -> Void = { _ in }
+    /// By folder id, for the open entries whose commands had one.
+    var files: [String: Hands.KeptFiles] = [:]
+    /// The person's Show Files, with the folder's id.
+    var showFiles: (String) -> Void = { _ in }
     /// A shorter length that waits for a yes.
     @State private var shorter: Int?
     @State private var removing: UUID?
@@ -163,7 +168,7 @@ struct ActivityPage: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityValue(open.contains(entry.id) ? "Open" : "Closed")
-                            if open.contains(entry.id) { ActivityFacts(entry: entry, access: access).padding(.leading, 20).padding(.bottom, 8) }
+                            if open.contains(entry.id) { ActivityFacts(entry: entry, access: access, files: files, showFiles: showFiles).padding(.leading, 20).padding(.bottom, 8) }
                             Divider()
                         }
                     }
@@ -270,6 +275,8 @@ struct ActivityRow: View {
 private struct ActivityFacts: View {
     let entry: Journal.Entry
     let access: DetailAccess
+    var files: [String: Hands.KeptFiles] = [:]
+    var showFiles: (String) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -280,10 +287,25 @@ private struct ActivityFacts: View {
             if !entry.refusals.isEmpty { fact("Refused", entry.refusals.map(ActivityWords.refusal)) }
             if let extra = entry.access { fact("Extra access", extra.map(ActivityWords.access)) }
             if let commands = entry.commands { fact("Commands", ActivityWords.commands(commands)) }
+            ForEach(folders, id: \.id) { folder in
+                HStack(spacing: 10) {
+                    if case .kept(_, let canOpen) = folder.files {
+                        RealClickButton(title: "Show Files", isEnabled: canOpen, action: { showFiles(folder.id) }).frame(width: 100, height: 28).id(folder.id)
+                    }
+                    Text(ActivityWords.files(folder.files)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let model = entry.model, entry.by == .claude { fact("Model", [entry.tokens.map { "\(model), \($0.formatted()) tokens" } ?? model]) }
             details
             if let id = entry.session, access.continuable.contains(id) { ContinueButton(access: access, id: id) }
         }
+    }
+
+    /// The folders that are still there, or one line to say that all are gone.
+    private var folders: [(id: String, files: Hands.KeptFiles)] {
+        let all = (entry.commandFolders ?? []).compactMap { id in files[id].map { (id: id, files: $0) } }
+        let there = all.filter { $0.files != .gone }
+        return there.isEmpty ? Array(all.prefix(1)) : there
     }
 
     private func fact(_ title: String, _ lines: [String]) -> some View {

@@ -1,4 +1,5 @@
 import Foundation
+import SkymacControl
 
 /// The journal in general words. None of this reads the sealed details, and so none of it can show them.
 enum ActivityWords {
@@ -140,6 +141,14 @@ enum ActivityWords {
             }
         }
         return [what, access.app, kind, why].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// What is said of the folder of the commands. It is deleted at the first daily look after that time.
+    static func files(_ files: Hands.KeptFiles, now: Date = .now) -> String {
+        guard case .kept(let until, let canOpen) = files else { return "The files were deleted." }
+        let kept = until < now ? "The files are deleted soon." : "Files are kept until \(until.formatted(.dateTime.day().month(.wide)))."
+        // Why the button is off.
+        return canOpen ? kept : kept + " Show Files waits until commands there are done and their files are marked."
     }
 
     /// How many commands ran, and then how each ended.

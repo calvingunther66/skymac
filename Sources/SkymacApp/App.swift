@@ -157,6 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stopWorkingOutOfSight: { [weak self] in self?.agent?.stopWorkingOutOfSight() },
                 endAccess: { [weak self] in self?.agent?.hands.endConsent() },
                 showFiles: { [weak self] in self?.showCommandFiles() },
+                keptFiles: { [weak self] in self?.agent?.hands.keptFiles($0) },
+                showKeptFiles: { [weak self] in self?.showKeptFiles($0) },
                 asksForMore: { [weak self] in self?.agent?.mayAskForMore ?? true },
                 setAsksForMore: { [weak self] in self?.agent?.setMayAskForMore($0) },
                 endTask: { [weak self] in self?.agent?.endTask($0) }, bringTaskHere: { [weak self] in self?.agent?.bringTaskHere($0) }))
@@ -194,6 +196,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The person's Show Files: the folder that the open commands write in, in Finder.
     private func showCommandFiles() {
         if let folder = agent?.hands.shownFolder { NSWorkspace.shared.open(folder) }
+    }
+
+    /// Show Files on an entry of Activity: looked up anew at the click.
+    private func showKeptFiles(_ id: String) {
+        if let folder = agent?.hands.keptFolder(id) { NSWorkspace.shared.open(folder) }
     }
 
     /// The history is put away first. macOS waits for that, but never for long.
