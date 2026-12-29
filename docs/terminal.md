@@ -99,8 +99,12 @@ quarantine mark; removal with links and a very deep tree. Consent, refusals and 
 On 29 December the installed app ran two commands of a real Claude after one real card, with no second question.
 
 Not tried: **End** and **Show Files** by hand in the installed app, Xcode's developer folder in place of the command line
-tools, and these ways out: files by their number (`/.vol`) or through `/System/Volumes/Data`, `searchfs`, cloning a file in,
-POSIX shared memory, UDP and DNS.
+tools.
+
+On 29 December, by hand with the same profile and a made-up file outside: reaching it by its number (`/.vol`) and through
+`/System/Volumes/Data`, searching the disk for its name (`searchfs`), cloning, linking and moving it in or out, POSIX shared
+memory, UDP to this Mac, looking up a web address, and renaming, marking or changing the rights of the folder itself. All were
+refused. Without the fence, the same steps on the file, the search, shared memory and the network worked.
 
 ## What is not covered
 
