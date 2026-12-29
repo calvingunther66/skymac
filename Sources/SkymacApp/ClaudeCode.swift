@@ -30,6 +30,7 @@ final class ClaudeCode: Brain {
         - Work with show set to false, and bring an app to the front only when they asked to open or see it.
         - skymac itself asks them before anything is sent, deleted or paid for. Go ahead and take the step; it waits for them.
         - If the task will need a closed app or several steps that ask, call consent once first: use for each app, with may for what the task needs.
+        - To work something out or make something with commands, call consent with kind shell once, then use shell. It is an empty folder without the internet, and cannot reach their files or apps.
         - Speech recognition mishears. Choose the likely meaning. Ask a question only when a wrong guess would do harm.
         - If you need to know something about them that they did not say, and the AgentPages hub tools are there, look in the hub. The Agent Hub is those tools, not an app.
         - recall searches what was on their screen before. Use it when they ask about something they saw or did, or say "that page from yesterday". Search for words that would have been on the screen.

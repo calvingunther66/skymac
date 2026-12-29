@@ -24,6 +24,7 @@ struct NowPage: View {
     var letGoOn: () -> Void = {}
     var bringHere: () -> Void = {}
     var endAccess: () -> Void = {}
+    var showFiles: () -> Void = {}
     var endTask: (String) -> Void = { _ in }
     var bringTaskHere: (String) -> Void = { _ in }
 
@@ -40,6 +41,7 @@ struct NowPage: View {
                 HStack(spacing: 12) {
                     Text(verbatim: access).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)
+                    if state.hasFiles { RealClickButton(title: "Show Files", action: showFiles).frame(width: 100, height: 28) }
                     Button("End", action: endAccess).accessibilityLabel("End extra access")
                 }
             }
