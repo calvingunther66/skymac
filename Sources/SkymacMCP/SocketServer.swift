@@ -9,8 +9,7 @@ public final class SocketServer: @unchecked Sendable {
 
     public enum Failure: Error { case path, system(Int32) }
 
-    private let descriptor: Int32
-    private let path: String
+    private let door: Door
 
     /// A socket file at `path` that only this user can open, listening. Its folder is made the same way.
     static func listening(at path: String) throws -> Int32 {
@@ -36,25 +35,6 @@ public final class SocketServer: @unchecked Sendable {
             throw Failure.system(error)
         }
         return descriptor
-    }
-
-    /// The next connection from a program of this user. Nil when the socket is closed.
-    static func accepted(_ descriptor: Int32) -> Int32? {
-        while true {
-            let client = accept(descriptor, nil, nil)
-            if client < 0 {
-                if errno == EINTR { continue }
-                return nil
-            }
-            var (user, group) = (uid_t.max, gid_t.max)
-            guard getpeereid(client, &user, &group) == 0, user == getuid() else {
-                Darwin.close(client)
-                continue
-            }
-            var on: Int32 = 1
-            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            return client
-        }
     }
 
     /// Whether the other end is this process or comes from it, such as the helper that Claude Code starts.
@@ -86,25 +66,17 @@ public final class SocketServer: @unchecked Sendable {
     }
 
     public init(path: String, handler: @escaping Handler) throws {
-        let descriptor = try Self.listening(at: path)
-        self.descriptor = descriptor
-        self.path = path
-        Thread.detachNewThread {
-            while let client = Self.accepted(descriptor) {
-                guard Self.isOurs(client) else {
-                    Darwin.close(client)
-                    continue
-                }
-                Thread.detachNewThread { Self.serve(client, handler) }
+        door = try Door(path: path)
+        door.open { client in
+            guard Self.isOurs(client) else {
+                Darwin.close(client)
+                return
             }
+            Thread.detachNewThread { Self.serve(client, handler) }
         }
     }
 
-    public func stop() {
-        Darwin.shutdown(descriptor, SHUT_RDWR)
-        Darwin.close(descriptor)
-        unlink(path)
-    }
+    public func stop() { door.close() }
 
     /// One message at a time for each connection, in order. The first line may say
     /// `request ID`. That holds for the whole connection and cannot be changed later.
