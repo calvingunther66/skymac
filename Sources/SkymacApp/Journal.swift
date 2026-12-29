@@ -69,6 +69,8 @@ final class Journal {
         var from: String? = nil
         var access: [Access]? = nil
         var commands: [Command]? = nil
+        /// The folders that the commands wrote in, one for each yes: the grant's random id, and nothing of a path or a file.
+        var commandFolders: [String]? = nil
 
         var written: Entry {
             var entry = self
@@ -580,13 +582,19 @@ final class RequestNotes {
     nonisolated static let mostCommands = 40, mostKept = 2000
 
     /// A command begins, with nil, and has ended. What it was and printed is only kept sealed, while the request runs.
-    func command(_ id: String, _ command: String, _ run: Hands.CommandRun?) {
+    /// `folder`: the id of the folder it runs in.
+    func command(_ id: String, _ command: String, _ run: Hands.CommandRun?, folder: UUID? = nil) {
         guard let journal else { return }
         func cut(_ text: String) -> String { text.count > Self.mostKept ? text.prefix(Self.mostKept) + "…" : text }
         let line = run.map { Journal.Entry.Command(code: $0.code, ending: $0.ending, seconds: $0.seconds) }
         guard running?.id == id else {
             if let line, let entry = UUID(uuidString: id) { journal.add(line, to: entry) }
             return
+        }
+        // A yes that ended and was given again has a new folder, and the old one still has files.
+        if let folder = folder?.uuidString {
+            let before = running?.entry.commandFolders ?? []
+            if !before.contains(folder) { running?.entry.commandFolders = before + [folder] }
         }
         var kept = running?.details.commands ?? []
         if let run, let line {

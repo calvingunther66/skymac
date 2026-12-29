@@ -26,6 +26,18 @@ extension Hands {
         /// The grant it runs under, and how many ran under it.
         var grant: UUID?
         var count = 0
+        /// The folders of ended grants that get macOS's mark right now, and how many threads are at it.
+        var marking: [String: Int] = [:]
+        /// Whether what an earlier start left has its mark.
+        var isCleaned = false
+        var mark: @Sendable (String) -> Void = { ShellFolder.quarantine($0) }
+    }
+
+    /// The folder of the commands of one request, as Activity shows it.
+    public enum KeptFiles: Equatable, Sendable {
+        case gone
+        /// `canOpen` is false while a command runs in it, or until all in it has macOS's mark.
+        case kept(until: Date, canOpen: Bool)
     }
 
     public nonisolated static let mostCommand = 8000
@@ -33,6 +45,9 @@ extension Hands {
     nonisolated static let mostPrinted = 15_000
     /// Seconds after its last use that a folder is removed.
     nonisolated static let folderKept = 7 * 86_400.0
+
+    /// Until when a folder is kept: what deletes it and what the person is told go by this.
+    nonisolated static func keptUntil(_ info: stat) -> Date { Date(timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + folderKept) }
 
     // MARK: The grant and its folder
 
@@ -71,6 +86,38 @@ extension Hands {
         isCommandRunning ? nil : openGrants.first { $0.items.contains { $0.kind == .shell } }.flatMap { folder(of: $0.id) }.map { URL(filePath: $0, directoryHint: .isDirectory) }
     }
 
+    /// The grant of the command that runs, or ran last. Its id names the folder.
+    public var commandGrant: UUID? { shell.grant }
+
+    /// The folder that the id in a journal entry names: only one that lies directly in the Shell folder, and no link.
+    private func kept(_ id: String) -> (path: String, id: UUID, until: Date)? {
+        guard let id = UUID(uuidString: id), let root = shellFolder.flatMap({ Fence.real($0.path) }) else { return nil }
+        let path = root + "/" + id.uuidString
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return (path, id, Self.keptUntil(info))
+    }
+
+    /// Whether all in it has its mark, so that the person may open it.
+    private func canOpen(_ path: String, of grant: UUID) -> Bool {
+        // One that was made before this start is marked by the clean-up.
+        guard shell.isCleaned || shell.made.contains(path), shell.marking[path] == nil else { return false }
+        if isCommandRunning, shell.grant == grant { return false }
+        // Its time can be up before its end has been seen to.
+        return shell.folders[grant] == nil || openGrants.contains { $0.id == grant }
+    }
+
+    public func keptFiles(_ id: String) -> KeptFiles {
+        guard let found = kept(id) else { return .gone }
+        return .kept(until: found.until, canOpen: canOpen(found.path, of: found.id))
+    }
+
+    /// For the person's Show Files in Activity. Nil if it is gone or may not be opened now.
+    public func keptFolder(_ id: String) -> URL? {
+        guard let found = kept(id), canOpen(found.path, of: found.id) else { return nil }
+        return URL(filePath: found.path, directoryHint: .isDirectory)
+    }
+
     /// Whether what would be opened is, or is in, a folder that commands write in. The person opens that themselves.
     func opensCommandFiles(_ what: String) -> Bool {
         guard let root = shellFolder?.path else { return false }
@@ -86,7 +133,7 @@ extension Hands {
         return paths.contains { ShellFolder.holds(root, $0) }
     }
 
-    nonisolated static let commandFiles = "that is in the folder that commands write in, which is not opened for anyone. The person can open it, with Show Files while access to commands is open and no command runs, or later from the Shell folder of skymac's support folder, where it stays for 7 days."
+    nonisolated static let commandFiles = "that is in the folder that commands write in, which is not opened for anyone. The person can open it, with Show Files while access to commands is open and no command runs, or later with Show Files on that request in Activity, until it is deleted 7 days after its last use."
 
     // MARK: Endings
 
@@ -97,8 +144,17 @@ extension Hands {
             if shell.grant == grant.id { shell.running?.cancel() }
             guard let folder = shell.folders.removeValue(forKey: grant.id) else { continue }
             // Not on this thread: there can be many files.
-            Thread.detachNewThread { ShellFolder.quarantine(folder) }
+            shell.marking[folder, default: 0] += 1
+            Thread.detachNewThread { [weak self, mark = shell.mark] in
+                mark(folder)
+                Task { @MainActor in self?.marked(folder) }
+            }
         }
+    }
+
+    private func marked(_ folder: String) {
+        let left = shell.marking[folder, default: 1] - 1
+        shell.marking[folder] = left > 0 ? left : nil
     }
 
     /// For quitting, which does not wait: all that a command started ends now.
@@ -116,12 +172,13 @@ extension Hands {
     public func cleanUpCommands() async {
         guard let root = shellFolder?.path else { return }
         let mine = Set(shell.folders.values)
-        await Self.onThread {
+        await Self.onThread { [mark = shell.mark] in
             for folder in Self.folders(in: root) where !mine.contains(folder) {
                 Fence.endAll(in: folder)
-                ShellFolder.quarantine(folder)
+                mark(folder)
             }
         }
+        shell.isCleaned = true
     }
 
     /// Once a day: folders that were last used seven days ago go.
@@ -131,7 +188,7 @@ extension Hands {
         await Self.onThread {
             for folder in Self.folders(in: root) where !open.contains(folder) {
                 var info = stat()
-                if lstat(folder, &info) == 0, now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > Self.folderKept { ShellFolder.remove(folder) }
+                if lstat(folder, &info) == 0, now > Self.keptUntil(info) { ShellFolder.remove(folder) }
             }
         }
     }
