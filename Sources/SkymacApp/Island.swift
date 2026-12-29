@@ -11,24 +11,42 @@ struct Island: Equatable {
     struct Access: Equatable {
         var apps: [String]
         var until: Date
+        /// How many commands ran, if commands are open. In `apps` they are one entry.
+        var commands: Int?
+        /// One of them runs now.
+        var isRunningOne: Bool
+        /// Whether there is Show Files: not while a command runs.
+        var showsFiles: Bool { commands != nil && !isRunningOne }
 
-        init(apps: [String], until: Date) { (self.apps, self.until) = (apps, until) }
+        init(apps: [String], until: Date, commands: Int? = nil, isRunningOne: Bool = false) {
+            (self.apps, self.until, self.commands, self.isRunningOne) = (apps, until, commands, isRunningOne)
+        }
+
+        private static let commandsName = "commands"
+        /// The entries with the count of commands in words.
+        private var shown: [String] {
+            apps.map { name in
+                guard name == Self.commandsName, let commands, commands > 0 else { return name }
+                return "\(commands) command\(commands == 1 ? "" : "s")"
+            }
+        }
 
         /// Nil with nothing open. Only app names, never what is in an item.
-        init?(_ grants: [Consent.Grant]) {
+        init?(_ grants: [Consent.Grant], commands: Int? = nil, isRunningOne: Bool = false) {
             guard let until = grants.map(\.until).max() else { return nil }
             var apps: [String] = []
             for item in grants.flatMap(\.items) {
-                let name = item.app?.name ?? "an address or file"
+                let name = item.kind == .shell ? Self.commandsName : item.app?.name ?? "an address or file"
                 if !apps.contains(name) { apps.append(name) }
             }
-            self.init(apps: apps, until: until)
+            self.init(apps: apps, until: until, commands: commands, isRunningOne: isRunningOne)
         }
 
         func minutes(at now: Date) -> Int { max(Int((until.timeIntervalSince(now) / 60).rounded(.up)), 1) }
 
         /// For the pill, which also has End: the minutes must not be what is cut off.
         func brief(at now: Date) -> String {
+            let apps = shown
             let first = apps.first ?? ""
             let room = apps.count > 1 ? 9 : 13
             let name = first.count > room + 2 ? first.prefix(room - 1) + "…" : first
@@ -36,6 +54,7 @@ struct Island: Equatable {
         }
 
         func line(at now: Date) -> String {
+            let apps = shown
             var names = apps.count > 3 ? apps.prefix(2).joined(separator: ", ") + " and \(apps.count - 2) more" : apps.joined(separator: ", ")
             // The pill has one line, and the minutes must not be what is cut off.
             if names.count > 28, let first = apps.first { names = (first.count > 18 ? first.prefix(18) + "…" : first) + (apps.count > 1 ? " and \(apps.count - 1) more" : "") }
@@ -65,10 +84,10 @@ struct Island: Equatable {
     enum Failure: Equatable { case missing, start, noAnswer, other, said(String) }
     /// `says`: only for what was done on this Mac, without Claude.
     enum Ending: Equatable { case done(isSilent: Bool, says: String? = nil), stopped, failed(Failure) }
-    enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, other }
+    enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, shell, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String), tasks }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, endTask(String) }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String) }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -86,6 +105,8 @@ struct Island: Equatable {
         case away(String?), bring
         /// What is open beyond the gate, or nil once that is over. And its End, pressed.
         case access(Access?), endAccess
+        /// Their Show Files, for the folder of the commands.
+        case showFiles
         /// A task beside began, or ended. And its End, pressed.
         case beside(id: String, number: Int, app: String?), besideEnded(String), endTask(String)
     }
@@ -215,6 +236,7 @@ struct Island: Equatable {
         case .bring: if canBring, mayPress(now) { effects.append(.bring) }
         case .access(let access): self.access = access
         case .endAccess: if access != nil, mayPress(now) { effects.append(.endAccess) }
+        case .showFiles: if access?.showsFiles == true, mayPress(now) { effects.append(.showFiles) }
         case .beside(let id, let number, let app):
             beside = (beside.filter { $0.id != id } + [Beside(id: id, number: number, app: app)]).sorted { $0.number < $1.number }
         case .besideEnded(let id): beside.removeAll { $0.id == id }
@@ -367,6 +389,8 @@ struct Island: Equatable {
     var canStop: Bool { ![nil, .needsYou, .done, .stopped, .failed].contains(mood) }
     var canFinish: Bool { mood == .watching }
     var canBring: Bool { away != nil && mood != nil && mood != .needsYou }
+    /// While a command runs.
+    var commandLine: String? { isRunning && tool == .shell ? "Running a command" : nil }
     var awayLine: String? { away.map { "Working out of sight in \(Self.cut($0))" } }
     var target: Target? {
         let tasks: Target? = beside.isEmpty ? nil : .tasks
@@ -405,6 +429,7 @@ struct Island: Equatable {
         case .hub: "Looking in the Agent Hub."
         case .say: "Telling you how it goes."
         case .listen: "Asking you something. Your answer goes to Claude."
+        case .shell: "Running a command."
         case .other, nil: "Working out what to do."
         }
     }
@@ -445,6 +470,7 @@ extension Island.Tool {
             case "learn" where arguments["finish"] as? Bool == true || arguments["from"] != nil: .study
             case "skill" where arguments["save"] == nil && arguments["forget"] == nil: .skill
             case "say": .say
+            case "shell": .shell
             case "listen": .listen
             case "WebSearch": .web
             case "mcp__claude_ai_AgentPages__hub_read": .hub

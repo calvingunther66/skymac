@@ -25,7 +25,7 @@ public struct Consent: Sendable {
         }
     }
 
-    public enum Kind: String, Sendable, CaseIterable { case use, press, keys, type, open }
+    public enum Kind: String, Sendable, CaseIterable { case use, press, keys, type, open, shell }
 
     /// What a brain asks for, in its own words.
     public struct Wish: Equatable, Sendable {
@@ -49,13 +49,13 @@ public struct Consent: Sendable {
     public struct Item: Identifiable, Equatable, Sendable {
         public let id = UUID()
         public let kind: Kind
-        /// Nil only for `open` of what is no installed app.
+        /// Nil for `shell`, which is in no app, and for `open` of what is no installed app.
         public let app: App?
         public let text: String
         public let dialog: String?
         /// The window that the step is bound to, if it is.
         public let window: String?
-        /// How often it may still be done. It means nothing for `use`.
+        /// How often it may still be done. It means nothing for `use` and `shell`.
         public internal(set) var times: Int
         /// Touch ID or the password follows the click.
         public let isStrong: Bool
@@ -73,6 +73,7 @@ public struct Consent: Sendable {
 
         /// What a `use` covers beyond the steps that nobody can tell about.
         public var also: String? {
+            if kind == .shell { return "They can’t reach your files, your apps or the network." }
             let parts = Gate.Risk.allCases.filter(may.contains).map(\.also)
             return parts.isEmpty ? nil : "Also: " + parts.joined(separator: ", ")
         }
@@ -93,6 +94,7 @@ public struct Consent: Sendable {
             case .keys: "In \(name), \(inWindow)\(looks)press the keys \(shown)\(inDialog)\(often)"
             case .type: "In \(name), \(inWindow)\(looks)type “\(shown)”\(inDialog)\(often)"
             case .open: "Open “\(shown)”\(app.map { " (\($0.name))" } ?? "")\(often)"
+            case .shell: "Run commands in an empty folder of its own, without the internet"
             }
         }
 
@@ -132,7 +134,7 @@ public struct Consent: Sendable {
         public internal(set) var items: [Item]
     }
 
-    public enum Ending: String, Sendable { case conversation, connection, stopped, locked, quit, button, time, off, usedUp = "used up" }
+    public enum Ending: String, Sendable { case conversation, connection, stopped, locked, quit, button, time, off, fence, usedUp = "used up" }
 
     public static let lasts = 30 * 60.0
     public static let mostItems = 8, mostTimes = 20, mostCards = 3
@@ -221,7 +223,7 @@ public struct Consent: Sendable {
     /// One of its times is gone. `use` is not counted.
     public mutating func used(_ item: UUID) {
         for g in grants.indices {
-            guard let i = grants[g].items.firstIndex(where: { $0.id == item }), grants[g].items[i].kind != .use else { continue }
+            guard let i = grants[g].items.firstIndex(where: { $0.id == item }), grants[g].items[i].kind != .use, grants[g].items[i].kind != .shell else { continue }
             grants[g].items[i].times -= 1
             if grants[g].items[i].times <= 0 { grants[g].items.remove(at: i) }
         }
@@ -235,6 +237,15 @@ public struct Consent: Sendable {
         let gone = grants.filter(ends)
         grants.removeAll(where: ends)
         return gone
+    }
+
+    /// Takes the items of one kind out of a grant, and returns it with those alone. The rest of it stays.
+    public mutating func drop(_ kind: Kind, of grant: UUID) -> Grant? {
+        guard let g = grants.firstIndex(where: { $0.id == grant }) else { return nil }
+        var gone = grants[g]
+        gone.items.removeAll { $0.kind != kind }
+        grants[g].items.removeAll { $0.kind == kind }
+        return gone.items.isEmpty ? nil : gone
     }
 
     /// Those whose time is over. A card that is open stays good.

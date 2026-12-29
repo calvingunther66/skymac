@@ -279,6 +279,7 @@ private struct ActivityFacts: View {
             if !entry.approvals.isEmpty { fact("Asked you", entry.approvals.map(ActivityWords.answer)) }
             if !entry.refusals.isEmpty { fact("Refused", entry.refusals.map(ActivityWords.refusal)) }
             if let extra = entry.access { fact("Extra access", extra.map(ActivityWords.access)) }
+            if let commands = entry.commands { fact("Commands", ActivityWords.commands(commands)) }
             if let model = entry.model, entry.by == .claude { fact("Model", [entry.tokens.map { "\(model), \($0.formatted()) tokens" } ?? model]) }
             details
             if let id = entry.session, access.continuable.contains(id) { ContinueButton(access: access, id: id) }
@@ -299,6 +300,7 @@ private struct ActivityFacts: View {
         } else if let details = access.details(entry) {
             fact("You asked", [details.words])
             if let extra = details.access { fact("Extra access, in full", extra) }
+            if let commands = details.commands { fact("Commands, in full", commands) }
             if !details.steps.isEmpty {
                 fact("Each step", details.steps.map { step in
                     [ActivityWords.step(step.kind), step.name.map { "“\($0)”" }, step.app].compactMap(\.self).joined(separator: " · ")

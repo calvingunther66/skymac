@@ -39,6 +39,8 @@ struct WindowServices {
     var stopWorkingOutOfSight: () -> Void = {}
     /// The person's End of extra access, and their switch for asking for more.
     var endAccess: () -> Void = {}
+    /// The person's Show Files, for the folder of the commands.
+    var showFiles: () -> Void = {}
     var asksForMore: () -> Bool = { true }
     var setAsksForMore: (Bool) -> Void = { _ in }
     /// The person's End and "Bring it here" for one task beside.
@@ -147,6 +149,7 @@ private struct NowHost: View {
                 services.endAccess()
                 state = NowState(services.island())
             },
+            showFiles: services.showFiles,
             endTask: {
                 services.endTask($0)
                 state = NowState(services.island())

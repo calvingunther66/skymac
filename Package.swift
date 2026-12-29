@@ -156,7 +156,7 @@ let package = Package(
         .target(
             name: "SkymacControl",
             dependencies: [
-                "SkymacCore", "RecorderShared",
+                "SkymacCore", "SkymacSpawn", "RecorderShared",
                 .product(name: "FreefallCore", package: "app"),
                 .product(name: "FreefallClient", package: "app"),
             ]),
@@ -178,7 +178,7 @@ let package = Package(
         .target(name: "SkymacModel"),
         // Asks Apple's model the tasks in bench/. scripts/build-app.sh does not put it in the app.
         .executableTarget(name: "skymac-bench", dependencies: ["SkymacModel"]),
-        // Starts Claude Code without skymac's permissions.
+        // Starts Claude Code, and commands, without skymac's permissions.
         .target(name: "SkymacSpawn"),
         .executableTarget(
             name: "SkymacApp",

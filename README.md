@@ -31,6 +31,7 @@ The recorder is in [`Recorder/`](Recorder/README.md). It began as a fork of [Ret
 - [docs/merge-plan.md](docs/merge-plan.md): the design, what comes from where, and the build order
 - [docs/outside.md](docs/outside.md): using skymac from Claude Code or the command line
 - [docs/consent.md](docs/consent.md): extra access for a session: the card, what it can open and what nothing can
+- [docs/terminal.md](docs/terminal.md): commands in an empty folder without the internet: the fence and its limits
 - [docs/hidden-display.md](docs/hidden-display.md): working in an app out of sight: what it does, its limits, what was tried
 - [docs/models.md](docs/models.md): Claude, Apple's model, on-device Gemma on the Mac or iPhone (not built), and room for your own model
 
