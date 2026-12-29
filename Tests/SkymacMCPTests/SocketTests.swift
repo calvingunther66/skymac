@@ -56,6 +56,33 @@ import Testing
         #expect(try await answer(isOurs: false) == "")
     }
 
+    /// Closing the socket used to wait, sometimes for good, for the thread that takes connections. skymac does this on its main thread.
+    @Test func stoppingNeverWaits() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "test.sock").path
+        // On a thread of its own, so that one that waits is seen here and holds up nothing else.
+        let (rounds, round) = AsyncStream<Bool>.makeStream()
+        Thread.detachNewThread {
+            for _ in 0..<500 {
+                guard let server = try? OutsideSocket(path: path, handler: { line, _ in line }, closed: { _ in }) else { break }
+                server.stop()
+                server.stop()
+                round.yield(true)
+            }
+            round.finish()
+        }
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(60))
+            round.finish()
+        }
+        var count = 0
+        for await _ in rounds { count += 1 }
+        limit.cancel()
+        #expect(count == 500)
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
     @Test func aConnectionCannotChangeItsRequest() async throws {
         #expect(try await send("request two\na\n", ["one"]) == "one: request two\none: a\n")
     }

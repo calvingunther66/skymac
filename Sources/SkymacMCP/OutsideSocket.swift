@@ -36,24 +36,20 @@ public final class OutsideSocket: @unchecked Sendable {
 
     public typealias Handler = @Sendable (Data, Connection) async -> Data?
 
-    private let descriptor: Int32
-    private let path: String
+    private let door: Door
     private let lock = NSLock()
     private var clients: [String: Connection] = [:]
     private var isStopped = false
 
     /// `closed`: the other end is gone, or sends no more.
     public init(path: String, handler: @escaping Handler, closed: @escaping @Sendable (Connection) -> Void) throws {
-        let descriptor = try SocketServer.listening(at: path)
-        (self.descriptor, self.path) = (descriptor, path)
-        Thread.detachNewThread { [weak self] in
-            while let client = SocketServer.accepted(descriptor) {
-                guard let self, let connection = add(client) else {
-                    Darwin.close(client)
-                    continue
-                }
-                Thread.detachNewThread { self.serve(connection, handler, closed) }
+        door = try Door(path: path)
+        door.open { [weak self] client in
+            guard let self, let connection = add(client) else {
+                Darwin.close(client)
+                return
             }
+            Thread.detachNewThread { self.serve(connection, handler, closed) }
         }
     }
 
@@ -62,9 +58,7 @@ public final class OutsideSocket: @unchecked Sendable {
         let open: [Connection] = lock.withLock {
             guard !isStopped else { return [] }
             isStopped = true
-            Darwin.shutdown(descriptor, SHUT_RDWR)
-            Darwin.close(descriptor)
-            unlink(path)
+            door.close()
             return Array(clients.values)
         }
         open.forEach { $0.shut() }
