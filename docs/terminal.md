@@ -96,8 +96,11 @@ the group; time, output, folder size, file size, memory and number of processes;
 filled: no fork loop was run); a chain of folders too deep to measure; output and time with 3,000 files in the folder; the
 quarantine mark; removal with links and a very deep tree. Consent, refusals and endings are tested with a pretended runner.
 
-Not tried: the installed app with a real Claude and a real card, the **Show Files** button by hand, and Xcode's developer
-folder in place of the command line tools.
+On 29 December the installed app ran two commands of a real Claude after one real card, with no second question.
+
+Not tried: **End** and **Show Files** by hand in the installed app, Xcode's developer folder in place of the command line
+tools, and these ways out: files by their number (`/.vol`) or through `/System/Volumes/Data`, `searchfs`, cloning a file in,
+POSIX shared memory, UDP and DNS.
 
 ## What is not covered
 
