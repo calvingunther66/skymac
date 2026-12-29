@@ -22,6 +22,14 @@ private final class Echo: ToolHost {
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    /// The notch's clipboard history has no way out: no tool, from Claude or from outside, is for it.
+    @Test func noToolIsForTheClipboard() {
+        let tools = MCPServer.tools + MCPServer.outsideTools + MCPServer.shellTools + MCPServer.taskTools
+        let names = tools.compactMap { $0["name"] as? String }
+        #expect(names.contains("look") && names.contains("status"))
+        #expect(!names.contains { $0.localizedCaseInsensitiveContains("clip") || $0.localizedCaseInsensitiveContains("paste") })
+    }
+
     @Test func offersItsTools() async throws {
         let host = Echo()
         let server = MCPServer(host: host)

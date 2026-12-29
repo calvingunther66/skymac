@@ -38,6 +38,46 @@ public struct SkySteppedRectangle: InsettableShape {
     }
 }
 
+/// Square at the top, where it hangs from the screen's edge, and stepped at the bottom corners.
+public struct SkyNotchShape: Shape {
+    public var cell: CGFloat
+    public var steps: Int
+
+    public init(cell: CGFloat = 4, steps: Int = 2) { (self.cell, self.steps) = (cell, steps) }
+
+    public func path(in rect: CGRect) -> Path {
+        guard rect.width > 0, rect.height > 0 else { return Path() }
+        // From the left edge down to the bottom edge. The other corner mirrors it.
+        var corner: [CGPoint] = []
+        for step in 0..<steps {
+            let (x, y) = (CGFloat(step) * cell, CGFloat(steps - step) * cell)
+            corner += [CGPoint(x: x, y: y), CGPoint(x: x + cell, y: y)]
+        }
+        corner.append(CGPoint(x: CGFloat(steps) * cell, y: 0))
+        var points = [CGPoint(x: rect.minX, y: rect.minY)]
+        points += corner.map { CGPoint(x: rect.minX + $0.x, y: rect.maxY - $0.y) }
+        points += corner.reversed().map { CGPoint(x: rect.maxX - $0.x, y: rect.maxY - $0.y) }
+        points.append(CGPoint(x: rect.maxX, y: rect.minY))
+        return Path { path in
+            path.addLines(points)
+            path.closeSubpath()
+        }
+    }
+}
+
+/// The notch's edge: one cell wide at the sides and the bottom, none on top. Fill it even-odd.
+public struct SkyNotchEdge: Shape {
+    public var cell: CGFloat
+
+    public init(cell: CGFloat = 4) { self.cell = cell }
+
+    public func path(in rect: CGRect) -> Path {
+        var path = SkyNotchShape(cell: cell).path(in: rect)
+        path.addPath(SkyNotchShape(cell: cell).path(in: CGRect(x: rect.minX + cell, y: rect.minY, width: rect.width - 2 * cell, height: rect.height - cell)))
+        return path
+    }
+}
+
 /// Why a card has a pixel edge. An ordinary window has none.
 public enum SkyCardEdge: Sendable {
     /// It waits for the person's answer.

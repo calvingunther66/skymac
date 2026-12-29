@@ -6,7 +6,7 @@ import SkymacLook
 /// Claude works or watches.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
-    enum Choice: Int { case talk, stop, watch, skills, timeline, search, dashboard, record, history, settings, dryRun, permissions, island, key }
+    enum Choice: Int { case talk, stop, watch, skills, timeline, search, dashboard, record, history, settings, dryRun, permissions, island, key, notch }
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let choose: (Choice) -> Void
@@ -31,7 +31,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             [(.talk, "Talk to Claude"), (.stop, "Stop")], [(.watch, "Watch Me"), (.skills, "Skills…")],
             [(.timeline, "Timeline"), (.search, "Search History…"), (.dashboard, "Open skymac"), (.history, "History…")],
             [(.record, "Start Recording")],
-            [(.key, "OpenRouter Key Needs Your OK…"), (.settings, "Settings…"), (.island, "Show What skymac Is Doing"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
+            [(.key, "OpenRouter Key Needs Your OK…"), (.settings, "Settings…"), (.island, "Show What skymac Is Doing"), (.notch, "Show the Notch"), (.dryRun, "Dry Run…"), (.permissions, "Permissions…")],
         ]
         for group in groups {
             if group.first?.0 == .record {
@@ -63,8 +63,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         showIsland()
     }
 
-    /// The check mark: whether the island may appear.
-    func showIsland() { entries[.island]?.state = IslandPanel.isWanted ? .on : .off }
+    /// The check marks: whether skymac says what it does, and whether the notch is there.
+    func showIsland() {
+        entries[.island]?.state = IslandPanel.isWanted ? .on : .off
+        entries[.notch]?.state = NotchSettings.isShown ? .on : .off
+    }
 
     /// What is being worked on and where, and what the person is showing.
     func show(request: String?, place: String = "Claude", lesson: Teacher.Lesson?, tasks: Int = 0) {

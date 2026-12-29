@@ -53,6 +53,10 @@ struct WindowServices {
     /// The person's End and "Bring it here" for one task beside.
     var endTask: (String) -> Void = { _ in }
     var bringTaskHere: (String) -> Void = { _ in }
+    /// The clipboard history of the notch: what it can do now, their switch, and Clear now.
+    var clipboard: () -> ClipState = { .off }
+    var keepClipboard: (Bool) -> Void = { _ in }
+    var clearClipboard: () -> Void = {}
 }
 
 private struct ClaudeHost: View {
@@ -112,6 +116,8 @@ struct PageHost: View {
         case .health: RecorderScreen(content: .health)
         case .voice:
             if let settings = services.settings { VoicePage(settings: settings, voiceFiles: services.voiceFiles, hear: services.hearVoice, target: model.target, islandChanged: services.islandChanged) }
+        case .notch:
+            NotchPage(target: model.target, changed: services.islandChanged, clipboard: services.clipboard, keepClipboard: services.keepClipboard, clearClipboard: services.clearClipboard)
         case .claude: ClaudeHost(services: services, target: model.target)
         case .models:
             if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }

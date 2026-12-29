@@ -3,7 +3,7 @@ import Recorder
 /// The pages of skymac's window. The raw values are their ids and do not change.
 enum WindowPage: String, CaseIterable, Identifiable, Sendable {
     case now, activity, skills, history, health
-    case voice, claude, models, safety, permissions, recording, privacy, storage, power, tags, ai, general, advanced
+    case voice, notch, claude, models, safety, permissions, recording, privacy, storage, power, tags, ai, general, advanced
 
     var id: String { rawValue }
 
@@ -15,6 +15,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .history: "Screen History"
         case .health: "Health"
         case .voice: "Voice and Shortcuts"
+        case .notch: "Notch"
         case .claude: "Claude"
         case .models: "Models"
         case .safety: "Safety"
@@ -38,6 +39,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .history: "clock.arrow.circlepath"
         case .health: "waveform.path.ecg"
         case .voice: "mic"
+        case .notch: "rectangle.topthird.inset.filled"
         case .claude: "terminal"
         case .models: "cpu"
         case .safety: "hand.raised"
@@ -54,7 +56,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
     }
 
     static let main: [WindowPage] = [.now, .activity, .skills, .history, .health]
-    static let settings: [WindowPage] = [.voice, .claude, .models, .safety, .permissions, .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced]
+    static let settings: [WindowPage] = [.voice, .notch, .claude, .models, .safety, .permissions, .recording, .privacy, .storage, .power, .tags, .ai, .general, .advanced]
 
     var isSettings: Bool { Self.settings.contains(self) }
 
@@ -65,6 +67,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .activity: "keep activity for show details without unlocking touch id unlock clear activity"
         case .voice:
             "natural voice speak read aloud hear download remove pocket tts keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
+        case .notch: "show the notch opens on size show battery when closed top of the screen menu bar hover click small lip power charge keep clipboard history copy paste keep each copy for clear now"
         case .claude:
             "claude code model installed let claude look in the history what it may use tools let claude look in the history let it ask for more extra access consent let claude code and the command line use skymac other programs outside terminal mcp copy"
         case .models: "apple's model apple intelligence offline without internet this mac your own model add python connect compare choose plan agree remove key claude"
@@ -102,6 +105,13 @@ enum SettingsSearch {
         (Hit(page: .voice, id: "voice.sendsOnPause", label: "Send when I pause"), ""),
         (Hit(page: .voice, id: "voice.island", label: "Show what skymac is doing"), "island"),
         (Hit(page: .voice, id: "voice.openAtLogin", label: "Open at login"), "launch at login startup start automatically"),
+        (Hit(page: .notch, id: "notch.shows", label: "Show the notch"), "top of the screen menu bar"),
+        (Hit(page: .notch, id: "notch.opens", label: "Opens on"), "hover click pointer"),
+        (Hit(page: .notch, id: "notch.size", label: "Size"), "full small lip menus"),
+        (Hit(page: .notch, id: "notch.battery", label: "Show battery when closed"), "power charge percent"),
+        (Hit(page: .notch, id: "notch.clipboard", label: "Keep clipboard history"), "copy paste copies pasteboard"),
+        (Hit(page: .notch, id: "notch.keeps", label: "Keep each copy for"), "clipboard history age minutes hours"),
+        (Hit(page: .notch, id: "notch.clear", label: "Clear now"), "clipboard history empty"),
         (Hit(page: .claude, id: "claude.program", label: "Claude Code"), "installed model"),
         (Hit(page: .claude, id: "claude.history", label: "Let Claude look in the history"), "what it may use tools"),
         (Hit(page: .claude, id: "claude.asks", label: "Let it ask for more"), "extra access consent allow permission card shortcuts system settings terminal password manager"),

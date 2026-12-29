@@ -189,6 +189,9 @@ extension RecorderHost {
     /// While it does, no picture is taken unless the capture can tell where that window is.
     public static func showsPrivateWindow(_ isShowing: Bool) { PrivateWindow.isShowing = isShowing }
 
+    /// A window that shows words, at any level: the history paints over it there. Nil takes it off.
+    public static func masksWindow(_ id: CGWindowID, over rect: CGRect?) { PrivateWindow.setOverlay(id, rect) }
+
     /// Vision gave up, or a backlog has not moved for 4 minutes of being watched, as on the dashboard.
     public func hasTextReadingStopped() async -> Bool {
         guard state == .ready, let coordinator = coordinatorWrapper?.coordinator, let stats = await coordinator.getQueueStatistics() else { return false }

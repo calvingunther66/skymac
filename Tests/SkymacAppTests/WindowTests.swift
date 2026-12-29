@@ -34,7 +34,7 @@ private func approval(_ answer: Journal.Entry.Approval.Answer) -> Journal.Entry.
     @Test func theIdsStay() {
         #expect(
             WindowPage.allCases.map(\.id) == [
-                "now", "activity", "skills", "history", "health", "voice", "claude", "models", "safety", "permissions", "recording", "privacy", "storage",
+                "now", "activity", "skills", "history", "health", "voice", "notch", "claude", "models", "safety", "permissions", "recording", "privacy", "storage",
                 "power", "tags", "ai", "general", "advanced",
             ])
         #expect(WindowPage.main + WindowPage.settings == WindowPage.allCases)
@@ -42,7 +42,7 @@ private func approval(_ answer: Journal.Entry.Approval.Answer) -> Journal.Entry.
 
     @Test func settingsAreFoundByTheirWords() {
         #expect(WindowPage.settings(matching: "") == WindowPage.settings)
-        #expect(WindowPage.settings(matching: "battery") == [.power])
+        #expect(WindowPage.settings(matching: "battery") == [.notch, .power])
         #expect(WindowPage.settings(matching: "Touch ID") == [.activity])
         #expect(WindowPage.settings(matching: "let claude look") == [.claude])
         #expect(WindowPage.settings(matching: "show what skymac is doing") == [.voice])

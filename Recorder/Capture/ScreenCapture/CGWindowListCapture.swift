@@ -378,6 +378,10 @@ public actor CGWindowListCapture {
         }
         logCaptureResumeIfNeeded()
 
+        // Where the windows with words are just before the picture, since they may shrink or go while it is taken.
+        let marked = PrivateWindow.overlays
+        let listBefore = marked.isEmpty ? nil : windowServer.onScreenWindows()
+
         // Capture the frame using CGWindowList with filtering. Per-tick pool
         // drains the autoreleased CoreGraphics temporaries from the capture
         // call itself; the returned CGImage is retained out of the pool.
@@ -393,13 +397,17 @@ public actor CGWindowListCapture {
             return nil
         }
         // One may have been taken out after the windows were looked through. Then the picture may show it.
-        let isLate = windowServer.onScreenWindows()?.contains { window in
+        let listAfter = windowServer.onScreenWindows()
+        let isLate = listAfter?.contains { window in
             guard Self.isOwnWindowKeptOut(window), shouldConsiderWindowForCapture(window, displayBounds: windowServer.displayBounds(displayID)),
                   let windowID = window[kCGWindowNumber as String] as? CGWindowID else { return false }
             return !excludedIDs.contains(windowID)
         } ?? PrivateWindow.isShowing
         if isLate { return nil }
-        let cgImage = captureResult.image
+        guard let cgImage = paintingOverlays(captureResult.image, displayID: displayID, marked: marked, before: listBefore, after: listAfter) else {
+            Log.warning("[Masking] Dropping frame: a window with words could not be painted over", category: .capture)
+            return nil
+        }
         let displaySurfaceBytes = Self.estimatedImageSurfaceBytes(width: cgImage.width, height: cgImage.height)
         lastDisplaySurfaceBytes = displaySurfaceBytes
         updatePersistentCaptureNativeLedger()
@@ -495,7 +503,7 @@ public actor CGWindowListCapture {
                 redactionContextByWindowID: redactionContextByWindowID,
                 redactionWindowOrder: redactionWindowOrder,
                 visibleWindowContext: visibleWindowContext,
-                captureBlockReason: hasExclusionRules(config) || PrivateWindow.isShowing ? Self.windowListUnavailableReason : nil
+                captureBlockReason: hasExclusionRules(config) || PrivateWindow.isShowing || !PrivateWindow.overlays.isEmpty ? Self.windowListUnavailableReason : nil
             )
         }
 
@@ -818,6 +826,38 @@ public actor CGWindowListCapture {
             visibleWindowContext: visibleWindowContext,
             captureBlockReason: captureBlockReason
         )
+    }
+
+    /// Paints solid over the windows in `PrivateWindow.overlays`, wherever they were around the picture and wherever skymac
+    /// says they held words. It is no redaction: the frame keeps its window's name. Nil when the frame must be dropped:
+    /// the list or a window's bounds cannot be read, one appeared while the picture was taken, or the paint failed.
+    private func paintingOverlays(
+        _ image: CGImage, displayID: CGDirectDisplayID, marked: [CGWindowID: CGRect],
+        before: [[String: Any]]?, after: [[String: Any]]?
+    ) -> CGImage? {
+        let marks = PrivateWindow.overlays
+        if marked.isEmpty && marks.isEmpty { return image }
+        guard let after, marked.isEmpty || before != nil else { return nil }
+        var rects: [CGRect] = []
+        for id in Set(marked.keys).union(marks.keys) {
+            for (list, isAfter) in [(before ?? [], false), (after, true)] {
+                for window in list where window[kCGWindowNumber as String] as? CGWindowID == id && window[kCGWindowIsOnscreen as String] as? Bool != false {
+                    // One that came while the picture was taken may be in it at any size.
+                    if isAfter, marked[id] == nil { return nil }
+                    guard let dictionary = window[kCGWindowBounds as String] as? [String: Any],
+                          let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary) else { return nil }
+                    rects.append(bounds)
+                }
+            }
+            rects += [marked[id], marks[id]].compactMap { $0 }
+        }
+        let display = windowServer.displayBounds(displayID)
+        guard !display.isEmpty else { return nil }
+        let scale = CGFloat(image.width) / display.width
+        let regions = rects.map { $0.intersection(display) }.filter { !$0.isNull && !$0.isEmpty }.map { rect in
+            CGRect(x: (rect.minX - display.minX) * scale, y: (rect.minY - display.minY) * scale, width: rect.width * scale, height: rect.height * scale)
+        }
+        return ExcludedWindowMasker.paint(image, regions: regions)
     }
 
     /// An ordinary window of this app whose sharing type is none. The sharing type alone does not keep

@@ -48,6 +48,23 @@ enum ExcludedWindowMasker {
         return imageFactory(context)
     }
 
+    /// Fills `regions` with the notch's own dark, over whole pixels. No blur, so it costs little. Nil when a step fails.
+    static func paint(
+        _ image: CGImage,
+        regions: [CGRect],
+        contextFactory: (CGImage) -> CGContext? = makeContext,
+        imageFactory: (CGContext) -> CGImage? = { $0.makeImage() }
+    ) -> CGImage? {
+        guard !regions.isEmpty else { return image }
+        guard regions.allSatisfy({ isDrawable($0) }), let context = contextFactory(image) else { return nil }
+        let height = CGFloat(image.height)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.setBlendMode(.copy)
+        context.setFillColor(CGColor(srgbRed: 0x10 / 255, green: 0x0D / 255, blue: 0x26 / 255, alpha: 1))
+        context.fill(regions.map { CGRect(x: $0.minX, y: height - $0.maxY, width: $0.width, height: $0.height).integral })
+        return imageFactory(context)
+    }
+
     static func makeContext(_ image: CGImage) -> CGContext? {
         guard let colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         return CGContext(
