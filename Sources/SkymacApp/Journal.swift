@@ -41,6 +41,12 @@ final class Journal {
             /// Why it ended.
             var ending: String?
         }
+        /// One command: how it ended and how long it took. What it was and printed is only sealed.
+        struct Command: Codable, Sendable, Equatable {
+            var code: Int32?
+            var ending: String
+            var seconds: Double
+        }
         var id: UUID
         var started: Date
         var ended: Date
@@ -62,6 +68,7 @@ final class Journal {
         /// is written here, and the origin as "typed".
         var from: String? = nil
         var access: [Access]? = nil
+        var commands: [Command]? = nil
 
         var written: Entry {
             var entry = self
@@ -160,6 +167,14 @@ final class Journal {
         let access = access.filter { $0.what != .used || !before.contains($0) }
         guard !access.isEmpty else { return }
         entries[index].access = Array((before + access).suffix(RequestNotes.mostAccess))
+        save()
+    }
+
+    /// A command that ended after its request had.
+    func add(_ command: Entry.Command, to id: UUID) {
+        if !isLoaded { take(Self.read(file)) }
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].commands = Array(((entries[index].commands ?? []) + [command]).suffix(RequestNotes.mostAccess))
         save()
     }
 
@@ -399,11 +414,13 @@ final class Journal {
         case "runs": "it may run a shortcut or a script"
         case "privacyPane": "that pane takes only exact steps that you ticked"
         case "secretTyping": "nothing is typed into a field that holds a secret"
+        case "commandFiles": "what commands made is not opened for anyone"
         default: "of one of skymac’s rules"
         }
     }
 
     nonisolated private static let codes: [(words: String, code: String)] = [
+        ("that is in the folder that commands write in", "commandFiles"),
         ("skymac and Claude do not control themselves", "ownApp"),
         ("it may change a setting", "setting"),
         ("it may run a shortcut or a script", "runs"),
@@ -557,6 +574,31 @@ final class RequestNotes {
         // The card says only yes or no. A no that took all of its time was no answer.
         let answer: Journal.Entry.Approval.Answer = yes ? .allowed : waiting.isSecond ? .dismissed : seconds >= waiting.limit - 0.5 ? .timedOut : .declined
         running?.entry.approvals.append(Journal.Entry.Approval(app: waiting.app, kind: waiting.kind, answer: answer, seconds: seconds))
+    }
+
+    /// Sealed commands that one request keeps, and the characters of each part of one.
+    nonisolated static let mostCommands = 40, mostKept = 2000
+
+    /// A command begins, with nil, and has ended. What it was and printed is only kept sealed, while the request runs.
+    func command(_ id: String, _ command: String, _ run: Hands.CommandRun?) {
+        guard let journal else { return }
+        func cut(_ text: String) -> String { text.count > Self.mostKept ? text.prefix(Self.mostKept) + "…" : text }
+        let line = run.map { Journal.Entry.Command(code: $0.code, ending: $0.ending, seconds: $0.seconds) }
+        guard running?.id == id else {
+            if let line, let entry = UUID(uuidString: id) { journal.add(line, to: entry) }
+            return
+        }
+        var kept = running?.details.commands ?? []
+        if let run, let line {
+            let before = running?.entry.commands ?? []
+            running?.entry.commands = Array((before + [line]).suffix(Self.mostAccess))
+            if !kept.isEmpty {
+                kept[kept.count - 1] += [("Printed", run.out), ("Errors", run.error)].filter { !$0.1.isEmpty }.map { "\n\($0.0):\n\(cut($0.1))" }.joined()
+            }
+        } else {
+            kept = Array((kept + [cut(command)]).suffix(Self.mostCommands))
+        }
+        running?.details.commands = kept
     }
 
     /// What was asked, ticked, refused, used and when it ended. By name it is only kept sealed, while the request runs.

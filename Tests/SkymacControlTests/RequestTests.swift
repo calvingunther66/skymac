@@ -3,9 +3,10 @@ import Testing
 
 @testable import SkymacControl
 
-/// Which request may go on. Nothing here acts: the only step is to wait.
+/// Which request may go on. Nothing here acts: the only step is to wait. One at a time: the look through the installed
+/// apps below holds the main actor for about a second, and a step's end is timed here.
 @MainActor
-@Suite struct RequestTests {
+@Suite(.serialized) struct RequestTests {
     private let hands = Hands(log: ActionLog(nil)) { _ in true }
     private let over = StepResult.failed(HandsError.over.localizedDescription)
     private let stopped = StepResult.failed(HandsError.stopped.localizedDescription)

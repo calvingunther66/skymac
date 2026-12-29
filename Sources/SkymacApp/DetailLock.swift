@@ -16,6 +16,8 @@ struct Details: Codable, Sendable, Equatable {
     var steps: [Step]
     /// What was asked for beyond the gate, in full.
     var access: [String]? = nil
+    /// Each command with what it printed.
+    var commands: [String]? = nil
 }
 
 /// Asks the person to prove that they are there. A test puts its own in this place.

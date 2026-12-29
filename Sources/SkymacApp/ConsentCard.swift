@@ -264,7 +264,7 @@ struct ConsentView: View {
         if let app = item.app {
             Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable()
         } else {
-            Image(systemName: "arrow.up.forward.square").resizable().scaledToFit().padding(2)
+            Image(systemName: item.kind == .shell ? "terminal" : "arrow.up.forward.square").resizable().scaledToFit().padding(2)
         }
     }
 }

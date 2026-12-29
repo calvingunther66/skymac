@@ -36,6 +36,11 @@ final class MacTools: ToolHost {
         request != nil && request == hands.request && !hands.isOutside && hands.hidden.isAllowed() ? MCPServer.taskTools : []
     }
 
+    /// Only skymac's own Claude in the person's foreground request runs commands, while it may ask for them.
+    func commands(for request: String?) -> [[String: Any]] {
+        request != nil && request == hands.request && !hands.isOutside && hands.mayAskConsent(false) ? MCPServer.shellTools : []
+    }
+
     /// Only for the request that is running now. An old one gets nothing done and sees nothing.
     func call(_ tool: String, _ arguments: [String: Any], for request: String?) async -> ToolReply {
         let line = hands.isBeside(request) ? request ?? "" : ""
@@ -60,6 +65,7 @@ final class MacTools: ToolHost {
                 return reply
             case "act": return await act(arguments, for: request)
             case "consent": return await consent(arguments, for: request)
+            case "shell": return await shell(arguments, for: request)
             case "task", "tasks": return onTask(tool, arguments, request ?? "")
             case "say", "listen":
                 let reply = tool == "say" ? await conversation?.say(arguments) : await conversation?.listen(arguments, for: request)
@@ -81,7 +87,7 @@ final class MacTools: ToolHost {
         var wishes: [Consent.Wish] = []
         for item in raw {
             guard let kind = (item["kind"] as? String).flatMap(Consent.Kind.init), item["times"] == nil || item["times"] as? Int != nil else {
-                return ToolReply("Each item needs a kind: use, press, keys, type or open. times is a number.", isError: true)
+                return ToolReply("Each item needs a kind: use, press, keys, type, open or shell. times is a number.", isError: true)
             }
             // A word that is not known is refused, not left out.
             let names = item["may"] == nil ? [] : item["may"] as? [String]
@@ -93,6 +99,16 @@ final class MacTools: ToolHost {
                 kind: kind, app: item["app"] as? String ?? "", text: item["text"] as? String ?? "", dialog: item["dialog"] as? String, window: item["window"] as? String, times: item["times"] as? Int ?? 1, may: Set(may)))
         }
         switch await hands.askConsent(why, wishes, for: request) {
+        case .done(let text): return ToolReply(text)
+        case .failed(let text): return ToolReply("Not done: \(text)", isError: true)
+        }
+    }
+
+    private func shell(_ arguments: [String: Any], for request: String?) async -> ToolReply {
+        guard let command = arguments["command"] as? String, arguments["seconds"] == nil || arguments["seconds"] as? Int != nil else {
+            return ToolReply("shell needs command, and seconds is a number.", isError: true)
+        }
+        switch await hands.shell(command, seconds: arguments["seconds"] as? Int ?? 60, for: request) {
         case .done(let text): return ToolReply(text)
         case .failed(let text): return ToolReply("Not done: \(text)", isError: true)
         }

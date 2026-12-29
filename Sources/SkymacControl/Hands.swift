@@ -226,6 +226,21 @@ public final class Hands {
     lazy var shownFields: @MainActor (NSRunningApplication) -> [String] = { [unowned self] in textFields(of: $0) }
     /// Whether a key was pressed just now, in any app.
     lazy var isTyping: @MainActor () -> Bool = { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) <= 0.8 }
+    /// Where the folders of commands are. Nil, and there are none. See `HandsShell.swift`.
+    public var shellFolder: URL?
+    var shell = ShellState()
+    /// A command begins, with nil, and has ended: the request, the command and how it went. It only reports.
+    public var onCommand: @MainActor (String, String, CommandRun?) -> Void = { _, _, _ in }
+    /// `isCommandRunning` changed.
+    public var onCommandRunning: @MainActor () -> Void = {}
+    // What starts a command and what tries the fence. A test puts its own in these places.
+    lazy var runFenced: @MainActor (Fence.Job, Fence.Handle) async -> Fence.Outcome = { job, handle in await Hands.onThread { Fence.run(job, handle) } }
+    lazy var checkFence: @MainActor (_ folder: String, _ developer: String) async -> Bool? = { folder, developer in
+        await Hands.onThread { Fence.check(folder: folder, developer: developer) }
+    }
+    lazy var developer: @MainActor () async -> String = { await Fence.developer() }
+    /// What an open by that name or path would open. A test puts its own in this place.
+    lazy var resolved: @MainActor (String) -> OpenTarget? = { [weak self] in self?.executor.resolveOpen($0) }
     var isAskingConsent = false
     var expiry: Task<Void, Never>?
     var ends: [(NotificationCenter, any NSObjectProtocol)] = []
@@ -326,6 +341,7 @@ public final class Hands {
     /// The person asked for something: that alone lifts a Stop. Returns the request's id, which
     /// every step has to bring. A request that was still running may do nothing more.
     public func begin(session: String? = nil) -> String {
+        shell.running?.cancel()
         hidden.end()
         letPagesGo(work)
         gone = [:]
@@ -361,6 +377,7 @@ public final class Hands {
 
     /// The request is done or given up. What it still has under way may do nothing more.
     public func end() {
+        shell.running?.cancel()
         let done = work
         work = nil
         hidden.end()
@@ -389,6 +406,7 @@ public final class Hands {
 
     public func stop() {
         isStopped = true
+        shell.running?.cancel()
         executor.releaseAll()
         endTasks(why: "the person pressed Stop")
         hidden.end()
@@ -1255,6 +1273,11 @@ public final class Hands {
 
     func open(_ what: String, show: Bool, doubt: Doubt?, for request: String?) async throws(HandsError) -> StepResult {
         let context = AppContext(name: what, bundleID: nil)
+        // Before anything is asked: no yes and no consent covers it.
+        if opensCommandFiles(what) {
+            refuse(.open(what), context, Self.commandFiles, for: request)
+            return .failed("not allowed: \(Self.commandFiles)")
+        }
         let pass = Pass()
         if let refusal = try await permit(.open(what), nil, context, says: "open \(what)", doubt: doubt, pass: pass, for: request) { return refusal }
         await takeTurn(for: request)
@@ -1315,6 +1338,10 @@ public final class Hands {
 
     /// Judged and logged like any open. Where it cannot be done out of sight, it is not done at all.
     func openHidden(_ what: String, doubt: Doubt? = nil, for request: String?) async throws(HandsError) -> StepResult {
+        if opensCommandFiles(what) {
+            refuse(.open(what), AppContext(name: what, bundleID: nil), Self.commandFiles, for: request)
+            return .failed("not allowed: \(Self.commandFiles)")
+        }
         let says = "open \(what) out of sight"
         if let refusal = try await permit(.open(what), nil, AppContext(name: what, bundleID: nil), says: says, doubt: doubt, consents: false, for: request) { return refusal }
         let name = what.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1607,4 +1634,74 @@ public enum RealClick {
         return !InjectedInput.isOurs(cg) && cg.getIntegerValueField(.eventSourceUnixProcessID) == 0
             && cg.getIntegerValueField(.eventSourceStateID) == Int64(CGEventSourceStateID.hidSystemState.rawValue)
     }
+}
+
+// MARK: Commands
+
+extension Hands {
+    /// The one way to a command: the person's own running request, not stopped, and a grant of theirs. Commands run one
+    /// at a time, in the grant's folder and in macOS's fence, and only once that fence was seen to hold. `.failed` if
+    /// none ran to its own end.
+    public func shell(_ command: String, seconds: Int = 60, for request: String?) async -> StepResult {
+        do { return try await commanding(command, seconds, request) } catch { return .failed(error.localizedDescription) }
+    }
+
+    private func commanding(_ command: String, _ seconds: Int, _ request: String?) async throws(HandsError) -> StepResult {
+        try check(request)
+        guard let request, request == self.request, !isOutside, !isBeside(request) else {
+            return .failed("commands are only for the person's own request. Do not try another way.")
+        }
+        guard (1...Self.mostCommand).contains(command.count), !command.contains("\0") else { return .failed("a command is 1 to \(Self.mostCommand) characters.") }
+        guard (1...Self.mostSeconds).contains(seconds) else { return .failed("seconds is 1 to \(Self.mostSeconds).") }
+        let ask = "ask with consent first, kind shell, once for the whole task."
+        guard shellGrant != nil else { return .failed(ask) }
+        while shell.running != nil { try await pause(0.05, for: request) }
+        guard let grant = shellGrant else { return .failed(ask) }
+        // From here on, whatever ends the grant ends this.
+        let handle = Fence.Handle()
+        if shell.grant != grant.id { (shell.grant, shell.count) = (grant.id, 0) }
+        shell.running = handle
+        onCommandRunning()
+        defer {
+            shell.running = nil
+            onCommandRunning()
+        }
+        listen()
+        var holds: Bool { shellGrant?.id == grant.id && !handle.isCancelled && self.request == request }
+        guard let folder = folder(of: grant.id) else { return .failed("the folder for commands could not be made. Nothing was run.") }
+        let developer = await developer()
+        guard holds else { return .failed(Self.commandEnded) }
+        if !shell.checked.contains(grant.id) {
+            let held = await checkFence(folder, developer)
+            guard holds else { return .failed(Self.commandEnded) }
+            guard let held else {
+                log.write(app: "", step: "command", verdict: "not run", detail: "the fence could not be tried")
+                return .failed("macOS's fence could not be tried to the end, so nothing was run. The Mac may be short of memory or busy. Try again later, or tell the person.")
+            }
+            guard held else {
+                log.write(app: "", step: "command", verdict: "not run", detail: "the fence did not hold")
+                endCommands(of: grant.id)
+                return .failed("macOS did not hold the fence, so nothing was run, and the access to commands has ended. Do not try another way. Tell the person.")
+            }
+            shell.checked.insert(grant.id)
+        }
+        onCommand(request, command, nil)
+        let outcome = await runFenced(Fence.Job(command: command, folder: folder, developer: developer, seconds: Double(seconds)), handle)
+        // The folder was used now.
+        utimes(folder, nil)
+        let run = CommandRun(
+            code: outcome.code, ending: outcome.ending.rawValue, seconds: outcome.seconds, out: Self.printed(outcome.out), error: Self.printed(outcome.error))
+        if outcome.ending != .notRun { shell.count += 1 }
+        // Counts, a code and a time, and nothing of the command.
+        let code = run.code.map { "exit \($0), " } ?? ""
+        log.write(app: "", step: "command", verdict: run.ending, detail: "\(code)\(Int(run.seconds.rounded())) s, \(shell.count) so far")
+        onCommand(request, command, run)
+        // A use is noted in the request that runs, so not for one that was replaced.
+        if self.request == request, let item = shellGrant?.items.first(where: { $0.kind == .shell }), shellGrant?.id == grant.id { onConsent(.used(item)) }
+        guard holds, outcome.ending != .access else { return .failed(Self.commandEnded) }
+        if outcome.ending == .notRun { return .failed("the command could not be started. Nothing was run.") }
+        return .done(Self.reply(run, seconds: seconds))
+    }
+
+    static let commandEnded = "access to commands ended, so the command was ended or not run."
 }
