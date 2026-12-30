@@ -92,9 +92,10 @@ The fourth tab, **Day**, has a timer above and the next events below.
 **Timer.** 5, 15, 25 or 45 minutes start at once; − and + set another length from 1 to 180 minutes, with **Start**. One timer at
 a time, with Pause or Resume, +5 min and Cancel. It needs no permission.
 
-- Closed, the notch shows the minutes left in place of the battery's percentage ("12 min", "1 min" in the last one, with a pause
-  mark while paused; beside a real notch the battery's cells give way too) and wakes once a minute at the most. Only while the Day tab is open is it drawn once a second. With no timer
-  and the tab shut, nothing is due. A lip has no words, so it does not show the minutes.
+- Closed, the notch counts down live in place of the battery's percentage ("12:04", with a small timer beside it, or a pause mark
+  while paused; beside a real notch the battery's cells give way too). It is drawn once a second only while a timer runs and shows,
+  closed or on the Day tab. As a lip or in full screen it shows no time and wakes once a minute at the most. With no timer and the
+  tab shut, nothing is due.
 - At the end the closed notch says **Time is up** until you click it, or for 10 minutes from when it was first on the screen; a locked
   or sleeping screen does not count. It opens nothing and takes no focus. Work of skymac (also with "Show what skymac is doing"
   off), extra access, an approval card and a full-screen app come first, and the word shows after them. A lip grows to say it,
@@ -228,7 +229,7 @@ The timer and the next events, all of it only tried in tests with a pretend cloc
 39. The four tabs, the timer's buttons and "Start" in the panel that is never key: not tried yet.
 40. The end of a timer: "Time is up", the one sound, its loudness, and the output it uses: not tried yet.
 41. No sound with the screen locked, "Time is up" still there after unlocking, and what a Mac that slept through the end shows at wake: not tried yet.
-42. The minutes in the closed notch over a long timer, and Activity Monitor with a timer running and the tab shut: not tried yet.
+42. The live time in the closed notch over a long timer, and Activity Monitor with a timer running and the tab shut: not tried yet.
 43. A timer over a quit and a start of skymac: not tried yet.
 44. "Show my next events" on a freshly signed build: macOS's question, its words, and both answers: not tried yet.
 45. A yes given later in System Settings shows events without a restart: not tried yet.

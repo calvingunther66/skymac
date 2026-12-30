@@ -35,6 +35,8 @@ protocol Chime: AnyObject { func play() }
 /// What the closed notch says of the timer or the next event, in place of the battery's percentage.
 struct ClosedDay: Equatable {
     var text, spoken: String
+    /// Marked as a timer, since a next event's time looks alike.
+    var isRunning = false
     var isPaused = false
     var isTimeUp = false
     static let timeUp = ClosedDay(text: "Time is up", spoken: "Time is up", isTimeUp: true)
@@ -100,6 +102,9 @@ final class DayWatch {
             arm()
         }
     }
+
+    /// The closed notch shows the time left, so it is drawn anew each second too. Not as a lip, nor in full screen.
+    var isCounted = false { didSet { if isCounted != oldValue { arm() } } }
 
     private let source: any EventSource
     private let chime: any Chime
@@ -232,7 +237,7 @@ final class DayWatch {
         let now = now()
         if let left = timer.left(at: now) {
             let isPaused = if case .paused = timer { true } else { false }
-            return ClosedDay(text: "\(NotchTimer.minutes(left)) min", spoken: NotchTimer.spoken(left) + (isPaused ? ", paused" : ""), isPaused: isPaused)
+            return ClosedDay(text: NotchTimer.clock(left), spoken: NotchTimer.spoken(left) + (isPaused ? ", paused" : ""), isRunning: !isPaused, isPaused: isPaused)
         }
         guard defaults.bool(forKey: Self.closedKey), isWanted, let event = events.first(where: { $0.start > now && $0.start <= now + Self.soon }) else { return nil }
         // The time, never the title.
@@ -276,9 +281,9 @@ final class DayWatch {
         let now = now()
         var due: [Date] = []
         switch timer {
-        // Closed, the minutes change once a minute. Open, the seconds each second.
+        // Where the time left shows, each second. Elsewhere once a minute.
         case .running(let end):
-            let step = isWatched ? 1.0 : 60
+            let step = isWatched || isCounted ? 1.0 : 60
             due.append(end - max((end.timeIntervalSince(now) / step).rounded(.up) - 1, 0) * step)
         case .over: if let seenSince { due.append(seenSince + NotchTimer.stays) }
         case .none, .paused: break
@@ -315,7 +320,7 @@ final class DayWatch {
         guard let due else { return }
         let wait = max(due.timeIntervalSince(now()), 0.05)
         let alarm = Foundation.Timer(timeInterval: wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        alarm.tolerance = isWatched ? 0.1 : min(wait / 10, 2)
+        alarm.tolerance = isWatched || isCounted ? 0.1 : min(wait / 10, 2)
         RunLoop.main.add(alarm, forMode: .common)
         self.alarm = alarm
     }

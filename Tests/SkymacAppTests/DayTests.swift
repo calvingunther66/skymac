@@ -311,9 +311,9 @@ private func rows(_ look: DayLook) -> [DayLook.Row] { if case .list(let rows) = 
         day.perform(.change(500))
         #expect(day.minutes == 180)
         day.perform(.start(25))
-        #expect(day.closed?.text == "25 min" && day.closed?.spoken == "25 minutes left")
+        #expect(day.closed?.text == "25:00" && day.closed?.isRunning == true && day.closed?.spoken == "25 minutes left")
         desk.now += 13 * 60 + 56
-        #expect(day.look(isHidden: false).timer == .running("11:04", spoken: "12 minutes left") && day.closed?.text == "12 min")
+        #expect(day.look(isHidden: false).timer == .running("11:04", spoken: "12 minutes left") && day.closed?.text == "11:04")
         day.perform(.pause)
         desk.now += 3600
         #expect(day.look(isHidden: false).timer == .paused("11:04", spoken: "12 minutes left, paused") && day.closed?.isPaused == true)
@@ -321,7 +321,7 @@ private func rows(_ look: DayLook) -> [DayLook.Row] { if case .list(let rows) = 
         day.perform(.resume)
         #expect(day.timer == .running(desk.now + 964))
         desk.now += 920
-        #expect(day.closed?.text == "1 min" && day.closed?.spoken == "1 minute left")
+        #expect(day.closed?.text == "0:44" && day.closed?.spoken == "1 minute left")
         day.perform(.cancel)
         #expect(day.timer == .none && day.closed == nil && desk.defaults.object(forKey: DayWatch.endsKey) == nil)
         for _ in 0..<50 { day.perform(.addFive) }
@@ -338,13 +338,19 @@ private func rows(_ look: DayLook) -> [DayLook.Row] { if case .list(let rows) = 
         #expect(day.due == nil && !day.isArmed)
         day.isWatched = false
         day.perform(.start(25))
-        // Closed, once a minute. Open, once a second.
+        // Out of sight, once a minute. Closed or open where the time shows, once a second.
         #expect(day.isArmed && day.due == desk.now + 60)
         desk.now += 30.5
         #expect(day.due == desk.now + 29.5)
         day.isWatched = true
         #expect(day.due == desk.now + 0.5)
         day.isWatched = false
+        day.isCounted = true
+        #expect(day.due == desk.now + 0.5)
+        desk.now += 0.5
+        #expect(day.closed?.text == "24:29")
+        day.isCounted = false
+        #expect(day.due == desk.now + 29)
         day.perform(.pause)
         #expect(day.due == nil && !day.isArmed)
         day.perform(.cancel)
@@ -388,10 +394,10 @@ private func rows(_ look: DayLook) -> [DayLook.Row] { if case .list(let rows) = 
         let desk = DayDesk()
         desk.watch().perform(.start(25))
         desk.now += 600
-        #expect(desk.watch().closed?.text == "15 min")
+        #expect(desk.watch().closed?.spoken.hasPrefix("15 minutes left") == true)
         desk.watch().perform(.pause)
         desk.now += 86_400
-        #expect(desk.watch().closed?.text == "15 min")
+        #expect(desk.watch().closed?.spoken.hasPrefix("15 minutes left") == true)
         desk.watch().perform(.resume)
         desk.now += 901
         // It ended while skymac was not running: over, without a sound.
@@ -624,7 +630,7 @@ private func rows(_ look: DayLook) -> [DayLook.Row] { if case .list(let rows) = 
 
     /// Nothing of the closed notch lies under the camera: what is drawn there is its plain surface.
     @Test func theClosedNotchLeavesTheCameraFree() throws {
-        for day in [ClosedDay(text: "180 min", spoken: "", isPaused: true), .timeUp, ClosedDay(text: "12:30 PM", spoken: "")] {
+        for day in [ClosedDay(text: "180:00", spoken: "", isPaused: true), ClosedDay(text: "180:00", spoken: "", isRunning: true), .timeUp, ClosedDay(text: "12:30 PM", spoken: "")] {
             var look = NotchPanelTests.look(safeTop: 38, cutout: 180, power: PowerFacts.made(100, ac: true, charging: true))
             look.day = day
             let host = IslandHost(rootView: IslandView(island: Island.notched(), notch: look))
@@ -641,7 +647,7 @@ private func rows(_ look: DayLook) -> [DayLook.Row] { if case .list(let rows) = 
 
     @Test func theClosedNotchKeepsItsSize() {
         var island = Island.notched()
-        for day in [ClosedDay(text: "180 min", spoken: "", isPaused: true), .timeUp, ClosedDay(text: "12:30 PM", spoken: "")] {
+        for day in [ClosedDay(text: "180:00", spoken: "", isPaused: true), ClosedDay(text: "180:00", spoken: "", isRunning: true), .timeUp, ClosedDay(text: "12:30 PM", spoken: "")] {
             var look = NotchPanelTests.look(power: PowerFacts.made(100, ac: true, charging: true))
             look.day = day
             #expect(IslandHost(rootView: IslandView(island: island, notch: look)).fittingSize == CGSize(width: 192, height: 30))
@@ -682,7 +688,7 @@ struct DayPictureTests {
             if name == "events" { try draw(name + "-contrast", view, contrast: true) }
         }
         let closed: [(String, ClosedDay)] = [
-            ("closed-timer", ClosedDay(text: "12 min", spoken: "")), ("closed-paused", ClosedDay(text: "12 min", spoken: "", isPaused: true)),
+            ("closed-timer", ClosedDay(text: "12:04", spoken: "", isRunning: true)), ("closed-paused", ClosedDay(text: "12:04", spoken: "", isPaused: true)),
             ("closed-over", .timeUp), ("closed-event", ClosedDay(text: "14:30", spoken: "")),
         ]
         for (name, day) in closed {

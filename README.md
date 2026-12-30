@@ -106,7 +106,7 @@ rests on it, or on a click, to four tabs:
 - **Files**: a shelf. Drag files to the notch, go elsewhere, and drag them out again, or send them with AirDrop. skymac only
   points to them: nothing is moved, copied or deleted. Files from Mail, Photos or a browser that have no place yet are kept as
   skymac's own copies, which go to the Trash when you remove them. Claude gets no tool for the shelf.
-- **Day**: a timer, and your next events. The closed notch shows the minutes left, then "Time is up", with one soft sound you
+- **Day**: a timer, and your next events. The closed notch counts down the time left, then "Time is up", with one soft sound you
   can switch off. **Show my next events** is off until you press it, and only then does macOS ask for your calendar. It shows
   today's and tomorrow's next three, read only, with **Join** for a link to a known video-call service. Titles stay in memory
   and Claude gets no tool for them or for the timer.

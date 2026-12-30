@@ -89,7 +89,7 @@ struct NotchView: View {
                     if look.day == nil { Text(verbatim: "\(percent)%").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(SkyColor.quiet) }
                 }
                 if let day = look.day {
-                    if day.isPaused { Image(systemName: "pause.fill").font(.system(size: 8)).foregroundStyle(SkyColor.quiet) }
+                    if day.isPaused || day.isRunning { Image(systemName: day.isPaused ? "pause.fill" : "timer").font(.system(size: day.isPaused ? 8 : 10)).foregroundStyle(SkyColor.quiet) }
                     Text(verbatim: day.text).font(.system(size: 11, weight: day.isTimeUp ? .semibold : .medium)).monospacedDigit()
                         .foregroundStyle(day.isTimeUp ? SkyColor.ink : SkyColor.quiet).fixedSize()
                 }

@@ -302,6 +302,7 @@ final class IslandPanel {
         if window == nil, island.shape != .none || observers.isEmpty { effects += island.take(.covered(isCovered), at: now) }
         observe()
         show()
+        day?.isCounted = window != nil && island.shape == .rest
         if island.showsTimeUp, window != nil { day?.seen() }
         run(effects)
         // It may have shrunk away from under the pointer.
@@ -498,6 +499,7 @@ final class IslandPanel {
 
     private func tearDown() {
         day?.isWatched = false
+        day?.isCounted = false
         hide()
         power.stop()
         clips?.stop()
