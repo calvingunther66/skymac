@@ -84,14 +84,16 @@ struct Island: Equatable {
     enum Shape { case none, lip, rest, pill, peek, open }
     /// The notch as they have set it. Without one there is only the pill.
     struct Notch: Equatable { var opensOnHover = true, isSmall = false, hasShelf = true }
-    enum Tab { case power, clipboard, files }
+    enum Tab { case power, clipboard, files, day }
+    /// Pressed on the Day tab: the timer's buttons, "Show my next events", and an event's Join by its id. No words of an event.
+    enum DayAction: Equatable { case start(Int), change(Int), pause, resume, addFive, cancel, showEvents, join(String) }
     enum Failure: Equatable { case missing, start, noAnswer, other, said(String) }
     /// `says`: only for what was done on this Mac, without Claude.
     enum Ending: Equatable { case done(isSilent: Bool, says: String? = nil), stopped, failed(Failure) }
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, shell, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String), tasks }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips, lookAtShelf, showFile(Int), removeFile(Int), clearShelf, airDrop }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips, lookAtShelf, showFile(Int), removeFile(Int), clearShelf, airDrop, day(DayAction), dismissTimeUp }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -127,6 +129,10 @@ struct Island: Equatable {
         case shelfGrew
         /// Pressed on the Files tab: a row, its ✕, Clear and "AirDrop…".
         case showFile(Int), removeFile(Int), clearShelf, airDrop
+        /// The timer has ended and was not clicked away, or no longer.
+        case timeUp(Bool)
+        /// Pressed on the Day tab. And what it shows got other buttons by itself.
+        case day(DayAction), dayChanged
     }
 
     /// Seconds. The hold bridges the short wait between two steps.
@@ -156,6 +162,7 @@ struct Island: Equatable {
     private(set) var notch: Notch?
     private(set) var isCrowded = false
     private(set) var tab = Tab.power
+    private(set) var isTimeUp = false
     private var isCovered = false
     private var isAsking = false
     private var isListening = false
@@ -255,6 +262,8 @@ struct Island: Equatable {
             if isOpen, !isPinned, !isDragging { closesAt = now + Self.closeDelay }
             if let peek { self.peek?.ends = max(peek.ends, min(now + Self.peekAfterLeave, peek.limit)) }
         case .clicked:
+            // A click on it takes "Time is up" away.
+            if showsTimeUp { (isTimeUp, effects) = (false, effects + [.dismissTimeUp]) }
             // Shut, or open by hover: it stays open. The next click shuts it.
             isPinned.toggle()
             (isOpen, opensAt, closesAt) = (isPinned, nil, nil)
@@ -266,6 +275,18 @@ struct Island: Equatable {
             self.tab = tab
             // A click on it, so where the files are may be looked up.
             if tab == .files, showsShelf { effects.append(.lookAtShelf) }
+        case .timeUp(let isTimeUp):
+            if isTimeUp, !self.isTimeUp, notch != nil { effects.append(.announce("Time is up")) }
+            self.isTimeUp = isTimeUp
+        case .dayChanged: if showsDay { buttonsSince = now }
+        case .day(let action):
+            // "Show my next events" shows no title, and with the switch off it is drawn while skymac works.
+            let isAboutEvents = switch action { case .join: true; case .showEvents: isOn; default: false }
+            guard isAboutEvents ? showsEvents : showsDay, mayPress(now) else { break }
+            effects.append(.day(action))
+            // Other buttons take their place.
+            if case .start = action { buttonsSince = now }
+            if action == .cancel { buttonsSince = now }
         case .dismissed: (isOpen, isPinned, isDragging, opensAt, closesAt) = (false, false, false, nil, nil)
         case .dragging(true):
             guard takesFiles else { break }
@@ -398,11 +419,23 @@ struct Island: Equatable {
         guard !isCovered, !isAsking, notch != nil || isOn && !isIdle else { return .none }
         if isOpen { return .open }
         if isOn && !isIdle { return mood.map { [.done, .stopped, .failed].contains($0) } == true ? .peek : .pill }
+        // It has to be read, also where there would be a lip.
+        if showsTimeUp { return .rest }
         return isCrowded || notch?.isSmall == true ? .lip : .rest
     }
 
     /// At the top edge. While menus reach there and something is shown about skymac, it is the pill below them instead.
-    var isAtTop: Bool { notch != nil && !(isCrowded && isOn && !isIdle) }
+    var isAtTop: Bool { notch != nil && !(isCrowded && (isOn && !isIdle || showsTimeUp && !isOpen)) }
+
+    /// "Time is up", once nothing of skymac's is in the way, shown or not: work, Stop and a card come first.
+    var showsTimeUp: Bool { isTimeUp && notch != nil && !isAsking && !isCovered && isIdle }
+    /// What the closed notch may say of the day: "Time is up" waits its turn.
+    func closed(_ day: ClosedDay?) -> ClosedDay? { day?.isTimeUp == true && !showsTimeUp ? nil : day }
+    var showsDay: Bool { shape == .open && tab == .day }
+    /// The titles of events: never while anything runs, as with the clipboard.
+    var showsEvents: Bool { showsDay && mood == nil && beside.isEmpty && lesson == nil }
+    /// Whether the timer's sound may be heard: not into an open microphone, nor over skymac's own words.
+    var allowsSound: Bool { !isListening && speech == nil && tool != .say && tool != .listen }
 
     /// What a view may say. With the switch off nothing about what skymac does, only the shape and the power.
     var shown: Island {
@@ -410,6 +443,8 @@ struct Island: Equatable {
         var quiet = Island()
         (quiet.isOn, quiet.notch, quiet.isCrowded, quiet.isCovered, quiet.isAsking) = (false, notch, isCrowded, isCovered, isAsking)
         (quiet.isRecording, quiet.isOpen, quiet.isPinned, quiet.tab) = (isRecording, isOpen, isPinned, tab)
+        // What it waits for is not in here, so it is asked now.
+        quiet.isTimeUp = isTimeUp && isIdle
         return quiet
     }
 
@@ -417,8 +452,8 @@ struct Island: Equatable {
     var showsClipboardList: Bool { shape == .open && tab == .clipboard && mood == nil && beside.isEmpty && lesson == nil }
 
     /// Whether files may be put down: the shelf is on, no card is up, and skymac does not work. A request that is over does not count.
-    /// Not on the pill below the menus, which has no tabs.
-    var takesFiles: Bool { notch?.hasShelf == true && isAtTop && !isAsking && !isCovered && !canStop && beside.isEmpty && lesson == nil }
+    /// Not on the pill below the menus, which has no tabs. "Time is up" below them does take them: it opens at the top.
+    var takesFiles: Bool { notch?.hasShelf == true && !(isCrowded && isOn && !isIdle) && !isAsking && !isCovered && !canStop && beside.isEmpty && lesson == nil }
     var showsShelf: Bool { shape == .open && tab == .files && takesFiles }
     /// A shape that can hold words, which the screen history paints over.
     var hasWords: Bool { ![.none, .lip, .rest].contains(shape) }

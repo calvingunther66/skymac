@@ -10,6 +10,8 @@ struct NotchLook: Equatable {
     var safeTop: CGFloat = 0, cutout: CGFloat = 0
     var showsBattery = true
     var power = PowerFacts()
+    /// The timer or the next event, in place of the percentage.
+    var day: ClosedDay?
 
     var rest: CGSize { safeTop > 0 ? CGSize(width: cutout + 128, height: safeTop) : CGSize(width: NotchView.restWidth, height: band) }
     var lip: CGSize { safeTop > 0 ? CGSize(width: cutout, height: safeTop) : NotchView.lip }
@@ -18,12 +20,12 @@ struct NotchLook: Equatable {
 }
 
 extension NotchLook {
-    @MainActor init(screen: NSScreen, power: PowerFacts) {
+    @MainActor init(screen: NSScreen, power: PowerFacts, day: ClosedDay? = nil) {
         let safeTop = screen.safeAreaInsets.top
         let cutout = safeTop > 0 ? screen.frame.width - (screen.auxiliaryTopLeftArea?.width ?? 0) - (screen.auxiliaryTopRightArea?.width ?? 0) : 0
         self.init(
             band: IslandPlace.band(screen: screen.frame, visible: screen.visibleFrame, safeTop: safeTop), safeTop: safeTop, cutout: cutout,
-            showsBattery: NotchSettings.showsBattery, power: power)
+            showsBattery: NotchSettings.showsBattery, power: power, day: day)
     }
 }
 
@@ -68,7 +70,7 @@ struct NotchView: View {
             .onTapGesture(perform: click)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("skymac notch")
-            .accessibilityValue([look.power.spoken, isRecording ? "recording" : nil].compactMap(\.self).joined(separator: ", "))
+            .accessibilityValue([look.day?.spoken, look.power.spoken, isRecording ? "recording" : nil].compactMap(\.self).joined(separator: ", "))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, click)
     }
@@ -81,12 +83,19 @@ struct NotchView: View {
                 SkyCursor(state: .idle, cell: 1)
                 if isRecording { Rectangle().fill(SkyColor.cellBlue).frame(width: 4, height: 4) }
                 Spacer(minLength: 0)
-                if look.showsBattery, let percent = look.power.percent {
+                // Beside a real notch there are 64 points: the battery gives way to the timer and the next event.
+                if look.showsBattery, look.safeTop == 0 || look.day == nil, let percent = look.power.percent {
                     BatteryCells(percent: percent, isCharging: look.power.isCharging)
-                    Text(verbatim: "\(percent)%").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(SkyColor.quiet)
+                    if look.day == nil { Text(verbatim: "\(percent)%").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(SkyColor.quiet) }
+                }
+                if let day = look.day {
+                    if day.isPaused { Image(systemName: "pause.fill").font(.system(size: 8)).foregroundStyle(SkyColor.quiet) }
+                    Text(verbatim: day.text).font(.system(size: 11, weight: day.isTimeUp ? .semibold : .medium)).monospacedDigit()
+                        .foregroundStyle(day.isTimeUp ? SkyColor.ink : SkyColor.quiet).fixedSize()
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12)
+            .padding(.trailing, look.safeTop > 0 && look.day != nil ? 4 : 12)
         }
     }
 }
@@ -124,16 +133,17 @@ struct NotchTabs: View {
     var choose: (Island.Tab) -> Void = { _ in }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             button("Power", .power)
             button("Clipboard", .clipboard)
             if hasShelf { button("Files", .files) }
+            button("Day", .day)
         }
     }
 
     private func button(_ title: String, _ value: Island.Tab) -> some View {
-        Button { choose(value) } label: { Text(title).frame(maxWidth: .infinity) }
-            .buttonStyle(IslandButton(isSelected: tab == value))
+        Button { choose(value) } label: { Text(title).lineLimit(1).frame(maxWidth: .infinity) }
+            .buttonStyle(IslandButton(isSelected: tab == value, inset: 6))
             .accessibilityAddTraits(tab == value ? .isSelected : [])
     }
 }

@@ -227,7 +227,8 @@ final class RealButtonView: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         let text = NSAttributedString(
             string: title,
-            attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: !isEnabled ? .secondaryLabelColor : prominent ? NSColor.white : .labelColor])
+            // As large as the notch's other buttons where it stands among them.
+            attributes: [.font: NSFont.systemFont(ofSize: bounds.height < 30 ? 12 : 14, weight: .semibold), .foregroundColor: !isEnabled ? .secondaryLabelColor : prominent ? NSColor.white : .labelColor])
         let size = text.size()
         text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
     }

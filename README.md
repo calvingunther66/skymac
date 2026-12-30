@@ -97,7 +97,7 @@ Shortcuts action of that name.
 ## The notch
 
 A dark notch at the top of the screen shows the battery and, while skymac works, what it is doing. It opens when the pointer
-rests on it, or on a click, to three tabs:
+rests on it, or on a click, to four tabs:
 
 - **Power**: the charge, the time left or until full, the charger, Low Power Mode and heat.
 - **Clipboard**: your last 20 text copies, after you choose **Keep my clipboard**. Click one to put it back, then press ⌘V.
@@ -106,6 +106,10 @@ rests on it, or on a click, to three tabs:
 - **Files**: a shelf. Drag files to the notch, go elsewhere, and drag them out again, or send them with AirDrop. skymac only
   points to them: nothing is moved, copied or deleted. Files from Mail, Photos or a browser that have no place yet are kept as
   skymac's own copies, which go to the Trash when you remove them. Claude gets no tool for the shelf.
+- **Day**: a timer, and your next events. The closed notch shows the minutes left, then "Time is up", with one soft sound you
+  can switch off. **Show my next events** is off until you press it, and only then does macOS ask for your calendar. It shows
+  today's and tomorrow's next three, read only, with **Join** for a link to a known video-call service. Titles stay in memory
+  and Claude gets no tool for them or for the timer.
 
 The clipboard promise: copies that are marked secret or that skymac recognises as one (password managers, one-time codes, keys,
 card numbers, recovery phrases) are dropped, as are copies from apps you list to be ignored. The rest stays in memory only, for an hour unless you choose otherwise, and is cleared
@@ -116,7 +120,7 @@ The voice panel's words and the notch's are painted over in skymac's own history
 recording may still capture them, and apps with the Accessibility grant may read them. Claude gets no tool for the history.
 
 On the Notch page: show the notch, hover or click, full or small lip, the battery when closed, the clipboard history, how long a
-copy is kept, Clear now, hidden text, the apps to ignore, the file shelf and Clear the shelf. See [docs/notch.md](docs/notch.md).
+copy is kept, Clear now, hidden text, the apps to ignore, the file shelf and Clear the shelf, the timer's sound, your next events, the next one when closed and which calendars. See [docs/notch.md](docs/notch.md).
 
 ## Memory and skills
 

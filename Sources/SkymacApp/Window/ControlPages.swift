@@ -112,6 +112,14 @@ struct NotchPage: View {
     var keepClipboard: (Bool) -> Void = { _ in }
     var clearClipboard: () -> Void = {}
     var clearShelf: () -> String? = { nil }
+    var nextEvents: () -> NextEvents = { NextEvents() }
+    var showNextEvents: (Bool, @escaping @MainActor @Sendable () -> Void) -> Void = { _, _ in }
+    var dayChanged: () -> Void = {}
+    @AppStorage(DayWatch.soundKey) private var sounds = true
+    @AppStorage(DayWatch.eventsKey) private var showsEvents = false
+    @AppStorage(DayWatch.closedKey) private var showsClosedEvent = false
+    @AppStorage(DayWatch.offKey) private var calendarsOff = ""
+    @State private var found = NextEvents()
     @AppStorage(NotchSettings.shelf) private var hasShelf = true
     @State private var shelfNote: String?
     @AppStorage(ClipWatcher.keepsKey) private var keeps = false
@@ -131,13 +139,65 @@ struct NotchPage: View {
             // Through the watcher: switching it on reads once.
             keeps: Binding(get: { keeps }, set: { keepClipboard($0); look() }), minutes: $minutes, state: state, clear: clearClipboard, hides: $hides, ignored: IgnoredApps.ids(ignored),
             addApps: { IgnoredApps.choose { ignored = IgnoredApps.adding($0, to: ignored) } }, removeApp: { ignored = IgnoredApps.removing($0, from: ignored) }, hasShelf: $hasShelf, clearShelf: { shelfNote = clearShelf() },
-            shelfNote: shelfNote, target: target
+            shelfNote: shelfNote,
+            day: DayRows(
+                sounds: $sounds,
+                // Through the watcher: their switch is one of the two things that ask macOS.
+                showsEvents: Binding(get: { showsEvents }, set: { showNextEvents($0) { look() } }), showsClosedEvent: $showsClosedEvent,
+                found: found, isOn: { id in !calendarsOff.split(separator: "\n").contains(Substring(id)) },
+                set: { id, on in
+                    let others = calendarsOff.split(separator: "\n").map(String.init).filter { $0 != id }
+                    calendarsOff = (others + (on ? [] : [id])).joined(separator: "\n")
+                }),
+            target: target
         )
         .onChange(of: [shows, opensOnClick, isSmall, showsBattery, hasShelf]) { changed() }
+        .onChange(of: [calendarsOff, showsClosedEvent ? "closed" : ""]) { dayChanged() }
         .onAppear { look() }
+        // The calendar can be switched on at the notch, answered there, or allowed in System Settings.
+        .onChange(of: showsEvents) { look() }
+        .onReceive(NotificationCenter.default.publisher(for: DayWatch.answered)) { _ in look() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in look() }
     }
 
-    private func look() { state = clipboard() }
+    private func look() { (state, found) = (clipboard(), nextEvents()) }
+}
+
+/// What the Notch page knows of the calendar.
+struct NextEvents: Equatable {
+    var access = CalendarAccess.unasked
+    var calendars: [DayCalendar] = []
+    /// macOS's question is up.
+    var isAsking = false
+}
+
+/// The Day group of the Notch page.
+struct DayRows: View {
+    var sounds: Binding<Bool> = .constant(true)
+    var showsEvents: Binding<Bool> = .constant(false)
+    var showsClosedEvent: Binding<Bool> = .constant(false)
+    var found = NextEvents()
+    var isOn: (String) -> Bool = { _ in true }
+    var set: (String, Bool) -> Void = { _, _ in }
+
+    var body: some View {
+        PageSection(title: "Day") {
+            SettingToggle("Sound when the timer ends", id: "notch.sound", isOn: sounds)
+            SettingToggle(
+                "Show my next events", help: "Today’s and tomorrow’s next three, on the notch’s Day tab. macOS asks first. skymac only reads them.",
+                id: "notch.events", isOn: showsEvents)
+            if showsEvents.wrappedValue, found.access == .denied { SettingNote("macOS says no. Allow it in System Settings, Privacy & Security, Calendars.") }
+            if showsEvents.wrappedValue, found.access == .unasked, !found.isAsking { SettingNote("macOS has not allowed it yet. Turn this off and on again to be asked.") }
+            SettingToggle("Show the next event when closed", help: "Only its time, ten minutes before. Never its title.", id: "notch.eventsClosed", isOn: showsClosedEvent)
+                .disabled(!showsEvents.wrappedValue && !showsClosedEvent.wrappedValue)
+            SettingRow("Calendars", help: showsEvents.wrappedValue && found.access == .granted ? "Which ones are shown." : "They are listed here once your next events are on.", id: "notch.calendars") { EmptyView() }
+            if showsEvents.wrappedValue {
+                ForEach(found.calendars) { calendar in
+                    SettingToggle(calendar.title, id: "notch.calendar." + calendar.id, isOn: Binding(get: { isOn(calendar.id) }, set: { set(calendar.id, $0) }))
+                }
+            }
+        }
+    }
 }
 
 /// Plain values, so that it can be drawn without the person's settings.
@@ -159,6 +219,7 @@ struct NotchRows: View {
     var hasShelf: Binding<Bool> = .constant(true)
     var clearShelf: () -> Void = {}
     var shelfNote: String?
+    var day = DayRows()
     var target: String?
 
     var body: some View {
@@ -181,6 +242,7 @@ struct NotchRows: View {
                 }
                 SettingToggle("Show battery when closed", id: "notch.battery", isOn: $showsBattery)
             }
+            day
             PageSection(title: "Files") {
                 SettingToggle(
                     "File shelf",
