@@ -67,7 +67,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .activity: "keep activity for show details without unlocking touch id unlock clear activity"
         case .voice:
             "natural voice speak read aloud hear download remove pocket tts keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
-        case .notch: "show the notch opens on size show battery when closed top of the screen menu bar hover click small lip power charge keep clipboard history copy paste keep each copy for clear now hide copied text until you point at it apps to ignore file shelf clear the shelf files drag drop airdrop keep pick up empty remove"
+        case .notch: "show the notch opens on size show battery when closed top of the screen menu bar hover click small lip power charge keep clipboard history copy paste keep each copy for clear now hide copied text until you point at it apps to ignore file shelf clear the shelf files drag drop airdrop keep pick up empty remove day sound when the timer ends countdown alarm show my next events calendar meeting join show the next event when closed calendars"
         case .claude:
             "claude code model installed let claude look in the history what it may use tools let claude look in the history let it ask for more extra access consent let claude code and the command line use skymac other programs outside terminal mcp copy"
         case .models: "apple's model apple intelligence offline without internet this mac your own model add python connect compare choose plan agree remove key claude"
@@ -114,6 +114,10 @@ enum SettingsSearch {
         (Hit(page: .notch, id: "notch.clear", label: "Clear now"), "clipboard history empty"),
         (Hit(page: .notch, id: "notch.hides", label: "Hide copied text until you point at it"), "clipboard history private secret password hover show"),
         (Hit(page: .notch, id: "notch.ignored", label: "Apps to ignore"), "clipboard history exclude excluded skip password"),
+        (Hit(page: .notch, id: "notch.sound", label: "Sound when the timer ends"), "day countdown alarm"),
+        (Hit(page: .notch, id: "notch.events", label: "Show my next events"), "day calendar calendars meeting join"),
+        (Hit(page: .notch, id: "notch.eventsClosed", label: "Show the next event when closed"), "day calendar time"),
+        (Hit(page: .notch, id: "notch.calendars", label: "Calendars"), "day events which shown"),
         (Hit(page: .notch, id: "notch.shelf", label: "File shelf"), "files drag drop airdrop keep pick up"),
         (Hit(page: .notch, id: "notch.clearShelf", label: "Clear the shelf"), "files empty remove"),
         (Hit(page: .claude, id: "claude.program", label: "Claude Code"), "installed model"),

@@ -59,6 +59,10 @@ struct WindowServices {
     var clearClipboard: () -> Void = {}
     /// "Clear the shelf". It says why if something stays.
     var clearShelf: () -> String? = { nil }
+    /// The notch's calendar: what the Notch page shows of it, its switch, and a calendar that was switched.
+    var nextEvents: () -> NextEvents = { NextEvents() }
+    var showNextEvents: (Bool, @escaping @MainActor @Sendable () -> Void) -> Void = { _, _ in }
+    var dayChanged: () -> Void = {}
 }
 
 private struct ClaudeHost: View {
@@ -119,7 +123,7 @@ struct PageHost: View {
         case .voice:
             if let settings = services.settings { VoicePage(settings: settings, voiceFiles: services.voiceFiles, hear: services.hearVoice, target: model.target, islandChanged: services.islandChanged) }
         case .notch:
-            NotchPage(target: model.target, changed: services.islandChanged, clipboard: services.clipboard, keepClipboard: services.keepClipboard, clearClipboard: services.clearClipboard, clearShelf: services.clearShelf)
+            NotchPage(target: model.target, changed: services.islandChanged, clipboard: services.clipboard, keepClipboard: services.keepClipboard, clearClipboard: services.clearClipboard, clearShelf: services.clearShelf, nextEvents: services.nextEvents, showNextEvents: services.showNextEvents, dayChanged: services.dayChanged)
         case .claude: ClaudeHost(services: services, target: model.target)
         case .models:
             if let hub = services.models { ModelsHost(hub: hub, apple: services.apple, target: model.target) }

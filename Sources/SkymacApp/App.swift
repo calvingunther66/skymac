@@ -117,6 +117,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let clips = ClipWatcher()
     /// The files they put down at the notch. Nothing outside the notch and the Notch page reaches it.
     private let shelf = FileShelf(folder: Agent.support)
+    /// Reads and speaks.
+    private lazy var voice = Voice(natural: .shared)
+    /// The notch's timer and next events. The one place with the real calendar and the real sound.
+    private lazy var day = DayWatch(
+        source: EventKitSource(), chime: SystemChime(), open: { NSWorkspace.shared.open($0) },
+        canSound: { [weak self] in
+            guard let self else { return false }
+            let isLocked = Conversation.isAway(CGSessionCopyCurrentDictionary() as? [String: Any])
+            return !isLocked && !voice.isSaying && island?.island.allowsSound != false
+        },
+        isAway: { Conversation.isAway(CGSessionCopyCurrentDictionary() as? [String: Any]) || CGDisplayIsAsleep(CGMainDisplayID()) != 0 },
+        workspace: NSWorkspace.shared.notificationCenter)
     private var model: VoiceModel?
     private var listener: Listener?
     private var reading: Task<Void, Never>?
@@ -131,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Before the journal is read. It holds them also when skymac's tools do not start, so that no key goes too early.
         journal.sessions = SessionFiles.standard(seal: journal.details)
         do {
-            agent = try Agent(voice: Voice(natural: .shared), journal: journal, models: models, apple: apple, consent: ConsentCard.ask, prove: ConsentCard.prove)
+            agent = try Agent(voice: voice, journal: journal, models: models, apple: apple, consent: ConsentCard.ask, prove: ConsentCard.prove)
         } catch { NSLog("skymac's tools did not start: \(error)") }
         agent?.sessions = journal.sessions
         WaysIn.agent = agent
@@ -143,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.apple.watch()
                 self?.settings?.wasReset()
                 self?.clips.wasReset()
+                self?.day.wasReset()
                 self?.emptyShelf()
                 self?.showIsland()
                 _ = Task { await journal.settingsWereReset() }
@@ -154,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.agent?.setLetsOutside(false)
             self?.agent?.close()
             self?.clips.clear()
+            self?.day.wasReset()
             self?.emptyShelf()
             await self?.agent?.hands.removeCommandFolders()
             models.deleteEverything()
@@ -167,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
             stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() },
             endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) },
-            showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips, shelf: shelf)
+            showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips, shelf: shelf, day: day)
         island?.send(.on(IslandPanel.isWanted))
         island?.send(.notch(NotchSettings.notch()))
         window = MainWindow(
@@ -202,7 +216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return clips.state
                 },
                 keepClipboard: { [clips] in clips.keep($0) }, clearClipboard: { [clips] in clips.clear() },
-                clearShelf: { [shelf] in shelf.clear() ? nil : shelf.note }))
+                clearShelf: { [shelf] in shelf.clear() ? nil : shelf.note },
+                nextEvents: { [weak self] in self.map { NextEvents(access: $0.day.access, calendars: $0.day.calendars(), isAsking: $0.day.isAsking) } ?? NextEvents() },
+                showNextEvents: { [weak self] on, done in self?.day.showEvents(on, done: done) },
+                dayChanged: { [weak self] in self?.day.reload() }))
         if let wanted { window?.open(wanted) }
         // What a crash left running.
         Task { [weak self] in await self?.agent?.hands.cleanUpCommands() }

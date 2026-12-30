@@ -11,6 +11,7 @@ has none of its own. It is the pill and more, in one window, one view and one mo
 | Lip | 64 x 6 | The menus of the app in front reach under it, the menu bar is hidden, or "Small lip" is chosen |
 | Activity | 200 to 360 x the menu bar's height | skymac does something, or extra access lasts |
 | Open | 360, at most 300 high | The pointer rests on it for 0.35 s, a click, which pins it, or files dragged over it (see the file shelf) |
+| Time is up | 192 x the menu bar's height | The timer ended (see Day). Also in place of a lip |
 | Gone | | A full-screen app, or an approval card |
 
 While the menus are in the way and skymac does something, it is the pill below the menu bar, as before. Switched off, there is
@@ -83,6 +84,52 @@ nothing until a file is dropped: "File shelf" on the Notch page.
   Delete All Data empty it.
 
 Left out: what is in folders, previews, stacks, iCloud links and sharing other than AirDrop.
+
+## Day: a timer and the next events
+
+The fourth tab, **Day**, has a timer above and the next events below.
+
+**Timer.** 5, 15, 25 or 45 minutes start at once; − and + set another length from 1 to 180 minutes, with **Start**. One timer at
+a time, with Pause or Resume, +5 min and Cancel. It needs no permission.
+
+- Closed, the notch counts down live in place of the battery's percentage ("12:04", with a small timer beside it, or a pause mark
+  while paused; beside a real notch the battery's cells give way too). It is drawn once a second only while a timer runs and shows,
+  closed or on the Day tab. As a lip or in full screen it shows no time and wakes once a minute at the most. With no timer and the
+  tab shut, nothing is due.
+- At the end the closed notch says **Time is up** until you click it, or for 10 minutes from when it was first on the screen; a locked
+  or sleeping screen does not count. It opens nothing and takes no focus. Work of skymac (also with "Show what skymac is doing"
+  off), extra access, an approval card and a full-screen app come first, and the word shows after them. A lip grows to say it,
+  below the menus if they are in the way; files can still be dragged onto it.
+- One soft sound (macOS's "Glass"), once, if "Sound when the timer ends" is on (it is to begin with). None while the microphone
+  listens, skymac speaks or the screen is locked, and none for an end that is noticed more than a minute late: one that ended
+  during sleep says so at wake, silently.
+- It goes by the wall clock. The end date (or what is left of a paused one) is one setting, so it is still there after a restart;
+  one that ended while skymac was not running is shown as over, without a sound. Reset All ends it. Switching the notch off does
+  not end a timer: it still sounds, and is there again when the notch is.
+
+**Next events.** Off to begin with. **Show my next events** on the tab (a real click) or the switch of that name on the Notch
+page is what makes macOS ask for your calendar; nothing else does, and before that skymac does not open the calendar. If macOS
+says no, the tab says where to allow it (System Settings > Privacy & Security > Calendars).
+
+- Today's and tomorrow's next 3 events that have not ended: time, title, and "in 12 min", "now" or "tomorrow". All-day, declined
+  and cancelled ones are left out, and the calendars you switch off on the Notch page. skymac only reads.
+- **Join** shows where an event's url, location or notes hold an https link to zoom.us, meet.google.com, teams.microsoft.com,
+  teams.live.com, webex.com or facetime.apple.com, or a subdomain of one, with no user or password in it, written in plain
+  ASCII. It opens in your default browser, on your click only. Its help shows the host. No other link is offered. Links that a
+  mail filter has wrapped in an address of its own are not found.
+- "Show the next event when closed" (off to begin with) shows the time, never the title, from 10 minutes before until it starts.
+  A running timer has the place first.
+- The calendar is read again when it changes, when the day or time zone changes, and when the Day tab opens.
+
+**Private.** Titles and links are held in memory only: not in the settings, a log, the journal or a file. No tool of Claude, MCP,
+command, shortcut or link reads the events or sets the timer. The open notch is painted over in the screen history. While skymac
+works the titles are hidden, and they are not in the view tree. The only calendar setting is the ids of the calendars that are off.
+
+**No entitlement** was added. `com.apple.security.personal-information.calendars` is for the hardened runtime and the sandbox,
+and `scripts/build-app.sh` signs with neither, so the usage text in Info.plist is all macOS needs. If the hardened runtime is ever
+turned on, it has to be added.
+
+Left out: several timers, Pomodoro rounds, reminders, weather and making events.
 
 ## Clipboard history
 
@@ -176,3 +223,17 @@ The file shelf, all of it only tried in tests with temporary folders, a pasteboa
 36. After a restart, what macOS asks about a file in Desktop, Documents or Downloads, and when: not tried yet.
 37. The names on the shelf searched for in the screen history, recorded with the tab open: not tried yet.
 38. VoiceOver on a row: name, size, "Show in Finder", "Remove": not tried yet.
+
+The timer and the next events, all of it only tried in tests with a pretend clock, calendar and sound, and in offscreen pictures:
+
+39. The four tabs, the timer's buttons and "Start" in the panel that is never key: not tried yet.
+40. The end of a timer: "Time is up", the one sound, its loudness, and the output it uses: not tried yet.
+41. No sound with the screen locked, "Time is up" still there after unlocking, and what a Mac that slept through the end shows at wake: not tried yet.
+42. The live time in the closed notch over a long timer, and Activity Monitor with a timer running and the tab shut: not tried yet.
+43. A timer over a quit and a start of skymac: not tried yet.
+44. "Show my next events" on a freshly signed build: macOS's question, its words, and both answers: not tried yet.
+45. A yes given later in System Settings shows events without a restart: not tried yet.
+46. Real calendars: repeating events, declined and cancelled ones, a change in Calendar showing up: not tried yet.
+47. "Join" opens the default browser, and the host shows under the pointer in the panel that is never key: not tried yet.
+48. Event titles searched for in the screen history, recorded with the Day tab open: not tried yet.
+49. VoiceOver on the timer ("12 minutes left"), an event's row and "Join": not tried yet.

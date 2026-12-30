@@ -98,6 +98,8 @@ final class IslandWindow: NSPanel {
         // The request stays out of screenshots, screen sharing and skymac's own recording.
         sharingType = .none
         title = "skymac status"
+        // The app is seldom active, and a Join button says its host under the pointer.
+        allowsToolTipsWhenApplicationIsInactive = true
     }
 
     override var canBecomeKey: Bool { false }
@@ -210,6 +212,9 @@ final class IslandPanel {
     private(set) var rows: [Clip]?
     private var isCopied = false
     private let shelf: FileShelf?
+    private let day: DayWatch?
+    /// Which buttons the Day tab had, to tell when others came.
+    private var dayButtons: [String] = []
     /// As of the last change, to tell when one came.
     private var shelfRows: Set<Int> = []
     /// The one under the pointer when it appeared, until it goes.
@@ -227,12 +232,21 @@ final class IslandPanel {
     init(
         voice: @escaping () -> VoiceModel?, turnedHere: @escaping () -> Void, stop: @escaping (Island.Target) -> Void, finish: @escaping () -> Void,
         bring: @escaping () -> Void = {}, endAccess: @escaping () -> Void = {}, endTask: @escaping (String) -> Void = { _ in },
-        showFiles: @escaping () -> Void = {}, power: PowerFeed = PowerFeed(), clips: ClipWatcher? = nil, shelf: FileShelf? = nil
+        showFiles: @escaping () -> Void = {}, power: PowerFeed = PowerFeed(), clips: ClipWatcher? = nil, shelf: FileShelf? = nil, day: DayWatch? = nil
     ) {
-        self.shelf = shelf
+        (self.shelf, self.day) = (shelf, day)
         (self.voice, self.turnedHere, self.stop, self.finish, self.bring, self.endAccess, self.endTask) = (voice, turnedHere, stop, finish, bring, endAccess, endTask)
         (self.showFiles, self.power, self.clips) = (showFiles, power, clips)
         power.onChange = { [weak self] in self?.send(.tick) }
+        day?.onChange = { [weak self] in
+            // Not from within the event that changed it.
+            Task { @MainActor [weak self] in
+                guard let self, let day = self.day else { return }
+                let buttons = Self.buttons(day.look(isHidden: false))
+                defer { dayButtons = buttons }
+                send(buttons == dayButtons ? .tick : .dayChanged)
+            }
+        }
         clips?.onChange = { [weak self] in self?.send(.tick) }
         clips?.onCleared = { [weak self] in
             guard let self, rows != nil else { return }
@@ -261,7 +275,13 @@ final class IslandPanel {
 
     func send(_ event: Island.Event) {
         let now = Date.now
-        var effects = island.take(event, at: now)
+        // Before the event, so that a click can take "Time is up" away.
+        var effects = day.map { $0.isOver != island.isTimeUp ? island.take(.timeUp($0.isOver), at: now) : [] } ?? []
+        effects += island.take(event, at: now)
+        if let day, island.showsDay != day.isWatched {
+            day.isWatched = island.showsDay
+            dayButtons = Self.buttons(day.look(isHidden: false))
+        }
         guard island.notch != nil || island.isOn && !island.isIdle else {
             tearDown()
             return run(effects)
@@ -282,6 +302,8 @@ final class IslandPanel {
         if window == nil, island.shape != .none || observers.isEmpty { effects += island.take(.covered(isCovered), at: now) }
         observe()
         show()
+        day?.isCounted = window != nil && island.shape == .rest
+        if island.showsTimeUp, window != nil { day?.seen() }
         run(effects)
         // It may have shrunk away from under the pointer.
         if island.isInside, let window, !IslandPlace.holds(window.frame, NSEvent.mouseLocation) { return send(.left) }
@@ -325,6 +347,8 @@ final class IslandPanel {
             case .removeFile(let id): shelf?.remove(id)
             case .clearShelf: shelf?.clear()
             case .airDrop: shelf?.airDrop()
+            case .day(let action): day?.perform(action)
+            case .dismissTimeUp: day?.dismiss()
             }
         }
     }
@@ -337,6 +361,26 @@ final class IslandPanel {
         return ClipLook(
             state: clips?.state ?? .off, rows: rows ?? [], now: .now, minutes: clips?.minutes ?? 60, isHidden: isHidden, isCopied: isCopied,
             isSkipping: clips?.isSkipping == true, hidesText: clips?.hidesText == true)
+    }
+
+    /// What the Day tab shows. No titles while it is hidden.
+    func dayLook() -> DayLook { day?.look(isHidden: !island.showsEvents) ?? DayLook() }
+
+    private static func buttons(_ look: DayLook) -> [String] {
+        let timer =
+            switch look.timer {
+            case .idle: "idle"
+            case .running, .paused: "counting"
+            case .over: "over"
+            }
+        let events =
+            switch look.events {
+            case .off: ["off"]
+            case .denied: ["denied"]
+            case .hidden: ["hidden"]
+            case .list(let rows): rows.map { "\($0.id) \($0.host ?? "")" }
+            }
+        return [timer] + events
     }
 
     // MARK: The shelf
@@ -381,7 +425,8 @@ final class IslandPanel {
     private func show() {
         guard island.shape != .none, let screen else { return hide() }
         let visible = screen.visibleFrame, safeTop = screen.safeAreaInsets.top
-        let notch = island.isAtTop ? NotchLook(screen: screen, power: power.facts) : nil
+        // "Time is up" below the menus is still the notch's own face.
+        let notch = island.isAtTop || island.shape == .rest ? NotchLook(screen: screen, power: power.facts, day: island.closed(day?.closed)) : nil
         var view = IslandView(
             island: island.shown, voice: voice(), notch: notch, clips: clipLook(), keep: { [weak self] in self?.send(.keepClips) },
             pick: { [weak self] in self?.send(.pickClip($0)) }, remove: { [weak self] in self?.send(.removeClip($0)) },
@@ -395,6 +440,8 @@ final class IslandPanel {
         view.showFile = { [weak self] in self?.send(.showFile($0)) }
         view.clearShelf = { [weak self] in self?.send(.clearShelf) }
         view.airDrop = { [weak self] in self?.send(.airDrop) }
+        view.day = dayLook()
+        view.dayAction = { [weak self] in self?.send(.day($0)) }
         view.files = { [weak self] id in self?.island.showsShelf == true ? self?.shelf?.urls(id) ?? [] : [] }
         view.dragging = { [weak self] isDragging in if isDragging { self?.send(.dragging(true)) } else { self?.dragLeft() } }
         let host = host ?? IslandHost(rootView: view)
@@ -451,6 +498,8 @@ final class IslandPanel {
     }
 
     private func tearDown() {
+        day?.isWatched = false
+        day?.isCounted = false
         hide()
         power.stop()
         clips?.stop()
@@ -488,15 +537,20 @@ final class IslandPanel {
     private func observe() {
         guard observers.isEmpty else { return }
         let workspace = NSWorkspace.shared.notificationCenter
+        // The last three: they are back, so "Time is up" can be seen.
+        let back = [NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification, Notification.Name("com.apple.screenIsUnlocked")]
         let names: [(NotificationCenter, Notification.Name)] = [
             (workspace, NSWorkspace.activeSpaceDidChangeNotification), (workspace, NSWorkspace.didActivateApplicationNotification),
             (.default, NSApplication.didChangeScreenParametersNotification), (workspace, NSWorkspace.didWakeNotification),
+            (workspace, back[0]), (workspace, back[1]), (DistributedNotificationCenter.default(), back[2]),
         ]
         observers = names.map { center, name in
             let isSpace = name == NSWorkspace.activeSpaceDidChangeNotification, isApp = name == NSWorkspace.didActivateApplicationNotification
+            // The session can still say locked for a moment.
+            let isBack = back.contains(name)
             return (center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 // The new app's menus can take a moment too.
-                MainActor.assumeIsolated { self?.look(again: isSpace || isApp && self?.island.notch != nil) }
+                MainActor.assumeIsolated { self?.look(again: isSpace || isBack || isApp && self?.island.notch != nil) }
             })
         }
     }

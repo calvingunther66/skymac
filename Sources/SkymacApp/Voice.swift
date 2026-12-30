@@ -63,6 +63,8 @@ final class Voice: Speaker {
     /// For a request that was made without speech.
     var isMuted = false
     var isAudible: Bool { OutputDevice.isAudible() }
+    /// Something is being read aloud.
+    var isSaying: Bool { saying != nil }
 
     private let natural: NaturalVoice?
     private let old: any Talker

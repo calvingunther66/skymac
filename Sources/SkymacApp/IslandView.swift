@@ -21,6 +21,9 @@ struct IslandView: View {
     var showFile: (Int) -> Void = { _ in }
     var clearShelf: () -> Void = {}
     var airDrop: () -> Void = {}
+    /// The open notch's timer and events.
+    var day = DayLook()
+    var dayAction: (Island.DayAction) -> Void = { _ in }
     var files: (Int?) -> [URL] = { _ in [] }
     var dragging: (Bool) -> Void = { _ in }
     var click: () -> Void = {}
@@ -130,7 +133,7 @@ struct IslandView: View {
                 // The top band says what this is and how full the battery is. What is live comes below it.
                 HStack(spacing: 8) {
                     cursor
-                    if island.word.isEmpty { Text("skymac").font(.system(size: 13, weight: .semibold)) } else { word }
+                    if island.word.isEmpty { Text(verbatim: island.showsTimeUp ? "Time is up" : "skymac").font(.system(size: 13, weight: .semibold)) } else { word }
                     place
                     Spacer(minLength: 0)
                     if let percent = notch.power.percent { Text(verbatim: "\(percent)%").font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(quiet) }
@@ -175,8 +178,8 @@ struct IslandView: View {
             }
             // With tasks the island covers no more than it did without them: the request has one line of its words, and with many not that.
             let tasks = island.beside.prefix(Island.mostBeside)
-            // The shelf takes the room of a request that is over: the word at the top still says how it ended.
-            if !island.showsShelf, tasks.count <= 2 && island.subject != nil || tasks.isEmpty && island.line != nil {
+            // The shelf and the Day tab take the room of a request that is over: the word at the top still says how it ended.
+            if !island.showsShelf, !island.showsDay, tasks.count <= 2 && island.subject != nil || tasks.isEmpty && island.line != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     if let subject = island.subject {
                         Text(verbatim: subject).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(tasks.isEmpty ? 3 : 1)
@@ -212,6 +215,10 @@ struct IslandView: View {
                         FilesTab(
                             look: shelf, isQuiet: !island.isOn, most: shelfRows, remove: removeFile, show: showFile, clear: clearShelf, airDrop: airDrop,
                             files: files, dragging: dragging)
+                    case .day:
+                        DayTab(
+                            look: day, isQuiet: !island.isOn, isBrief: island.mood != nil,
+                            isCompact: notch.safeTop > 0 && island.awayLine != nil && island.accessLine != nil, act: dayAction)
                     case .clipboard:
                         ClipboardTab(look: clips, isQuiet: !island.isOn, isTight: isTight, keep: keep, pick: pick, remove: remove, skip: skip, clear: clear)
                     }
@@ -265,12 +272,13 @@ extension Island {
 struct IslandButton: ButtonStyle {
     var height: CGFloat = 28
     var isSelected = false
+    var inset: CGFloat = 12
     @Environment(\.colorSchemeContrast) private var contrast
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)
-            .padding(.horizontal, 12).frame(height: height)
+            .padding(.horizontal, inset).frame(height: height)
             .background(.primary.opacity((contrast == .increased ? 0.2 : 0.12) + (configuration.isPressed || isSelected ? 0.16 : 0)), in: .capsule)
             .overlay { if contrast == .increased { Capsule().strokeBorder(.primary, lineWidth: 1) } }
             .contentShape(.capsule)
