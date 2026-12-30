@@ -67,7 +67,7 @@ enum WindowPage: String, CaseIterable, Identifiable, Sendable {
         case .activity: "keep activity for show details without unlocking touch id unlock clear activity"
         case .voice:
             "natural voice speak read aloud hear download remove pocket tts keyboard shortcut hot key microphone send when i pause show what skymac is doing island startup start automatically launch at login open at login"
-        case .notch: "show the notch opens on size show battery when closed top of the screen menu bar hover click small lip power charge keep clipboard history copy paste keep each copy for clear now hide copied text until you point at it apps to ignore file shelf clear the shelf files drag drop airdrop keep pick up empty remove day sound when the timer ends countdown alarm show my next events calendar meeting join show the next event when closed calendars"
+        case .notch: "show the notch opens on size show battery when closed show what is playing music spotify song top of the screen menu bar hover click small lip power charge keep clipboard history copy paste keep each copy for clear now hide copied text until you point at it apps to ignore file shelf clear the shelf files drag drop airdrop keep pick up empty remove day sound when the timer ends countdown alarm show my next events calendar meeting join show the next event when closed calendars"
         case .claude:
             "claude code model installed let claude look in the history what it may use tools let claude look in the history let it ask for more extra access consent let claude code and the command line use skymac other programs outside terminal mcp copy"
         case .models: "apple's model apple intelligence offline without internet this mac your own model add python connect compare choose plan agree remove key claude"
@@ -109,6 +109,7 @@ enum SettingsSearch {
         (Hit(page: .notch, id: "notch.opens", label: "Opens on"), "hover click pointer"),
         (Hit(page: .notch, id: "notch.size", label: "Size"), "full small lip menus"),
         (Hit(page: .notch, id: "notch.battery", label: "Show battery when closed"), "power charge percent"),
+        (Hit(page: .notch, id: "notch.playing", label: "Show what is playing"), "music spotify song track artist now playing play pause skip media"),
         (Hit(page: .notch, id: "notch.clipboard", label: "Keep clipboard history"), "copy paste copies pasteboard"),
         (Hit(page: .notch, id: "notch.keeps", label: "Keep each copy for"), "clipboard history age minutes hours"),
         (Hit(page: .notch, id: "notch.clear", label: "Clear now"), "clipboard history empty"),

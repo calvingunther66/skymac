@@ -62,7 +62,7 @@ enum IslandPlace {
 
 /// The Notch page's switches.
 enum NotchSettings {
-    static let shows = "showsNotch", opensOnClick = "notchOpensOnClick", isSmall = "notchIsSmall", battery = "notchShowsBattery", shelf = "showsFileShelf"
+    static let shows = "showsNotch", opensOnClick = "notchOpensOnClick", isSmall = "notchIsSmall", battery = "notchShowsBattery", shelf = "showsFileShelf", playing = "notchShowsPlaying"
 
     private static func isOn(_ key: String, _ standard: Bool, _ defaults: UserDefaults) -> Bool { defaults.object(forKey: key) as? Bool ?? standard }
 
@@ -76,7 +76,7 @@ enum NotchSettings {
     /// Nil while it is switched off.
     static func notch(_ defaults: UserDefaults = .standard) -> Island.Notch? {
         guard isOn(shows, true, defaults) else { return nil }
-        return Island.Notch(opensOnHover: !isOn(opensOnClick, false, defaults), isSmall: isOn(isSmall, false, defaults), hasShelf: isOn(shelf, true, defaults))
+        return Island.Notch(opensOnHover: !isOn(opensOnClick, false, defaults), isSmall: isOn(isSmall, false, defaults), hasShelf: isOn(shelf, true, defaults), showsPlaying: isOn(playing, true, defaults))
     }
 }
 
@@ -216,6 +216,7 @@ final class IslandPanel {
     private var isCopied = false
     private let shelf: FileShelf?
     private let day: DayWatch?
+    private let music: MusicWatch?
     /// Which buttons the Day tab had, to tell when others came.
     private var dayButtons: [String] = []
     /// As of the last change, to tell when one came.
@@ -236,9 +237,9 @@ final class IslandPanel {
         voice: @escaping () -> VoiceModel?, turnedHere: @escaping () -> Void, stop: @escaping (Island.Target) -> Void, finish: @escaping () -> Void,
         bring: @escaping () -> Void = {}, endAccess: @escaping () -> Void = {}, endTask: @escaping (String) -> Void = { _ in },
         showFiles: @escaping () -> Void = {}, power: PowerFeed = PowerFeed(), clips: ClipWatcher? = nil, shelf: FileShelf? = nil, day: DayWatch? = nil,
-        talk: @escaping () -> Void = {}, recording: RecordingSwitch = .none, battery: BatteryWatch = BatteryWatch()
+        talk: @escaping () -> Void = {}, recording: RecordingSwitch = .none, battery: BatteryWatch = BatteryWatch(), music: MusicWatch? = nil
     ) {
-        (self.shelf, self.day, self.talk, self.recording, self.battery) = (shelf, day, talk, recording, battery)
+        (self.shelf, self.day, self.talk, self.recording, self.battery, self.music) = (shelf, day, talk, recording, battery, music)
         (self.voice, self.turnedHere, self.stop, self.finish, self.bring, self.endAccess, self.endTask) = (voice, turnedHere, stop, finish, bring, endAccess, endTask)
         (self.showFiles, self.power, self.clips) = (showFiles, power, clips)
         power.onChange = { [weak self] in
@@ -246,6 +247,7 @@ final class IslandPanel {
             self?.send(.tick)
         }
         battery.onChange = { [weak self] in self?.send(.tick) }
+        music?.onChange = { [weak self] in self?.send(.tick) }
         day?.onChange = { [weak self] in
             // Not from within the event that changed it.
             Task { @MainActor [weak self] in
@@ -287,9 +289,15 @@ final class IslandPanel {
         var effects = day.map { $0.isOver != island.isTimeUp ? island.take(.timeUp($0.isOver), at: now) : [] } ?? []
         // Read anew, so that the countdown is right and a press meets the button that belongs there now.
         if island.notch != nil { effects += island.take(.recorder(recording.facts()), at: now) }
+        effects += island.take(.player(player), at: now)
         effects += island.take(event, at: now)
         // The notch that was just switched on has not been told yet.
         if case .notch = event, island.notch != nil { effects += island.take(.recorder(recording.facts()), at: now) }
+        // Switched off, nothing is observed any more and the row goes at once.
+        if case .notch = event {
+            music?.isOn = island.notch?.showsPlaying == true
+            effects += island.take(.player(player), at: now)
+        }
         battery.isWatched = island.showsRecording
         if let day, island.showsDay != day.isWatched {
             day.isWatched = island.showsDay
@@ -364,6 +372,7 @@ final class IslandPanel {
             case .dismissTimeUp: day?.dismiss()
             case .press(let button): recording.press(button)
             case .talk: talk()
+            case .playing(let command, let app): music?.press(command, app)
             }
         }
     }
@@ -376,6 +385,17 @@ final class IslandPanel {
         return ClipLook(
             state: clips?.state ?? .off, rows: rows ?? [], now: .now, minutes: clips?.minutes ?? 60, isHidden: isHidden, isCopied: isCopied,
             isSkipping: clips?.isSkipping == true, hidesText: clips?.hidesText == true)
+    }
+
+    /// Whose row there is, without its words.
+    private var player: Island.Player? { music?.playing.map { Island.Player(app: $0.app, isRefused: $0.isRefused) } }
+
+    /// The music row's words. None unless it is shown.
+    func musicLook() -> Playing? {
+        if !island.isOpen { music?.forgetRefusal() }
+        guard island.showsMusic, let playing = music?.playing else { return nil }
+        if playing.isRefused { music?.sawRefusal() }
+        return playing
     }
 
     /// What the Day tab shows. No titles while it is hidden.
@@ -458,6 +478,8 @@ final class IslandPanel {
         view.more = battery.more
         view.press = { [weak self] in self?.send(.press($0)) }
         view.talk = { [weak self] in self?.send(.talk) }
+        view.playing = musicLook()
+        view.control = { [weak self, app = view.playing?.app] command in if let app { self?.send(.playing(command, app)) } }
         view.day = dayLook()
         view.dayAction = { [weak self] in self?.send(.day($0)) }
         view.files = { [weak self] id in self?.island.showsShelf == true ? self?.shelf?.urls(id) ?? [] : [] }
@@ -522,6 +544,7 @@ final class IslandPanel {
         hide()
         power.stop()
         clips?.stop()
+        music?.isOn = false
         timer?.cancel()
         secondLook?.cancel()
         (timer, secondLook) = (nil, nil)

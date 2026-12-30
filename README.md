@@ -101,7 +101,9 @@ rests on it, or on a click, to four tabs:
 
 - **Power**: whether the screen is recorded, with **Pause 30 min** or **Resume**, and **Talk**, which opens the microphone as the
   menu does (all take a real click). The charge, the time left or until full, the charger, Low Power Mode and heat, the
-  battery's health and cycles, and what flows into it. A paused recording shows as a small outline in the closed notch.
+  battery's health and cycles, and what flows into it. A paused recording shows as a small outline in the closed notch. While
+  Music or Spotify plays or is paused, one row shows the title and artist with previous, play or pause and next: a real click,
+  and macOS asks once for each app before skymac may control it. It never starts them, and Claude gets no tool for it.
 - **Clipboard**: your last 20 text copies, after you choose **Keep my clipboard**. Click one to put it back, then press ⌘V.
   It is off until then. ✕ removes one copy, **Skip next copy** keeps the next one out, and the Notch page can hide the text
   until you point at it.
@@ -121,7 +123,7 @@ such as a short password typed in a plain field, or something copied in a privat
 The voice panel's words and the notch's are painted over in skymac's own history. Other programs' screenshots, screen sharing or
 recording may still capture them, and apps with the Accessibility grant may read them. Claude gets no tool for the history.
 
-On the Notch page: show the notch, hover or click, full or small lip, the battery when closed, the clipboard history, how long a
+On the Notch page: show the notch, hover or click, full or small lip, the battery when closed, what is playing, the clipboard history, how long a
 copy is kept, Clear now, hidden text, the apps to ignore, the file shelf and Clear the shelf, the timer's sound, your next events, the next one when closed and which calendars. See [docs/notch.md](docs/notch.md).
 
 ## Memory and skills

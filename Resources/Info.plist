@@ -32,7 +32,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>skymac asks the browser for the address of the page in front, so that you can find the page again in your history and keep private sites out of it. The address stays on this Mac unless you ask Claude about it. It asks Terminal which of its windows Claude runs in, so that nothing is typed there.</string>
+	<string>skymac asks the browser for the address of the page in front, so that you can find the page again in your history and keep private sites out of it. The address stays on this Mac unless you ask Claude about it. It asks Terminal which of its windows Claude runs in, so that nothing is typed there. It tells Music or Spotify to play, pause or skip when you press its buttons in the notch.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>skymac shows your next events of today and tomorrow at the top of the screen: their time, their title and a button for a video call. It only reads your calendar and never changes it. The titles are held in memory on this Mac and are not given to Claude.</string>
 	<key>NSMicrophoneUsageDescription</key>

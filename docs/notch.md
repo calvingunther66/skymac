@@ -45,7 +45,7 @@ A recovery phrase that skymac copies is marked as concealed and stays on this Ma
 
 ## Power
 
-The first tab has the recording and **Talk** on top, and the power below.
+The first tab has the recording and **Talk** on top, then what is playing, if anything, and the power below.
 
 **Recording.** The state in the status menu's words, with **Pause 30 min** while it records or **Resume** while it is paused,
 for a time or for good. They do what the status menu and the Now page do, by the same path (`RecordingSwitch`), and the other
@@ -78,6 +78,37 @@ polled, and the line is left out when nothing waits.
 
 When there is no room (a real notch, extra access), lines are left out from the bottom: watts, health, old screens, and then
 the last power lines. The recording line and its button always stay.
+
+## What is playing
+
+Music and Spotify only. One row on the first tab, between the recording and the battery: the title and artist on one line, cut
+at the end, and **previous**, **play or pause** and **next**. It is there only while there is something to show, takes the room
+of two lines of the power below, and is never there while skymac works. The closed notch shows nothing of it: no artwork,
+progress, animation, sound or volume.
+
+**What it hears.** The distributed notifications `com.apple.Music.playerInfo` and `com.spotify.client.PlaybackStateChanged`:
+title, artist, playing, paused or stopped. No permission and no polling. Their names and keys are not documented and are not
+confirmed on macOS 27: with nothing heard, nothing is shown and nothing is said. So a track that was already playing when
+skymac started shows only once something about it changes. Any program can post them, so the words are untrusted: cut to 200
+characters, one line, without control or direction-changing characters. One is taken only while the app of that name runs, by
+its bundle id, and nothing ever acts on it. A forged one, while the app runs, would show as if it were real. The row goes when
+the app quits or says it stopped. With both apps, the one that plays is shown, and then the one heard last.
+
+**The buttons** send that one app an Apple event by its four-letter codes, to its process, so nothing is ever launched. macOS
+asks once for each app ("skymac wants to control Music"). Only a real click sends one, not within 0.6 s of the row coming or
+changing to the other app, off the main thread, with 30 s for the answer and one at a time. If macOS says no, the buttons go
+and a line says where to allow it (System Settings > Privacy & Security > Automation). They come back after the notch has shut
+on that line, so that a yes given later counts without a restart. VoiceOver reads them and cannot press them.
+
+**Private.** Titles are held in memory only: not in the settings, a log, the journal or a file. The open notch is painted over
+in the screen history. No tool of Claude, MCP, command, shortcut or link reads what plays or presses a button.
+
+**Setting.** "Show what is playing" on the Notch page, on to begin with. Off, or with the notch off, nothing is observed and
+nothing is held. It costs two observers and the notice that an app quit, and no timer.
+
+**No entitlement** was added. The usage text in Info.plist says that skymac tells Music or Spotify to play, pause or skip.
+
+Left out: browsers, podcasts, likes, lyrics, queues and artwork.
 
 ## Opening, and the tabs
 
@@ -278,3 +309,15 @@ The first tab's controls, only tried in tests with a pretend recorder, battery a
 55. The "Old screens wait" line on battery, on power and in Low Power Mode: not tried yet.
 56. The outline of a paused recording is seen in the closed notch, and VoiceOver says "recording paused": not tried yet.
 57. A real click reaches none of the three buttons for the 0.6 s, and a synthetic one never does: not tried yet.
+
+What is playing, only tried in tests with a pretend notification centre, running apps and sender, and in offscreen pictures. No
+Apple event has been sent to Music or Spotify, and no real notification has been heard:
+
+58. Music's notification arrives on macOS 27 with skymac not in front, with title, artist and state: not tried yet.
+59. Spotify's notification, the same (it is not installed on this Mac): not tried yet.
+60. The first click on a button: macOS's question, its words, and that the track then changes: not tried yet.
+61. Previous, play or pause and next in Music, and in Spotify, whose codes are from its public scripting dictionary: not tried yet.
+62. "Don't Allow": the buttons go and the line shows, and after a yes in System Settings they work again: not tried yet.
+63. Quitting the app takes the row away, and nothing starts Music or Spotify: not tried yet.
+64. The title searched for in the screen history, recorded with the first tab open: not tried yet.
+65. A click on a button in the panel that is never key, and VoiceOver on the row: not tried yet.

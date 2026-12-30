@@ -28,6 +28,9 @@ struct IslandView: View {
     var more = PowerMore()
     var press: (RecordingFacts.Button) -> Void = { _ in }
     var talk: () -> Void = {}
+    /// What plays, on the first tab, and its buttons.
+    var playing: Playing?
+    var control: (MusicCommand) -> Void = { _ in }
     var files: (Int?) -> [URL] = { _ in [] }
     var dragging: (Bool) -> Void = { _ in }
     var click: () -> Void = {}
@@ -221,7 +224,7 @@ struct IslandView: View {
                         let above = (notch.safeTop > 0 ? notch.safeTop : 12) + (island.awayLine != nil ? 36 : 0) + (island.accessLine != nil ? 38 : 0)
                         PowerTab(
                             power: notch.power, isBrief: island.mood != nil, recording: island.recorder, canTalk: island.canTalk, more: more,
-                            room: PowerTab.room(above: above), press: press, talk: talk)
+                            room: PowerTab.room(above: above), press: press, talk: talk, playing: playing, control: control)
                     case .files:
                         FilesTab(
                             look: shelf, isQuiet: !island.isOn, most: shelfRows, remove: removeFile, show: showFile, clear: clearShelf, airDrop: airDrop,
