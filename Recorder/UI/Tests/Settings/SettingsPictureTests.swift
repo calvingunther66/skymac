@@ -92,7 +92,7 @@ final class SettingsPictureTests: XCTestCase {
                     usualIndexingModel: "example/indexing", indexingChoice: .constant("example/indexing"),
                     customIndexingModel: .constant(""), describedBy: .constant(.apple), shortcuts: found, shortcutsRead: true,
                     shortcut: .constant(picked), shortcutName: picked.isEmpty ? "" : "Describe Screens", shortcutResult: result,
-                    shortcutResultIsProblem: problem, activity: picked == "made-up-1" ? "Described 5 screens with Apple Cloud Pro" : nil)
+                    shortcutResultIsProblem: problem, activity: picked == "made-up-1" ? (problem ? "\(AppleDailyLimit.message)\nToday: 41 screens sent, 12 reused." : "Waits until you are away from the Mac.\nToday: 35 screens sent, 210 reused.") : nil)
             }
         }
         let advanced = scroll("Advanced") {
@@ -113,6 +113,7 @@ final class SettingsPictureTests: XCTestCase {
         return [
             ("recording", recording), ("privacy", privacy), ("storage", storage), ("power", power), ("tags", tags), ("tags-failed", unreadTags),
             ("ai", ai), ("ai-apple", apple("made-up-1", result: "It works. It saw: a blue square beside the words Test picture.")),
+            ("ai-apple-limit", apple("made-up-1", result: AppleDailyLimit.message, problem: true)),
             ("ai-apple-none", apple("", describes: false)),
             ("ai-apple-gone", apple("made-up-3", result: "The shortcut failed: made up.", problem: true)),
             ("advanced", advanced), ("general", general),

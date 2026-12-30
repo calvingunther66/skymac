@@ -16,6 +16,8 @@ public struct OpenRouterSettingsView: View {
     @AppStorage(DescriptionProvider.defaultsKey, store: settingsStore) private var describedBy = DescriptionProvider.openRouter
     @AppStorage(DescriptionProvider.shortcutIDKey, store: settingsStore) private var shortcutID = ""
     @AppStorage(DescriptionProvider.shortcutNameKey, store: settingsStore) private var shortcutName = ""
+    @AppStorage(DescriptionProvider.appleAwayOnlyKey, store: settingsStore) private var onlyWhileAway = true
+    @AppStorage(DescriptionProvider.appleBudgetKey, store: settingsStore) private var appleBudget = DescriptionProvider.usualAppleBudget
 
     @State private var shortcuts: [AppleShortcut] = []
     @State private var shortcutsRead = false
@@ -60,13 +62,13 @@ public struct OpenRouterSettingsView: View {
             describedBy: $describedBy, shortcuts: shortcuts, shortcutsRead: shortcutsRead,
             shortcut: Binding(get: { shortcutID }, set: pickShortcut), shortcutName: shortcutName,
             refreshShortcuts: { Task { await readShortcuts() } }, testShortcut: testShortcut, isTestingShortcut: isTestingShortcut,
-            shortcutResult: shortcutResult, shortcutResultIsProblem: shortcutResultIsProblem, activity: activity
+            shortcutResult: shortcutResult, shortcutResultIsProblem: shortcutResultIsProblem, activity: activity,
+            onlyWhileAway: $onlyWhileAway, appleBudget: $appleBudget
         )
         .onAppear(perform: load)
         // The shortcuts are asked for only when the page shows with Apple picked, and on Refresh.
         .task(id: describedBy) {
-            guard describedBy == .apple else { return }
-            await readShortcuts()
+            if describedBy == .apple { await readShortcuts() }
             while !Task.isCancelled {
                 activity = await describing()
                 try? await Task.sleep(for: .seconds(5))
@@ -192,8 +194,14 @@ public struct OpenRouterSettingsView: View {
             guard shortcuts.contains(where: { $0.id == picked }), let picture = AppleCloudTestPicture.jpeg() else { return }
             do {
                 let outcome = try await AppleCloudShortcut().describe([.init(frameID: 0, jpegData: picture)], shortcut: picked)
+                // Only a Test that works lifts a wait for Apple's limit.
+                AppleDailyLimit.store(nil, in: settingsStore)
                 (shortcutResult, shortcutResultIsProblem) = ("It works. It saw: \(outcome.parsed.first?.description ?? "")", false)
             } catch {
+                if error as? AppleCloudError == .dailyLimit {
+                    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                    AppleDailyLimit.store(AppleDailyLimit.met(after: AppleDailyLimit.stored(in: settingsStore), nowMs: nowMs), in: settingsStore)
+                }
                 (shortcutResult, shortcutResultIsProblem) = (error.localizedDescription, true)
             }
         }

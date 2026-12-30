@@ -57,6 +57,23 @@ final class SemanticPendingSelectionTests: XCTestCase {
         }
     }
 
+    func testRecentOnesFirstThenTheOlderNewestFirstThenRetries() throws {
+        let rows: [(Int64, Int64, Int)] = [(1, 6_000, 5), (2, 7_000, 0), (3, 4_000, 5), (4, 3_000, 0), (5, 8_000, 3), (6, 4_500, 0)]
+        for (id, createdAt, status) in rows {
+            try insertFrame(id: id, createdAt: createdAt, status: status, retryCount: 0, encoded: true, redacted: false)
+        }
+        XCTAssertEqual(try SemanticIndexQueries.selectPending(db: db, limit: 10, freshCutoffMs: cutoff).map(\.frameID), [2, 1, 6, 4, 3, 5])
+        XCTAssertEqual(try SemanticIndexQueries.selectRecentPending(db: db, limit: 10, freshCutoffMs: cutoff).map(\.frameID), [2, 1])
+    }
+
+    func testTheSpreadAndTheSweepDoNotScanEveryFrame() throws {
+        let spread = try queryPlan(SemanticIndexQueries.describedSinceSQL)
+        XCTAssertTrue(spread.contains("idx_frame_semantic_queue"), spread)
+        XCTAssertFalse(spread.contains("SCAN f"), spread)
+        let sweep = try queryPlan(SemanticIndexQueries.waitingNearSQL)
+        XCTAssertFalse(sweep.contains("SCAN"), sweep)
+    }
+
     // MARK: - Helpers
 
     private func referenceSelection(limit: Int) throws -> [Int64] {
@@ -67,8 +84,9 @@ final class SemanticPendingSelectionTests: XCTestCase {
               AND f.redactionReason IS NULL
               AND f.semanticRetryCount < 3
             ORDER BY
-              CASE WHEN f.semanticStatus = 0 THEN 0 WHEN f.semanticStatus = 5 THEN 1 ELSE 2 END,
+              CASE WHEN f.semanticStatus = 3 THEN 1 ELSE 0 END,
               CASE WHEN f.createdAt >= \(cutoff) THEN 0 ELSE 1 END,
+              CASE WHEN f.semanticStatus = 5 THEN 1 ELSE 0 END,
               f.semanticRetryCount,
               f.createdAt DESC
             LIMIT \(limit);

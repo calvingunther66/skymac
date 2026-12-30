@@ -11,6 +11,22 @@ public enum DescriptionProvider: String, Sendable, CaseIterable {
     public static let shortcutIDKey = "semanticAppleShortcutID"
     public static let shortcutNameKey = "semanticAppleShortcutName"
 
+    /// "Only while I'm away", on unless switched off.
+    public static let appleAwayOnlyKey = "semanticAppleOnlyWhileAway"
+    /// Requests a day to Apple. Its limit is the family's, so skymac leaves most of it.
+    public static let appleBudgetKey = "semanticAppleDailyBudget"
+    public static let appleBudgets = [10, 20, 30]
+    public static let usualAppleBudget = 20
+
+    public static func appleAwayOnly(in settings: UserDefaults) -> Bool {
+        settings.object(forKey: appleAwayOnlyKey) as? Bool ?? true
+    }
+
+    public static func appleBudget(in settings: UserDefaults) -> Int {
+        let stored = settings.integer(forKey: appleBudgetKey)
+        return appleBudgets.contains(stored) ? stored : usualAppleBudget
+    }
+
     public static func stored(in settings: UserDefaults) -> DescriptionProvider {
         settings.string(forKey: defaultsKey).flatMap(DescriptionProvider.init(rawValue:)) ?? .openRouter
     }

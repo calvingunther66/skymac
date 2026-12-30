@@ -396,7 +396,7 @@ either: that would have put a window in front. Whether macOS reports the real mu
 **Still open:** no setting turns speech off yet, so that path is only reached by tests. Rules for other languages.
 
 ### 4b. The island
-Added on 2026-12-25, not built yet. A small pill at the top of the screen that shows what skymac is doing: listening, thinking,
+Added on 2026-12-25. Built since, and it is the notch now (see [notch.md](notch.md)). A small pill at the top of the screen that shows what skymac is doing: listening, thinking,
 working in an app, waiting for your yes, stopped. The development Mac has no notch, so skymac draws the pill itself, just
 under the menu bar. It follows [the design](../design/README.md): orange only when something is live, and nothing moves when nothing happens.
 

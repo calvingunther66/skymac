@@ -108,7 +108,9 @@ def extract(db: Path, out: Path, log=print) -> None:
         for r in con.execute("SELECT id, bundleID, windowName, browserUrl FROM segment")
     }
     frames = con.execute(
-        "SELECT id, createdAt, segmentId, redactionReason FROM frame WHERE semanticStatus = ? ORDER BY createdAt, id",
+        # A reused description has no time of its own, so it is never taken for one the cloud wrote for this screen.
+        "SELECT id, createdAt, segmentId, redactionReason FROM frame "
+        "WHERE semanticStatus = ? AND semanticIndexedAt IS NOT NULL ORDER BY createdAt, id",
         (DEEP,),
     ).fetchall()
 

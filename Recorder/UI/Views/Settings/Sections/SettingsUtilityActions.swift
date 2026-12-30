@@ -475,8 +475,11 @@ extension SettingsView {
 
         // Reset all UserDefaults to their default values
         let domain = "io.github.calvingunther66.skymac"
+        // Nor is Apple's answer that today's limit is reached.
+        let appleLimit = AppleDailyLimit.stored(in: settingsStore)
         settingsStore.removePersistentDomain(forName: domain)
         settingsStore.synchronize()
+        if let appleLimit { AppleDailyLimit.store(appleLimit, in: settingsStore) }
         if hasKey { settingsStore.set(true, forKey: OpenRouterCredentialsManager.hasKeyDefaultsKey) }
 
         // Its row is with the control side's pages, so no page reset has it.

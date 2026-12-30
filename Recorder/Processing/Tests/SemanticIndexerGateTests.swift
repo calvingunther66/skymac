@@ -9,6 +9,7 @@ final class SemanticIndexerGateTests: XCTestCase {
     private var database: DatabaseManager!
     private var indexer: SemanticIndexer!
     private var folder: URL!
+    private var suite: String!
     private let start: Int64 = 1_800_000_000_000
     private let page = (0..<40).map { "garden\($0)word" }.joined(separator: " ")
     private let otherPage = (0..<40).map { "harbour\($0)word" }.joined(separator: " ")
@@ -18,13 +19,17 @@ final class SemanticIndexerGateTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         database = DatabaseManager(databasePath: "file:memdb_gate_\(UUID().uuidString)?mode=memory&cache=private")
         try await database.initialize()
+        // Settings of the test's own: whom the person picked decides the gate's usual mode.
+        suite = "skymac-gate-test-\(UUID().uuidString)"
         indexer = SemanticIndexer(
             database: database, storage: StorageManager(storageRoot: folder),
-            entityMesh: NoMesh(), cognitiveSessionizer: NoSessions(), vectorEngine: NoVectors()
+            entityMesh: NoMesh(), cognitiveSessionizer: NoSessions(), vectorEngine: NoVectors(),
+            settings: UserDefaults(suiteName: suite)
         )
     }
 
     override func tearDown() async throws {
+        UserDefaults.standard.removePersistentDomain(forName: suite)
         try await database.close()
         try? FileManager.default.removeItem(at: folder)
     }

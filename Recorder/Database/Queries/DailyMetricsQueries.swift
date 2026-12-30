@@ -104,6 +104,7 @@ public enum DailyMetricsQueries {
         case semanticIndexDenylistSkip = "semantic_index_denylist_skip"  // metadata: JSON {count, stage: baseline|deep, matched: app|host}
         case semanticIndexFramesPropagated = "semantic_index_frames_propagated"  // metadata: JSON {reps, propagated, groups, maxRun}
         case semanticIndexGate = "semantic_index_gate"  // metadata: JSON {mode: shadow|on, threshold, us, decisions: [[frameID, candidateFrameID|0, score, reuse 0|1]]}
+        case semanticIndexReused = "semantic_index_reused"  // metadata: JSON {frames}
         case semanticIndexBackoff = "semantic_index_backoff"  // metadata: JSON {streak, delaySec}
         case semanticIndexingToggle = "semantic_indexing_toggle"  // metadata: JSON {enabled}
         case phraseLevelRedactionReveal = "phrase_level_redaction_reveal"

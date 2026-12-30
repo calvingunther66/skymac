@@ -52,6 +52,15 @@ final class SemanticDescribedFramesTests: XCTestCase {
         XCTAssertEqual(found.map(\.frameID), [23, 22, 24])
     }
 
+    func testACopyIsNoCandidateAndAGoneFrameGetsNoWords() throws {
+        try frame(31, at: now - 1_000)
+        try request([31], status: "partial")
+        try SemanticIndexQueries.writeDescription(db: db, frameID: 31, description: "copied words", indexedAtMs: now + 60_000, isCopy: true)
+        XCTAssertEqual(try SemanticIndexQueries.selectDescribedFrames(db: db, bundleID: "app", aroundMs: now, spanMs: hour, limit: 3).map(\.frameID), [])
+        XCTAssertThrowsError(try SemanticIndexQueries.writeDescription(db: db, frameID: 999, description: "orphan", indexedAtMs: now))
+        XCTAssertNil(try SemanticIndexQueries.getDescription(db: db, frameID: 999))
+    }
+
     // MARK: - Helpers
 
     private func frame(_ id: Int64, at createdAt: Int64, segment: Int64 = 1, status: Int = 2, redacted: Bool = false) throws {

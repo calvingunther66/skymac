@@ -42,8 +42,10 @@ struct AIPage: View {
     var isTestingShortcut = false
     var shortcutResult: String?
     var shortcutResultIsProblem = false
-    /// What describing with Apple is doing now.
+    /// What describing is doing now, and today's numbers.
     var activity: String?
+    var onlyWhileAway: Binding<Bool> = .constant(true)
+    var appleBudget: Binding<Int> = .constant(DescriptionProvider.usualAppleBudget)
 
     /// A refused key counts: pressing Test is what asks macOS for it.
     var canTest: Bool { !isTesting && (hasStoredKey || keyWasRefused || !keyInput.isEmpty) }
@@ -57,7 +59,7 @@ struct AIPage: View {
             SettingToggle(
                 "Describe pictures in the cloud",
                 help: usesApple
-                    ? "Sends screenshots to Apple’s cloud. Each is first read on this Mac, and at most 200 requests of 5 are then sent a day. Apps whose text is not read are never sent."
+                    ? "Sends screenshots to Apple’s cloud. Each is first read on this Mac, and at most \(appleBudget.wrappedValue) requests of 5 are then sent a day. Apps whose text is not read are never sent."
                     : "Sends screenshots to OpenRouter. Each is first read on this Mac, and at most 600 a day are then sent, plus up to 100 for searches in the timeline. Apps whose text is not read are never sent.",
                 id: "ai.indexing", isOn: $describes)
             // Shown with the switch off too, so that the choice can be made before anything is sent.
@@ -79,10 +81,11 @@ struct AIPage: View {
                 }
                 if indexingChoice == "custom" { slug("Model slug for descriptions", $customIndexingModel, applyIndexingModel) }
             }
+            if describes, let activity { SettingNote(activity) }
             if describes {
                 HStack {
                     Button(isRestarting ? "Restarting…" : "Restart Describing", action: restartIndexing).disabled(isRestarting)
-                        .help("Forgets the waiting time after a limit, and starts again with what is left.")
+                        .help("Forgets the waiting time after failures, and starts again with what is left. Apple’s limit for the day stays.")
                     if let restartStatus { SettingNote(restartStatus) }
                 }
             }
@@ -124,6 +127,15 @@ struct AIPage: View {
     }
 
     @ViewBuilder private var appleRows: some View {
+        SettingToggle(
+            "Only while I’m away", help: "Sends only after 5 minutes without a key or the pointer, or while the screen is locked.",
+            id: "ai.appleAwayOnly", isOn: onlyWhileAway)
+        SettingRow("At most a day", help: "Apple’s daily limit is shared with your Family Sharing group.", id: "ai.appleBudget") {
+            Picker("At most a day", selection: appleBudget) {
+                ForEach(DescriptionProvider.appleBudgets, id: \.self) { Text("\($0) requests").tag($0) }
+            }
+            .labelsHidden().fixedSize()
+        }
         SettingNote("Pictures of your screen leave this Mac for Apple’s Private Cloud Compute, which by Apple’s word keeps nothing and shows nothing to Apple.")
         SettingNote("In Shortcuts, make one with a single action, Use Model: set it to Cloud Pro and give it the Shortcut Input. Whoever can change that shortcut can change where your pictures go, and skymac cannot see what is in it.")
         SettingRow("Shortcut", help: "Yours. Skymac makes none and picks none.", id: "ai.shortcut") {
@@ -150,7 +162,6 @@ struct AIPage: View {
             Label(shortcutResult, systemImage: shortcutResultIsProblem ? "exclamationmark.triangle" : "checkmark")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
         }
-        if describes, let activity { SettingNote(activity) }
     }
 
     private var keyHelp: String {

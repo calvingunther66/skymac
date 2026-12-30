@@ -14,6 +14,8 @@ public enum AppleCloudError: LocalizedError, Equatable {
     case failed(exit: Int32, said: String)
     case timedOut
     case unusableAnswer
+    /// Apple's limit for the day, which the Family Sharing group shares.
+    case dailyLimit
 
     public var kind: String {
         switch self {
@@ -21,6 +23,7 @@ public enum AppleCloudError: LocalizedError, Equatable {
         case .failed(let exit, _): "exit \(exit)"
         case .timedOut: "timeout"
         case .unusableAnswer: "unusable answer"
+        case .dailyLimit: "daily limit"
         }
     }
 
@@ -30,6 +33,7 @@ public enum AppleCloudError: LocalizedError, Equatable {
         case .failed(let exit, let said): said.isEmpty ? "The shortcut failed (exit \(exit))." : "The shortcut failed: \(said)"
         case .timedOut: "The shortcut did not answer in time."
         case .unusableAnswer: "The shortcut answered with nothing that can be used."
+        case .dailyLimit: AppleDailyLimit.message
         }
     }
 }
@@ -228,7 +232,10 @@ public struct AppleCloudShortcut: AppleCloudDescribing {
         try Task.checkCancellation()
         if timedOut { throw AppleCloudError.timedOut }
         guard process.terminationStatus == 0 else {
-            throw AppleCloudError.failed(exit: process.terminationStatus, said: String(Self.read(errors).prefix(200)))
+            let said = Self.read(errors), words = said.lowercased()
+            // "Your family has reached the daily limit for workflows and automations."
+            if words.contains("daily"), words.contains("limit") { throw AppleCloudError.dailyLimit }
+            throw AppleCloudError.failed(exit: process.terminationStatus, said: String(said.prefix(200)))
         }
         return Self.read(out)
     }

@@ -62,6 +62,8 @@ public enum SettingsCatalog {
         .init("ai.indexing", .ai, "Describe pictures in the cloud", "enable ai visual indexing cloud description descriptions semantic"),
         .init("ai.describedBy", .ai, "Described by", "apple cloud pro private cloud compute openrouter provider descriptions"),
         .init("ai.shortcut", .ai, "Shortcut", "apple cloud pro use model shortcuts test refresh"),
+        .init("ai.appleAwayOnly", .ai, "Only while I’m away", "apple cloud idle locked wait present shortcuts pop up"),
+        .init("ai.appleBudget", .ai, "At most a day", "apple cloud daily limit requests budget family sharing"),
         .init("ai.indexingModel", .ai, "Model for descriptions", "indexing model vision force restart indexing"),
         .init("general.shortcut.timeline", .general, "Open timeline", "keyboard shortcuts global hotkey"),
         .init("general.shortcut.dashboard", .general, "Open skymac’s window", "keyboard shortcuts global hotkey open dashboard"),
