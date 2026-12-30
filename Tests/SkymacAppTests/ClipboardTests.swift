@@ -124,6 +124,25 @@ private final class Bench {
     }
 }
 
+@Suite struct IgnoredAppsTests {
+    @Test func appsAreAddedByTheirBundleIdAndRemoved() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "skymac-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let apps = try ["mail", "chat"].map { name in
+            let app = folder.appending(path: "\(name).app")
+            try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.example.\(name)"], format: .xml, options: 0)
+                .write(to: app.appending(path: "Contents/Info.plist"))
+            return app
+        }
+        let both = IgnoredApps.adding(apps + [folder.appending(path: "none.app")], to: "")
+        #expect(IgnoredApps.ids(both) == ["com.example.mail", "com.example.chat"])
+        #expect(IgnoredApps.adding(apps, to: both) == both, "None twice.")
+        #expect(IgnoredApps.removing("com.example.mail", from: both) == "com.example.chat" && IgnoredApps.ids("") == [])
+        #expect(IgnoredApps.name("com.example.not-installed") == "com.example.not-installed")
+    }
+}
+
 @Suite struct ClipHistoryTests {
     @Test func holdsTwentyTheNewestFirstAndNoneTwice() {
         var history = ClipHistory()
@@ -309,6 +328,112 @@ private final class Bench {
         #expect(ClipFilter.reason(types: system.types(), source: nil, isSecureInput: false) == .marked)
     }
 
+    @Test func aTerminalsSecureInputIsNoPasswordField() {
+        #expect(!ClipWatcher.isPasswordField(holder: "com.apple.Terminal", front: "com.apple.Terminal"))
+        #expect(ClipWatcher.isPasswordField(holder: "com.apple.Terminal", front: "com.apple.Safari"))
+        #expect(ClipWatcher.isPasswordField(holder: "com.apple.Safari", front: "com.apple.Safari"))
+        #expect(ClipWatcher.isPasswordField(holder: nil, front: "com.apple.Terminal") && ClipWatcher.isPasswordField(holder: nil, front: nil))
+    }
+
+    @Test func oneCopyIsRemovedAndTheClipboardStays() {
+        let bench = Bench()
+        bench.take("one")
+        bench.take("two")
+        let count = bench.board.changeCount
+        bench.watcher.remove("one")
+        #expect(bench.texts == ["two"] && bench.board.changeCount == count && bench.board.items[ClipFilter.plain] == "two")
+        bench.watcher.tick()
+        #expect(bench.texts == ["two"], "It does not come back.")
+    }
+
+    @Test func theNextCopyIsSkippedUnread() {
+        let bench = Bench()
+        var changes = 0
+        bench.watcher.onChange = { changes += 1 }
+        bench.board.copy("just before the press")
+        bench.watcher.skip(true)
+        #expect(bench.watcher.isSkipping && bench.texts == ["just before the press"], "What was copied before is not what gets skipped.")
+        bench.board.reads = []
+        bench.board.typeReads = 0
+        changes = 0
+        bench.take("short pw")
+        #expect(bench.board.reads.isEmpty && bench.board.typeReads == 0 && !bench.watcher.isSkipping && changes == 1)
+        bench.watcher.tick()
+        bench.take("after")
+        #expect(bench.texts == ["after", "just before the press"])
+    }
+
+    @Test func puttingARowBackDoesNotUseUpTheSkip() {
+        let bench = Bench()
+        bench.take("one")
+        bench.watcher.skip(true)
+        bench.watcher.put("one")
+        bench.watcher.tick()
+        #expect(bench.watcher.isSkipping)
+        bench.take("secret")
+        #expect(!bench.watcher.isSkipping && bench.texts == ["one"])
+    }
+
+    @Test func theSkipIsOverByItselfAndWithWhatEmptiesTheHistory() {
+        let bench = Bench()
+        let start = Date.now
+        bench.watcher.skip(true, at: start)
+        bench.watcher.tick(at: start + 119)
+        #expect(bench.watcher.isSkipping)
+        var changes = 0
+        bench.watcher.onChange = { changes += 1 }
+        bench.watcher.tick(at: start + 120)
+        #expect(!bench.watcher.isSkipping && changes == 1)
+        bench.take("kept")
+        #expect(bench.texts == ["kept"])
+        // Copied within the two minutes, seen by the first poll after them.
+        bench.watcher.skip(true, at: start)
+        bench.board.copy("late in the skip")
+        bench.watcher.tick(at: start + 120.2)
+        #expect(!bench.watcher.isSkipping && bench.texts == ["kept"])
+        let ends: [(String, () -> Void)] = [
+            ("cancel", { bench.watcher.skip(false) }),
+            ("lock", { bench.everywhere.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil) }),
+            ("sleep", { bench.workspace.post(name: NSWorkspace.willSleepNotification, object: nil) }),
+            ("switch off", { bench.watcher.keep(false) }),
+            ("clear", { bench.watcher.clear() }),
+            ("the notch goes", { bench.watcher.stop() }),
+            ("reset", { bench.watcher.wasReset() }),
+        ]
+        for (name, end) in ends {
+            bench.watcher.start()
+            bench.everywhere.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+            bench.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+            bench.watcher.keep(true)
+            bench.watcher.skip(true)
+            #expect(bench.watcher.isSkipping, "\(name)")
+            end()
+            #expect(!bench.watcher.isSkipping, "\(name)")
+        }
+        bench.watcher.keep(false)
+        bench.watcher.skip(true)
+        #expect(!bench.watcher.isSkipping, "Off, there is nothing to skip.")
+    }
+
+    @Test func copiesFromIgnoredAppsAreNotKept() {
+        let bench = Bench()
+        bench.defaults.set("com.example.Mail\ncom.example.chat", forKey: IgnoredApps.key)
+        bench.facts.front = "com.example.mail"
+        bench.board.reads = []
+        bench.take("from the app in front")
+        #expect(bench.board.reads.isEmpty)
+        bench.facts.front = "com.example.editor"
+        bench.take("marked as from there", [ClipFilter.source: "com.example.chat"])
+        #expect(bench.board.reads == [ClipFilter.source], "The text is not read.")
+        // The copy's own mark goes before the app in front.
+        bench.facts.front = "com.example.chat"
+        bench.take("marked as from elsewhere", [ClipFilter.source: "com.example.editor"])
+        #expect(bench.texts == ["marked as from elsewhere"])
+        bench.defaults.removeObject(forKey: IgnoredApps.key)
+        bench.take("back")
+        #expect(bench.texts == ["back", "marked as from elsewhere"], "A reset empties the list.")
+    }
+
     @Test func theSignatureSaysWhichMacOSAndWhichBuild() {
         #expect(ClipWatcher.signature().hasPrefix(ProcessInfo.processInfo.operatingSystemVersionString))
     }
@@ -346,6 +471,84 @@ private final class Bench {
         #expect(island.take(.clearClips, at: limit + 0.7) == [.clearClips])
     }
 
+    @Test func removingAndSkippingStartTheGuardAgain() {
+        var island = Island.notched()
+        island.take(.clicked, at: 0)
+        #expect(island.take(.removeClip(1), at: 5) == [] && island.take(.skipClip(true), at: 5) == [], "Not on the Power tab.")
+        island.take(.tab(.clipboard), at: 5)
+        #expect(island.take(.removeClip(1), at: 5.5) == [] && island.take(.skipClip(true), at: 5.5) == [])
+        #expect(island.take(.removeClip(1), at: 5.7) == [.removeClip(1)])
+        // A second click where the first one was does nothing.
+        #expect(island.take(.removeClip(2), at: 6) == [] && island.take(.pickClip(2), at: 6) == [] && island.take(.clearClips, at: 6) == [])
+        #expect(island.take(.removeClip(2), at: 6.4) == [.removeClip(2)])
+        #expect(island.take(.skipClip(true), at: 7.1) == [.skipClip(true)])
+        #expect(island.take(.skipClip(false), at: 7.3) == [], "A double click does not cancel.")
+        #expect(island.take(.skipClip(false), at: 7.8) == [.skipClip(false)])
+        island.take(.began(id: "one", text: "go", place: "Claude"), at: 9)
+        island.take(.tab(.clipboard), at: 10)
+        #expect(island.take(.removeClip(1), at: 12) == [] && island.take(.skipClip(true), at: 12) == [])
+    }
+
+    @Test func saysHowLongAHiddenTextIsAndFindsTheRowUnderThePointer() {
+        #expect(ClipLook.hidden("abcdefghijklmnopqrstuvwx") == "Hidden text, 24 characters" && ClipLook.hidden("é") == "Hidden text, 1 character")
+        #expect(ClipLook.row(at: nil, scrolled: 0, count: 8) == nil && ClipLook.row(at: 0, scrolled: 0, count: 8) == 0)
+        #expect(ClipLook.row(at: 30, scrolled: 0, count: 8) == 1 && ClipLook.row(at: 30, scrolled: 48, count: 8) == 3)
+        #expect(ClipLook.row(at: 143, scrolled: 48, count: 8) == 7 && ClipLook.row(at: 144, scrolled: 48, count: 8) == nil && ClipLook.row(at: -1, scrolled: 0, count: 8) == nil)
+    }
+
+    /// No window is shown.
+    @Test func onlyAHiddenListWatchesThePointerWithOneAreaThatTakesNoClick() {
+        var island = Island.notched()
+        island.take(.clicked, at: 0)
+        island.take(.tab(.clipboard), at: 1)
+        let rows = (0..<8).map { Clip(id: $0, text: "made up \($0)", copied: .now) }
+        for hides in [false, true] {
+            let host = IslandHost(rootView: IslandView(island: island, notch: NotchPanelTests.look(), clips: ClipLook(state: .on, rows: rows, now: .now, hidesText: hides)))
+            let window = IslandWindow()
+            window.contentView = host
+            window.setFrame(NSRect(origin: .zero, size: host.fittingSize), display: true)
+            host.layoutSubtreeIfNeeded()
+            let areas = Self.areas(in: host)
+            #expect(areas.count == (hides ? 1 : 0))
+            for area in areas {
+                #expect(area.trackingAreas.count == 1 && area.hitTest(NSPoint(x: area.frame.midX, y: area.frame.midY)) == nil)
+                #expect(area.frame.height == 144, "Six rows show.")
+                #expect(area.frame.width == 360 - 2 * 12 - ClipboardTab.removeWidth, "Not over the ✕ column.")
+            }
+        }
+    }
+
+    /// No window is shown. The pictures say which text is there.
+    @Test func aListThatComesBackShowsNoTextUnderAPointerThatIsGone() throws {
+        var island = Island.notched()
+        island.take(.clicked, at: 0)
+        island.take(.tab(.clipboard), at: 1)
+        let rows = (0..<3).map { Clip(id: $0, text: "made up \($0)", copied: .now) }
+        func view(isHidden: Bool) -> IslandView {
+            IslandView(island: island, notch: NotchPanelTests.look(), clips: ClipLook(state: .on, rows: isHidden ? [] : rows, now: .now, isHidden: isHidden, hidesText: true))
+        }
+        let host = IslandHost(rootView: view(isHidden: false))
+        let window = IslandWindow()
+        window.contentView = host
+        window.setFrame(NSRect(origin: .zero, size: host.fittingSize), display: true)
+        func picture() throws -> Data {
+            RunLoop.main.run(until: .now + 0.2)
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+        let hidden = try picture()
+        try #require(Self.areas(in: host).first).moved(36)
+        #expect(try picture() != hidden, "The second row shows.")
+        host.rootView = view(isHidden: true)
+        _ = try picture()
+        host.rootView = view(isHidden: false)
+        #expect(try picture() == hidden)
+    }
+
+    static func areas(in view: NSView) -> [PointerArea.Area] { view.subviews.flatMap { ($0 as? PointerArea.Area).map { [$0] } ?? areas(in: $0) } }
+
     @Test func saysAgesAndOneLineOfACopy() {
         #expect(ClipLook.age(20) == "now" && ClipLook.age(200) == "3 min" && ClipLook.age(7300) == "2 h")
         #expect(ClipLook.spokenAge(200) == "copied 3 minutes ago" && ClipLook.spokenAge(3700) == "copied 1 hour ago")
@@ -360,9 +563,34 @@ private final class Bench {
         island.take(.tab(.clipboard), at: 1)
         let rows = (0..<20).map { Clip(id: $0, text: String(repeating: "A long line of text. ", count: 9), copied: .now) }
         for state in [ClipState.off, .on, .paused, .blocked, .stale] {
-            let view = IslandView(island: island, notch: NotchPanelTests.look(), clips: ClipLook(state: state, rows: rows, now: .now, minutes: 10))
-            let size = IslandHost(rootView: view).fittingSize
-            #expect(size.width == 360 && size.height <= 300, "\(state): \(size)")
+            for isSkipping in [false, true] {
+                let view = IslandView(island: island, notch: NotchPanelTests.look(), clips: ClipLook(state: state, rows: rows, now: .now, minutes: 10, isSkipping: isSkipping))
+                let size = IslandHost(rootView: view).fittingSize
+                #expect(size.width == 360 && size.height <= 300, "\(state): \(size)")
+            }
+        }
+    }
+
+    /// Extra access above the tabs, or a real notch. Both at once do not fit beside five rows.
+    @Test func fiveRowsStillFitWhenSomethingElseTakesRoom() {
+        var island = Island.notched()
+        island.take(.clicked, at: 0)
+        island.take(.tab(.clipboard), at: 1)
+        var access = island
+        access.take(.access(.init(apps: ["Shortcuts"], until: Island.start + 600)), at: 1)
+        let rows = (0..<20).map { Clip(id: $0, text: "made up \($0)", copied: .now) }
+        for (island, safeTop) in [(access, CGFloat(0)), (island, 38)] {
+            for state in [ClipState.on, .paused] {
+                let clips = ClipLook(state: state, rows: rows, now: .now, isCopied: true, isSkipping: true, hidesText: true)
+                let host = IslandHost(rootView: IslandView(island: island, notch: NotchPanelTests.look(safeTop: safeTop, cutout: safeTop > 0 ? 180 : 0), clips: clips))
+                let size = host.fittingSize
+                #expect(size.width == 360 && size.height <= 300, "\(safeTop) \(state): \(size)")
+                let window = IslandWindow()
+                window.contentView = host
+                window.setFrame(NSRect(origin: .zero, size: size), display: true)
+                host.layoutSubtreeIfNeeded()
+                #expect(Self.areas(in: host).first?.frame.height == 5 * ClipboardTab.rowHeight)
+            }
         }
     }
 }

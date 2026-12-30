@@ -101,10 +101,11 @@ rests on it, or on a click, to two tabs:
 
 - **Power**: the charge, the time left or until full, the charger, Low Power Mode and heat.
 - **Clipboard**: your last 20 text copies, after you choose **Keep my clipboard**. Click one to put it back, then press ⌘V.
-  It is off until then.
+  It is off until then. ✕ removes one copy, **Skip next copy** keeps the next one out, and the Notch page can hide the text
+  until you point at it.
 
 The clipboard promise: copies that are marked secret or that skymac recognises as one (password managers, one-time codes, keys,
-card numbers, recovery phrases) are dropped. The rest stays in memory only, for an hour unless you choose otherwise, and is cleared
+card numbers, recovery phrases) are dropped, as are copies from apps you list to be ignored. The rest stays in memory only, for an hour unless you choose otherwise, and is cleared
 when the Mac locks or sleeps and when skymac quits. Its limit: a secret that an app does not mark and no rule recognises is kept,
 such as a short password typed in a plain field, or something copied in a private browser window that sets no mark.
 
@@ -112,7 +113,7 @@ The voice panel's words and the notch's are painted over in skymac's own history
 recording may still capture them, and apps with the Accessibility grant may read them. Claude gets no tool for the history.
 
 On the Notch page: show the notch, hover or click, full or small lip, the battery when closed, the clipboard history, how long a
-copy is kept, and Clear now. See [docs/notch.md](docs/notch.md).
+copy is kept, Clear now, hidden text and the apps to ignore. See [docs/notch.md](docs/notch.md).
 
 ## Memory and skills
 

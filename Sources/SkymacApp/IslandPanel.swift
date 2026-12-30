@@ -258,6 +258,12 @@ final class IslandPanel {
                 clips?.put(clip.text)
                 isCopied = true
                 send(.tick)
+            case .removeClip(let id):
+                guard let clip = rows?.first(where: { $0.id == id }) else { break }
+                rows?.removeAll { $0.id == id }
+                clips?.remove(clip.text)
+                send(.tick)
+            case .skipClip(let on): clips?.skip(on)
             case .clearClips: clips?.clear()
             }
         }
@@ -268,7 +274,9 @@ final class IslandPanel {
         let isHidden = !island.showsClipboardList
         if isHidden { rows = nil } else if rows == nil { rows = clips?.rows }
         if !island.isOpen { isCopied = false }
-        return ClipLook(state: clips?.state ?? .off, rows: rows ?? [], now: .now, minutes: clips?.minutes ?? 60, isHidden: isHidden, isCopied: isCopied)
+        return ClipLook(
+            state: clips?.state ?? .off, rows: rows ?? [], now: .now, minutes: clips?.minutes ?? 60, isHidden: isHidden, isCopied: isCopied,
+            isSkipping: clips?.isSkipping == true, hidesText: clips?.hidesText == true)
     }
 
     // MARK: The window
@@ -279,7 +287,8 @@ final class IslandPanel {
         let notch = island.isAtTop ? NotchLook(screen: screen, power: power.facts) : nil
         let view = IslandView(
             island: island.shown, voice: voice(), notch: notch, clips: clipLook(), keep: { [weak self] in self?.send(.keepClips) },
-            pick: { [weak self] in self?.send(.pickClip($0)) }, clear: { [weak self] in self?.send(.clearClips) }, tab: { [weak self] in self?.send(.tab($0)) },
+            pick: { [weak self] in self?.send(.pickClip($0)) }, remove: { [weak self] in self?.send(.removeClip($0)) },
+            skip: { [weak self] in self?.send(.skipClip($0)) }, clear: { [weak self] in self?.send(.clearClips) }, tab: { [weak self] in self?.send(.tab($0)) },
             click: { [weak self] in self?.send(.clicked) },
             stop: { [weak self, target = island.target] in if let target { self?.send(.stop(target)) } }, finish: { [weak self] in self?.send(.finish) },
             bring: { [weak self] in self?.send(.bring) }, endAccess: { [weak self] in self?.send(.endAccess) },
