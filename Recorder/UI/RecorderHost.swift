@@ -155,6 +155,17 @@ public final class RecorderHost: NSObject {
     public var isInterrupted: Bool { control?.isInterrupted ?? false }
     /// Seconds until a pause ends.
     public var pauseRemaining: Int? { control?.timedPauseRemainingSeconds }
+    /// They have started a recording before, so one that is off was paused or stopped by them.
+    public var hasRecorded: Bool { control?.hasRecorded ?? false }
+    /// Why old screens wait to be read, or nil. One look at the queue.
+    public func oldScreensHold() async -> BackgroundWork.Hold? {
+        let settings = OCRPowerSettingsSnapshot.fromDefaults(settingsStore)
+        guard state == .ready, settings.ocrEnabled, let queue = await coordinatorWrapper?.coordinator.getQueueStatistics() else { return nil }
+        let now = BackgroundWork.current()
+        return BackgroundWork.oldScreensWait(
+            unread: queue.ocrQueueDepth, held: queue.heldCount, onlyPluggedIn: settings.pauseOnBattery, onBattery: !now.onPower,
+            hold: BackgroundWork.hold(now))
+    }
 
     public func startRecording() { Task { await control?.startRecordingNow() } }
     /// Without a duration it stays off, also after the next launch.

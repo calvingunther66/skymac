@@ -154,7 +154,7 @@ private struct NowHost: View {
                 model.go(.activity)
                 model.openRows = [entry.id]
             },
-            pause: { RecorderHost.shared.pauseRecording(for: $0) }, record: { RecorderHost.shared.startRecording() },
+            pause: { RecordingSwitch.recorder.pause($0) }, record: { RecordingSwitch.recorder.start() },
             timeline: { RecorderHost.shared.showTimeline() }, isHeld: isHeld,
             letGoOn: {
                 services.letOutsideGoOn()

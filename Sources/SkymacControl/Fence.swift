@@ -443,7 +443,7 @@ enum Fence {
                 if result == 0 { bytes += usage.ri_phys_footprint }
             }
             let pressure = limits.pressure()
-            return pressure >= 4 || bytes > (pressure >= 2 ? limits.lowMemory : limits.memory) ? .memory : nil
+            return pressure >= 4 || bytes > (pressure >= 2 ? min(limits.lowMemory, limits.memory) : limits.memory) ? .memory : nil
         }
 
         /// Looks and ends until a look finds none. Never by name, and only what still started when it was seen.

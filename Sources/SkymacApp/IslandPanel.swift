@@ -207,6 +207,9 @@ final class IslandPanel {
     private var monitors: [Any] = []
     private var mask: HistoryMask?
     private let power: PowerFeed
+    private let recording: RecordingSwitch
+    private let battery: BatteryWatch
+    private let talk: () -> Void
     private let clips: ClipWatcher?
     /// The rows as they were when the Clipboard tab was clicked. Held no longer than the list is shown.
     private(set) var rows: [Clip]?
@@ -232,12 +235,17 @@ final class IslandPanel {
     init(
         voice: @escaping () -> VoiceModel?, turnedHere: @escaping () -> Void, stop: @escaping (Island.Target) -> Void, finish: @escaping () -> Void,
         bring: @escaping () -> Void = {}, endAccess: @escaping () -> Void = {}, endTask: @escaping (String) -> Void = { _ in },
-        showFiles: @escaping () -> Void = {}, power: PowerFeed = PowerFeed(), clips: ClipWatcher? = nil, shelf: FileShelf? = nil, day: DayWatch? = nil
+        showFiles: @escaping () -> Void = {}, power: PowerFeed = PowerFeed(), clips: ClipWatcher? = nil, shelf: FileShelf? = nil, day: DayWatch? = nil,
+        talk: @escaping () -> Void = {}, recording: RecordingSwitch = .none, battery: BatteryWatch = BatteryWatch()
     ) {
-        (self.shelf, self.day) = (shelf, day)
+        (self.shelf, self.day, self.talk, self.recording, self.battery) = (shelf, day, talk, recording, battery)
         (self.voice, self.turnedHere, self.stop, self.finish, self.bring, self.endAccess, self.endTask) = (voice, turnedHere, stop, finish, bring, endAccess, endTask)
         (self.showFiles, self.power, self.clips) = (showFiles, power, clips)
-        power.onChange = { [weak self] in self?.send(.tick) }
+        power.onChange = { [weak self] in
+            self?.battery.powerChanged()
+            self?.send(.tick)
+        }
+        battery.onChange = { [weak self] in self?.send(.tick) }
         day?.onChange = { [weak self] in
             // Not from within the event that changed it.
             Task { @MainActor [weak self] in
@@ -277,7 +285,12 @@ final class IslandPanel {
         let now = Date.now
         // Before the event, so that a click can take "Time is up" away.
         var effects = day.map { $0.isOver != island.isTimeUp ? island.take(.timeUp($0.isOver), at: now) : [] } ?? []
+        // Read anew, so that the countdown is right and a press meets the button that belongs there now.
+        if island.notch != nil { effects += island.take(.recorder(recording.facts()), at: now) }
         effects += island.take(event, at: now)
+        // The notch that was just switched on has not been told yet.
+        if case .notch = event, island.notch != nil { effects += island.take(.recorder(recording.facts()), at: now) }
+        battery.isWatched = island.showsRecording
         if let day, island.showsDay != day.isWatched {
             day.isWatched = island.showsDay
             dayButtons = Self.buttons(day.look(isHidden: false))
@@ -349,6 +362,8 @@ final class IslandPanel {
             case .airDrop: shelf?.airDrop()
             case .day(let action): day?.perform(action)
             case .dismissTimeUp: day?.dismiss()
+            case .press(let button): recording.press(button)
+            case .talk: talk()
             }
         }
     }
@@ -440,6 +455,9 @@ final class IslandPanel {
         view.showFile = { [weak self] in self?.send(.showFile($0)) }
         view.clearShelf = { [weak self] in self?.send(.clearShelf) }
         view.airDrop = { [weak self] in self?.send(.airDrop) }
+        view.more = battery.more
+        view.press = { [weak self] in self?.send(.press($0)) }
+        view.talk = { [weak self] in self?.send(.talk) }
         view.day = dayLook()
         view.dayAction = { [weak self] in self?.send(.day($0)) }
         view.files = { [weak self] id in self?.island.showsShelf == true ? self?.shelf?.urls(id) ?? [] : [] }
@@ -498,6 +516,7 @@ final class IslandPanel {
     }
 
     private func tearDown() {
+        battery.isWatched = false
         day?.isWatched = false
         day?.isCounted = false
         hide()

@@ -7,7 +7,7 @@ has none of its own. It is the pill and more, in one window, one view and one mo
 
 | State | Size in points | When |
 |---|---|---|
-| At rest | 192 x the menu bar's height | Nothing happens: the cursor, a blue cell while the screen is recorded, the battery |
+| At rest | 192 x the menu bar's height | Nothing happens: the cursor, a blue cell while the screen is recorded (only its outline while recording is paused), the battery |
 | Lip | 64 x 6 | The menus of the app in front reach under it, the menu bar is hidden, or "Small lip" is chosen |
 | Activity | 200 to 360 x the menu bar's height | skymac does something, or extra access lasts |
 | Open | 360, at most 300 high | The pointer rests on it for 0.35 s, a click, which pins it, or files dragged over it (see the file shelf) |
@@ -45,9 +45,39 @@ A recovery phrase that skymac copies is marked as concealed and stays on this Ma
 
 ## Power
 
-Charge, charging, time to empty or full, the charger's rating, Low Power Mode and heat, from the public power source calls.
-They are read when macOS says that something changed, with no timer. Temperature, health and watts into the battery are not
-shown.
+The first tab has the recording and **Talk** on top, and the power below.
+
+**Recording.** The state in the status menu's words, with **Pause 30 min** while it records or **Resume** while it is paused,
+for a time or for good. They do what the status menu and the Now page do, by the same path (`RecordingSwitch`), and the other
+pause lengths are in the menu. Until you have started a recording once, and while the history is opening or has failed, there
+is no button: the notch never starts a recording that you have not set up. The time left of a pause is drawn once a second,
+only while the tab is open.
+
+Closed, the blue cell means recording. Paused, it is an outline in the quiet colour, so that a forgotten pause can be seen, and
+VoiceOver says "recording paused". It is an outline too when recording is off after you have recorded, whether you turned it off
+or it stopped by itself (a full disk, a failed start), and then VoiceOver says "not recording".
+
+**Talk** does what "Talk to Claude" in the menu does: it opens the microphone. It is not there while skymac works, listens or
+watches.
+
+All three buttons take only a real mouse click, and none for 0.6 s after they appear or after Pause has turned into Resume.
+VoiceOver reads them and cannot press them: the menu has the same actions. While skymac works the tab is one line. No tool of
+Claude, MCP, command, shortcut or link gained a way to pause, resume or talk through this.
+
+**Power.** Charge, charging, time to empty or full, the charger's rating, Low Power Mode and heat, from the public power source
+calls, read when macOS says that something changed, with no timer. Two more lines come from the IORegistry entry
+`AppleSmartBattery`: health and cycles ("Health 98%, 41 cycles"), and while plugged in what flows ("5 W into the battery"). Its
+keys are not documented, so a value that is missing or not plausible (health 1 to 110 %, cycles 0 to 5000, 0 to 250 W) is left
+out. Health is the nominal capacity over the design capacity, which may differ from what System Settings says. They are read
+when the tab opens and every 5 s while it is open, and not at all while it is shut. No permission, helper or private framework.
+Temperature is not shown.
+
+**Old screens.** While old screens wait to be read, a quiet line says why, for example "Old screens wait for power." With "only
+when plugged in" on, it says just that on battery. The queue is looked at once when the tab opens and when the power changes, not
+polled, and the line is left out when nothing waits.
+
+When there is no room (a real notch, extra access), lines are left out from the bottom: watts, health, old screens, and then
+the last power lines. The recording line and its button always stay.
 
 ## Opening, and the tabs
 
@@ -237,3 +267,14 @@ The timer and the next events, all of it only tried in tests with a pretend cloc
 47. "Join" opens the default browser, and the host shows under the pointer in the panel that is never key: not tried yet.
 48. Event titles searched for in the screen history, recorded with the Day tab open: not tried yet.
 49. VoiceOver on the timer ("12 minutes left"), an event's row and "Join": not tried yet.
+
+The first tab's controls, only tried in tests with a pretend recorder, battery and clock, and in offscreen pictures:
+
+50. A click on "Pause 30 min" in the panel that is never key pauses, the menu and the Now page say so, and it starts again after 30 minutes: not tried yet.
+51. "Resume" after a timed pause and after "Until I Start It Again": not tried yet.
+52. "Talk" opens the panel and the microphone as the menu does, also without Claude Code or the microphone permission: not tried yet.
+53. The countdown runs while the tab is open, and Activity Monitor with a pause running and the tab shut: not tried yet.
+54. Health and cycles against System Settings, and the watts while charging, full and unplugged: not tried yet.
+55. The "Old screens wait" line on battery, on power and in Low Power Mode: not tried yet.
+56. The outline of a paused recording is seen in the closed notch, and VoiceOver says "recording paused": not tried yet.
+57. A real click reaches none of the three buttons for the 0.6 s, and a synthetic one never does: not tried yet.

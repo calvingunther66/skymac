@@ -37,6 +37,13 @@ public enum BackgroundWork {
         return now.idleSeconds >= idleAfter ? nil : .inUse
     }
 
+    /// Why old screens wait, or nil when none does. `unread` counts all that are left to read, `held` the old ones kept back.
+    /// With "only when plugged in" on battery an idle Mac does not get them read either, so it is power alone.
+    public static func oldScreensWait(unread: Int, held: Int, onlyPluggedIn: Bool, onBattery: Bool, hold: Hold?) -> Hold? {
+        if onlyPluggedIn, onBattery { return unread > 0 ? .lowBattery : nil }
+        return held > 0 ? hold : nil
+    }
+
     public static func current() -> WorkConditions {
         let process = ProcessInfo.processInfo
         // 1 is normal, 2 a warning, 4 critical.

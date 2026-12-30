@@ -181,7 +181,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
             stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() },
             endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) },
-            showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips, shelf: shelf, day: day)
+            showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips, shelf: shelf, day: day,
+            talk: { [weak self] in self?.choose(.talk) }, recording: .recorder,
+            battery: BatteryWatch(read: BatteryHealth.registry, hold: { await RecorderHost.shared.oldScreensHold() }))
         island?.send(.on(IslandPanel.isWanted))
         island?.send(.notch(NotchSettings.notch()))
         window = MainWindow(
@@ -339,7 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .timeline: RecorderHost.shared.showTimeline()
         case .search: RecorderHost.shared.showSearch()
         case .dashboard: open(.now)
-        case .record: RecorderHost.shared.startRecording()
+        case .record: RecordingSwitch.recorder.start()
         case .history: open(.history, target: WindowModel.explains)
         case .settings: open(.voice)
         case .key: RecorderHost.shared.showKeySettings()
