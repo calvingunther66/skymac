@@ -117,15 +117,17 @@ struct BatteryCells: View {
     }
 }
 
-/// The two tabs of the open notch.
+/// The tabs of the open notch.
 struct NotchTabs: View {
     let tab: Island.Tab
+    var hasShelf = true
     var choose: (Island.Tab) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 8) {
             button("Power", .power)
             button("Clipboard", .clipboard)
+            if hasShelf { button("Files", .files) }
         }
     }
 

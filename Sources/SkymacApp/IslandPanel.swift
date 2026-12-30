@@ -62,7 +62,7 @@ enum IslandPlace {
 
 /// The Notch page's switches.
 enum NotchSettings {
-    static let shows = "showsNotch", opensOnClick = "notchOpensOnClick", isSmall = "notchIsSmall", battery = "notchShowsBattery"
+    static let shows = "showsNotch", opensOnClick = "notchOpensOnClick", isSmall = "notchIsSmall", battery = "notchShowsBattery", shelf = "showsFileShelf"
 
     private static func isOn(_ key: String, _ standard: Bool, _ defaults: UserDefaults) -> Bool { defaults.object(forKey: key) as? Bool ?? standard }
 
@@ -76,7 +76,7 @@ enum NotchSettings {
     /// Nil while it is switched off.
     static func notch(_ defaults: UserDefaults = .standard) -> Island.Notch? {
         guard isOn(shows, true, defaults) else { return nil }
-        return Island.Notch(opensOnHover: !isOn(opensOnClick, false, defaults), isSmall: isOn(isSmall, false, defaults))
+        return Island.Notch(opensOnHover: !isOn(opensOnClick, false, defaults), isSmall: isOn(isSmall, false, defaults), hasShelf: isOn(shelf, true, defaults))
     }
 }
 
@@ -118,6 +118,12 @@ final class IslandWindow: NSPanel {
 final class IslandHost: NSHostingView<IslandView> {
     var pointer: (Island.Event) -> Void = { _ in }
     private var area: NSTrackingArea?
+    /// Files dragged over it: whether it takes them, which opens it; the drop; and that the drag has gone.
+    var takesDrag: () -> Bool = { false }
+    var dragEntered: () -> Bool = { false }
+    var dropped: (NSPasteboard) -> Bool = { _ in false }
+    var dragLeft: () -> Void = {}
+    private var isDraggedOver = false
 
     required init(rootView: IslandView) {
         super.init(rootView: rootView)
@@ -125,6 +131,41 @@ final class IslandHost: NSHostingView<IslandView> {
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
         addTrackingArea(area)
         self.area = area
+        registerForDraggedTypes(ShelfDrop.types)
+    }
+
+    /// The pointer came with a drag, which the area does not tell. From now on it says when it leaves.
+    func assumeInside() {
+        if let area { removeTrackingArea(area) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .assumeInside], owner: self)
+        addTrackingArea(area)
+        self.area = area
+    }
+
+    /// Not what is dragged out of the shelf itself.
+    private func answer(_ sender: any NSDraggingInfo, _ takes: () -> Bool) -> NSDragOperation {
+        guard !(sender.draggingSource is ShelfDragView) else { return [] }
+        let operation = ShelfDrop.operation(sender.draggingSourceOperationMask)
+        return operation != [] && takes() ? operation : []
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let operation = answer(sender, dragEntered)
+        isDraggedOver = operation != []
+        return operation
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { isDraggedOver ? answer(sender, takesDrag) : [] }
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { isDraggedOver && answer(sender, takesDrag) != [] }
+    /// Promises are received inside this call: macOS 27 asserts otherwise.
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { prepareForDragOperation(sender) && dropped(sender.draggingPasteboard) }
+    override func draggingExited(_: (any NSDraggingInfo)?) { dragIsOver() }
+    override func draggingEnded(_: any NSDraggingInfo) { dragIsOver() }
+
+    private func dragIsOver() {
+        guard isDraggedOver else { return }
+        isDraggedOver = false
+        dragLeft()
     }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
@@ -168,6 +209,9 @@ final class IslandPanel {
     /// The rows as they were when the Clipboard tab was clicked. Held no longer than the list is shown.
     private(set) var rows: [Clip]?
     private var isCopied = false
+    private let shelf: FileShelf?
+    /// As of the last change, to tell when one came.
+    private var shelfRows: Set<Int> = []
     /// The one under the pointer when it appeared, until it goes.
     private var display: CGDirectDisplayID?
 
@@ -183,8 +227,9 @@ final class IslandPanel {
     init(
         voice: @escaping () -> VoiceModel?, turnedHere: @escaping () -> Void, stop: @escaping (Island.Target) -> Void, finish: @escaping () -> Void,
         bring: @escaping () -> Void = {}, endAccess: @escaping () -> Void = {}, endTask: @escaping (String) -> Void = { _ in },
-        showFiles: @escaping () -> Void = {}, power: PowerFeed = PowerFeed(), clips: ClipWatcher? = nil
+        showFiles: @escaping () -> Void = {}, power: PowerFeed = PowerFeed(), clips: ClipWatcher? = nil, shelf: FileShelf? = nil
     ) {
+        self.shelf = shelf
         (self.voice, self.turnedHere, self.stop, self.finish, self.bring, self.endAccess, self.endTask) = (voice, turnedHere, stop, finish, bring, endAccess, endTask)
         (self.showFiles, self.power, self.clips) = (showFiles, power, clips)
         power.onChange = { [weak self] in self?.send(.tick) }
@@ -195,6 +240,16 @@ final class IslandPanel {
             send(.tick)
         }
         clips?.onAway = { [weak self] in self?.send(.dismissed) }
+        shelfRows = Set(shelf?.rows.map(\.id) ?? [])
+        shelf?.onChange = { [weak self] in
+            // Not from within the drawing that asked for something.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let ids = Set(self.shelf?.rows.map(\.id) ?? []), isGrown = !ids.isSubset(of: shelfRows)
+                shelfRows = ids
+                if window != nil { send(isGrown ? .shelfGrew : .tick) }
+            }
+        }
     }
 
     isolated deinit { tearDown() }
@@ -265,6 +320,11 @@ final class IslandPanel {
                 send(.tick)
             case .skipClip(let on): clips?.skip(on)
             case .clearClips: clips?.clear()
+            case .lookAtShelf: shelf?.look()
+            case .showFile(let id): shelf?.show(id)
+            case .removeFile(let id): shelf?.remove(id)
+            case .clearShelf: shelf?.clear()
+            case .airDrop: shelf?.airDrop()
             }
         }
     }
@@ -279,13 +339,50 @@ final class IslandPanel {
             isSkipping: clips?.isSkipping == true, hidesText: clips?.hidesText == true)
     }
 
+    // MARK: The shelf
+
+    /// What the Files tab shows. No names while it is hidden.
+    func shelfLook() -> ShelfLook {
+        if !island.isOpen { shelf?.forgetNote() }
+        guard let shelf, island.showsShelf else { return ShelfLook(isHidden: true) }
+        return ShelfLook(rows: shelf.rows, note: shelf.note, canAirDrop: shelf.canAirDrop, receiving: shelf.receiving)
+    }
+
+    /// A drag came over it. It opens on Files, unless skymac works or the shelf is off, and then the drag passes by.
+    func dragEntered() -> Bool {
+        guard shelf != nil, island.takesFiles else { return false }
+        send(.dragging(true))
+        return true
+    }
+
+    /// Asked again at the drop: something may have begun meanwhile.
+    func drop(_ board: NSPasteboard) -> Bool {
+        guard let shelf, island.takesFiles else { return false }
+        let (files, promises) = ShelfDrop.read(board)
+        shelf.add(files)
+        shelf.receive(promises)
+        return !files.isEmpty || !promises.isEmpty
+    }
+
+    /// Over, or gone elsewhere. It shuts as usual from here.
+    private func dragLeft() {
+        send(.dragging(false))
+        guard let window else { return }
+        if IslandPlace.holds(window.frame, NSEvent.mouseLocation) {
+            send(.entered)
+            host?.assumeInside()
+        } else {
+            send(.left)
+        }
+    }
+
     // MARK: The window
 
     private func show() {
         guard island.shape != .none, let screen else { return hide() }
         let visible = screen.visibleFrame, safeTop = screen.safeAreaInsets.top
         let notch = island.isAtTop ? NotchLook(screen: screen, power: power.facts) : nil
-        let view = IslandView(
+        var view = IslandView(
             island: island.shown, voice: voice(), notch: notch, clips: clipLook(), keep: { [weak self] in self?.send(.keepClips) },
             pick: { [weak self] in self?.send(.pickClip($0)) }, remove: { [weak self] in self?.send(.removeClip($0)) },
             skip: { [weak self] in self?.send(.skipClip($0)) }, clear: { [weak self] in self?.send(.clearClips) }, tab: { [weak self] in self?.send(.tab($0)) },
@@ -293,6 +390,13 @@ final class IslandPanel {
             stop: { [weak self, target = island.target] in if let target { self?.send(.stop(target)) } }, finish: { [weak self] in self?.send(.finish) },
             bring: { [weak self] in self?.send(.bring) }, endAccess: { [weak self] in self?.send(.endAccess) },
             showFiles: { [weak self] in self?.send(.showFiles) }, endTask: { [weak self] in self?.send(.endTask($0)) })
+        view.shelf = shelfLook()
+        view.removeFile = { [weak self] in self?.send(.removeFile($0)) }
+        view.showFile = { [weak self] in self?.send(.showFile($0)) }
+        view.clearShelf = { [weak self] in self?.send(.clearShelf) }
+        view.airDrop = { [weak self] in self?.send(.airDrop) }
+        view.files = { [weak self] id in self?.island.showsShelf == true ? self?.shelf?.urls(id) ?? [] : [] }
+        view.dragging = { [weak self] isDragging in if isDragging { self?.send(.dragging(true)) } else { self?.dragLeft() } }
         let host = host ?? IslandHost(rootView: view)
         host.rootView = view
         var size = host.fittingSize
@@ -304,10 +408,14 @@ final class IslandPanel {
         if isNew {
             window.contentView = host
             host.pointer = { [weak self] in self?.send($0) }
+            host.takesDrag = { [weak self] in self?.island.takesFiles == true }
+            host.dragEntered = { [weak self] in self?.dragEntered() == true }
+            host.dropped = { [weak self] in self?.drop($0) == true }
+            host.dragLeft = { [weak self] in self?.dragLeft() }
             (self.window, self.host, display, mask) = (window, host, screen.id, HistoryMask())
         }
         // Before anything is drawn or grows: the history paints over it. At rest and as a lip it has no words.
-        mask?.words(in: [.lip, .rest].contains(island.shape) ? nil : frame, window: window.windowNumber)
+        mask?.words(in: island.hasWords ? frame : nil, window: window.windowNumber)
         if window.frame != frame { window.setFrame(frame, display: true) }
         // Never the key window: the app in front keeps the keyboard.
         if isNew { window.orderFrontRegardless() }

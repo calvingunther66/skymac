@@ -115,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var island: IslandPanel?
     /// Reads nothing until they switch it on.
     private let clips = ClipWatcher()
+    /// The files they put down at the notch. Nothing outside the notch and the Notch page reaches it.
+    private let shelf = FileShelf(folder: Agent.support)
     private var model: VoiceModel?
     private var listener: Listener?
     private var reading: Task<Void, Never>?
@@ -141,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.apple.watch()
                 self?.settings?.wasReset()
                 self?.clips.wasReset()
+                self?.emptyShelf()
                 self?.showIsland()
                 _ = Task { await journal.settingsWereReset() }
             }
@@ -151,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.agent?.setLetsOutside(false)
             self?.agent?.close()
             self?.clips.clear()
+            self?.emptyShelf()
             await self?.agent?.hands.removeCommandFolders()
             models.deleteEverything()
             NaturalVoice.shared.letGo()
@@ -163,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             voice: { [weak self] in self?.model }, turnedHere: { [weak self] in self?.agent?.teacher.personTurnedHere() },
             stop: { [weak self] in self?.stop($0) }, finish: { [weak self] in self?.agent?.watch() }, bring: { [weak self] in self?.agent?.bringHere() },
             endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) },
-            showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips)
+            showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips, shelf: shelf)
         island?.send(.on(IslandPanel.isWanted))
         island?.send(.notch(NotchSettings.notch()))
         window = MainWindow(
@@ -197,7 +201,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     clips.lookAgain()
                     return clips.state
                 },
-                keepClipboard: { [clips] in clips.keep($0) }, clearClipboard: { [clips] in clips.clear() }))
+                keepClipboard: { [clips] in clips.keep($0) }, clearClipboard: { [clips] in clips.clear() },
+                clearShelf: { [shelf] in shelf.clear() ? nil : shelf.note }))
         if let wanted { window?.open(wanted) }
         // What a crash left running.
         Task { [weak self] in await self?.agent?.hands.cleanUpCommands() }
@@ -237,6 +242,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Show Files on an entry of Activity: looked up anew at the click.
     private func showKeptFiles(_ id: String) {
         if let folder = agent?.hands.keptFolder(id) { NSWorkspace.shared.open(folder) }
+    }
+
+    /// For Reset All and Delete All Data, after which skymac quits: so what stays is said at once.
+    private func emptyShelf() {
+        guard !shelf.empty() else { return }
+        let alert = NSAlert()
+        alert.messageText = "A copy on the file shelf stays"
+        alert.informativeText = "The Trash did not take it. It is in skymac’s folder “\(FileShelf.folderName)” in Application Support."
+        alert.runModal()
     }
 
     /// The history is put away first. macOS waits for that, but never for long.

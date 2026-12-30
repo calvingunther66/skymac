@@ -83,15 +83,15 @@ struct Island: Equatable {
     enum Mood: CaseIterable { case listening, thinking, remembering, acting, needsYou, watching, speaking, done, stopped, failed }
     enum Shape { case none, lip, rest, pill, peek, open }
     /// The notch as they have set it. Without one there is only the pill.
-    struct Notch: Equatable { var opensOnHover = true, isSmall = false }
-    enum Tab { case power, clipboard }
+    struct Notch: Equatable { var opensOnHover = true, isSmall = false, hasShelf = true }
+    enum Tab { case power, clipboard, files }
     enum Failure: Equatable { case missing, start, noAnswer, other, said(String) }
     /// `says`: only for what was done on this Mac, without Claude.
     enum Ending: Equatable { case done(isSilent: Bool, says: String? = nil), stopped, failed(Failure) }
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, shell, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String), tasks }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips, lookAtShelf, showFile(Int), removeFile(Int), clearShelf, airDrop }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -121,6 +121,12 @@ struct Island: Equatable {
         case tab(Tab), dismissed
         /// Pressed on the Clipboard tab: keep the history, take one up again, remove one, skip the next copy (or cancel that), and Clear.
         case keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips
+        /// Files are dragged over it, or out of it, or no longer.
+        case dragging(Bool)
+        /// A row came to the shelf: with a drop, or later, as promised.
+        case shelfGrew
+        /// Pressed on the Files tab: a row, its ✕, Clear and "AirDrop…".
+        case showFile(Int), removeFile(Int), clearShelf, airDrop
     }
 
     /// Seconds. The hold bridges the short wait between two steps.
@@ -179,6 +185,8 @@ struct Island: Equatable {
     private(set) var isInside = false
     private(set) var isOpen = false
     private var isPinned = false
+    /// While files are dragged over it or out of it, it does not shut.
+    private var isDragging = false
     private var opensAt: Date?
     private var closesAt: Date?
     /// When the buttons appeared, or got something else to act on.
@@ -189,7 +197,7 @@ struct Island: Equatable {
     // MARK: Facts
 
     mutating func take(_ event: Event, at now: Date) -> [Effect] {
-        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id), tab: tab, mood: mood, list: showsClipboardList)
+        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id), tab: tab, mood: mood, list: showsClipboardList, shelf: showsShelf)
         // First what is due, so that nothing old comes back after it was hidden.
         var effects = expire(now)
         // Also when the clock alone brought the list back, so that this very press is not taken.
@@ -244,7 +252,7 @@ struct Island: Equatable {
             if isOpen { effects += turn(now) } else if notch?.opensOnHover != false { opensAt = now + ([.rest, .lip].contains(shape) ? Self.restDwell : Self.openDwell) }
         case .left:
             (isInside, opensAt) = (false, nil)
-            if isOpen, !isPinned { closesAt = now + Self.closeDelay }
+            if isOpen, !isPinned, !isDragging { closesAt = now + Self.closeDelay }
             if let peek { self.peek?.ends = max(peek.ends, min(now + Self.peekAfterLeave, peek.limit)) }
         case .clicked:
             // Shut, or open by hover: it stays open. The next click shuts it.
@@ -253,8 +261,26 @@ struct Island: Equatable {
         case .tick: break
         case .notch(let notch): self.notch = notch
         case .crowded(let isCrowded): self.isCrowded = isCrowded
-        case .tab(let tab): if isOpen { self.tab = tab }
-        case .dismissed: (isOpen, isPinned, opensAt, closesAt) = (false, false, nil, nil)
+        case .tab(let tab):
+            guard isOpen, tab != .files || notch?.hasShelf == true else { break }
+            self.tab = tab
+            // A click on it, so where the files are may be looked up.
+            if tab == .files, showsShelf { effects.append(.lookAtShelf) }
+        case .dismissed: (isOpen, isPinned, isDragging, opensAt, closesAt) = (false, false, false, nil, nil)
+        case .dragging(true):
+            guard takesFiles else { break }
+            (isDragging, isOpen, opensAt, closesAt, tab) = (true, true, nil, nil, .files)
+        case .dragging(false):
+            guard isDragging else { break }
+            isDragging = false
+            if isOpen, !isPinned, !isInside { closesAt = now + Self.closeDelay }
+        // Clear and "AirDrop…" appear or move.
+        case .shelfGrew: if showsShelf { buttonsSince = now }
+        case .showFile(let id): if showsShelf, mayPress(now) { effects.append(.showFile(id)) }
+        // As with a copy: the rows move up.
+        case .removeFile(let id): if showsShelf, mayPress(now) { (effects, buttonsSince) = (effects + [.removeFile(id)], now) }
+        case .clearShelf: if showsShelf, mayPress(now) { effects.append(.clearShelf) }
+        case .airDrop: if showsShelf, mayPress(now) { effects.append(.airDrop) }
         case .keepClips: if showsClipboardList, mayPress(now) { effects.append(.keepClips) }
         case .pickClip(let id): if showsClipboardList, mayPress(now) { effects.append(.pickClip(id)) }
         // The rows move up under the pointer, or another button takes this one's place: the guard starts again.
@@ -282,10 +308,10 @@ struct Island: Equatable {
         (accessLine, accessBrief) = (access?.line(at: now), access?.brief(at: now))
         accessTick = access.map { $0.until - Double($0.minutes(at: now) - 1) * 60 }
         // After a card or a full-screen app it comes back as a pill.
-        if shape == .none { (isInside, isOpen, isPinned, opensAt, closesAt) = (false, false, false, nil, nil) }
+        if shape == .none { (isInside, isOpen, isPinned, isDragging, opensAt, closesAt) = (false, false, false, false, nil, nil) }
         // It always opens on Power, and something new that runs goes back there.
-        if !isOpen || mood != nil && before.mood == nil { tab = .power }
-        if tab != before.tab || target != before.target || away != before.away || access?.apps != before.apps || beside.map(\.id) != before.beside || isOpen && !before.isOpen || showsClipboardList && !before.list { buttonsSince = now }
+        if !isOpen || mood != nil && before.mood == nil || tab == .files && notch?.hasShelf != true { tab = .power }
+        if tab != before.tab || target != before.target || away != before.away || access?.apps != before.apps || beside.map(\.id) != before.beside || isOpen && !before.isOpen || showsClipboardList && !before.list || showsShelf && !before.shelf { buttonsSince = now }
         return effects
     }
 
@@ -389,6 +415,13 @@ struct Island: Equatable {
 
     /// Never while anything runs, shown or not.
     var showsClipboardList: Bool { shape == .open && tab == .clipboard && mood == nil && beside.isEmpty && lesson == nil }
+
+    /// Whether files may be put down: the shelf is on, no card is up, and skymac does not work. A request that is over does not count.
+    /// Not on the pill below the menus, which has no tabs.
+    var takesFiles: Bool { notch?.hasShelf == true && isAtTop && !isAsking && !isCovered && !canStop && beside.isEmpty && lesson == nil }
+    var showsShelf: Bool { shape == .open && tab == .files && takesFiles }
+    /// A shape that can hold words, which the screen history paints over.
+    var hasWords: Bool { ![.none, .lip, .rest].contains(shape) }
 
     /// Nothing to show: nothing happens, and nothing is open.
     var isIdle: Bool { mood == nil && access == nil }

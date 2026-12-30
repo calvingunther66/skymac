@@ -10,7 +10,7 @@ has none of its own. It is the pill and more, in one window, one view and one mo
 | At rest | 192 x the menu bar's height | Nothing happens: the cursor, a blue cell while the screen is recorded, the battery |
 | Lip | 64 x 6 | The menus of the app in front reach under it, the menu bar is hidden, or "Small lip" is chosen |
 | Activity | 200 to 360 x the menu bar's height | skymac does something, or extra access lasts |
-| Open | 360, at most 300 high | The pointer rests on it for 0.35 s, or a click, which pins it |
+| Open | 360, at most 300 high | The pointer rests on it for 0.35 s, a click, which pins it, or files dragged over it (see the file shelf) |
 | Gone | | A full-screen app, or an approval card |
 
 While the menus are in the way and skymac does something, it is the pill below the menu bar, as before. Switched off, there is
@@ -20,6 +20,8 @@ only that pill. A click anywhere else shuts it. It is never the key window, and 
 
 The settings are on the Notch page: show it, open on hover or click, full or small lip, the battery when closed. The status
 menu has "Show the Notch".
+
+Its switches for the file shelf are there too.
 
 Menus are read with the Accessibility grant that skymac already has, when another app comes to the front, the Space changes
 or the screen changes. Without the grant the notch stays full. Status items from the right are not looked at: "Small lip" is
@@ -46,11 +48,41 @@ Charge, charging, time to empty or full, the charger's rating, Low Power Mode an
 They are read when macOS says that something changed, with no timer. Temperature, health and watts into the battery are not
 shown.
 
-## Opening, and the two tabs
+## Opening, and the tabs
 
-It always opens on Power. The clipboard list shows only after a click on the Clipboard tab. While skymac works, has tasks out of
+It always opens on Power, unless files are dragged over it. The clipboard list shows only after a click on the Clipboard tab. While skymac works, has tasks out of
 sight or watches a lesson, the tab says "Hidden while skymac works." ("Hidden for now." with "Show what skymac is doing" off)
 and the list is not in the view tree. With tasks beside, the tabs have no body, so that End is never pushed out of sight. Buttons and rows take no press for 0.6 s after they appear.
+
+## File shelf
+
+Put files down at the top of the screen, go to another app or Space, and pick them up again. On to begin with, since it does
+nothing until a file is dropped: "File shelf" on the Notch page.
+
+- **Putting down.** Files dragged over the closed notch or the lip open it on **Files**, and a drop adds them. There is no
+  watch for drags elsewhere and no timer. While skymac works or a card is up, the drag passes by and Stop and End stay where
+  they are. It also passes by the pill below the menu bar, which has no tabs. At most 20: one more is refused with a line that says so, and nothing falls off the end.
+- **It points, and holds nothing.** Nothing of yours is moved, copied, changed or deleted. ✕ and Clear only take files off the
+  shelf. A file that is gone, or moved to where it cannot be found, says "Not found" and can only be removed.
+- **Promised files** (Mail, Photos, browsers) have no place yet. They are received into skymac's folder "Shelf" in its
+  Application Support folder, each into a new folder of its own, and the row says "Copy kept by skymac". These are the only
+  copies, so ✕ and Clear move them to the Trash; if the Trash refuses, the row stays and says so. The sender writes the file
+  and chooses its name. Only a plain file or folder that lies right in the new folder is put on the shelf; anything else is
+  not touched. While one is on its way the tab says "Receiving 1 file…". What a failed one had written goes to the Trash, and
+  Clear also takes copies that are on no row, as after a quit while one arrived.
+- **Picking up.** Drag a row, or all with "Drag all". The drag offers copy only, never move. A click on a row shows the file
+  in the Finder. Rows and buttons take no press for 0.6 s after they appear, or after a new row came. On Files the words of a
+  request that is over are left out, to make room. Five rows show
+  at once, four or two while a real notch or extra access takes room. **AirDrop…** takes a real click, opens macOS's
+  own window, where you pick the receiver, and brings skymac to the front for it.
+- **Over a restart.** Names, paths and bookmarks are in `shelf.json` in the support folder, readable by you alone, and in no
+  setting, log, journal or history. After a start nothing is resolved or looked at until you open the Files tab by a click, or
+  click or drag a row: macOS may ask about Desktop, Documents and Downloads then. AirDrop shows once the files have been looked at.
+- **Private.** No tool of Claude, MCP, command, shortcut or link lists, reads, adds or sends. The open notch's names are painted
+  over in the screen history like the clipboard rows. When the Mac locks, the notch closes and the shelf stays. Reset All and
+  Delete All Data empty it.
+
+Left out: what is in folders, previews, stacks, iCloud links and sharing other than AirDrop.
 
 ## Clipboard history
 
@@ -131,3 +163,16 @@ macOS 27.4, only what says so below.
 26. VoiceOver's "Show" and "Remove" on a row: not tried yet.
 27. "Add…" on the Notch page opens in /Applications and takes several apps: not tried yet.
 28. A copy made in Terminal with Secure Keyboard Entry on is kept: not tried yet.
+
+The file shelf, all of it only tried in tests with temporary folders, a pasteboard of their own and a pretend Trash:
+
+29. A drag from the Finder over the closed notch and over the lip opens it on Files, and a drop adds the file: not tried yet.
+30. A drag to the very top edge does not set off Mission Control: not tried yet.
+31. An attachment from Mail, a photo from Photos and a picture from a browser are received as copies, without an assert: not tried yet.
+32. A row and "Drag all" drop into the Finder, Mail and another Space as copies, with ⌘ held too, and the Dock's Trash refuses them: not tried yet.
+33. The notch stays open during a drag and shuts afterwards: not tried yet.
+34. A click on a row, ✕ and Clear in the panel that is never key: not tried yet.
+35. "AirDrop…" opens its window in front, and what comes to the front with it: not tried yet.
+36. After a restart, what macOS asks about a file in Desktop, Documents or Downloads, and when: not tried yet.
+37. The names on the shelf searched for in the screen history, recorded with the tab open: not tried yet.
+38. VoiceOver on a row: name, size, "Show in Finder", "Remove": not tried yet.

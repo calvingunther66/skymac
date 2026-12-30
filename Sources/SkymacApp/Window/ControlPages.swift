@@ -111,6 +111,9 @@ struct NotchPage: View {
     var clipboard: () -> ClipState = { .off }
     var keepClipboard: (Bool) -> Void = { _ in }
     var clearClipboard: () -> Void = {}
+    var clearShelf: () -> String? = { nil }
+    @AppStorage(NotchSettings.shelf) private var hasShelf = true
+    @State private var shelfNote: String?
     @AppStorage(ClipWatcher.keepsKey) private var keeps = false
     @AppStorage(ClipWatcher.minutesKey) private var minutes = 60
     @AppStorage(ClipWatcher.hidesKey) private var hides = false
@@ -127,9 +130,10 @@ struct NotchPage: View {
             shows: $shows, opensOnClick: $opensOnClick, isSmall: $isSmall, showsBattery: $showsBattery,
             // Through the watcher: switching it on reads once.
             keeps: Binding(get: { keeps }, set: { keepClipboard($0); look() }), minutes: $minutes, state: state, clear: clearClipboard, hides: $hides, ignored: IgnoredApps.ids(ignored),
-            addApps: { IgnoredApps.choose { ignored = IgnoredApps.adding($0, to: ignored) } }, removeApp: { ignored = IgnoredApps.removing($0, from: ignored) }, target: target
+            addApps: { IgnoredApps.choose { ignored = IgnoredApps.adding($0, to: ignored) } }, removeApp: { ignored = IgnoredApps.removing($0, from: ignored) }, hasShelf: $hasShelf, clearShelf: { shelfNote = clearShelf() },
+            shelfNote: shelfNote, target: target
         )
-        .onChange(of: [shows, opensOnClick, isSmall, showsBattery]) { changed() }
+        .onChange(of: [shows, opensOnClick, isSmall, showsBattery, hasShelf]) { changed() }
         .onAppear { look() }
     }
 
@@ -152,6 +156,9 @@ struct NotchRows: View {
     var appName: (String) -> String = IgnoredApps.name
     var addApps: () -> Void = {}
     var removeApp: (String) -> Void = { _ in }
+    var hasShelf: Binding<Bool> = .constant(true)
+    var clearShelf: () -> Void = {}
+    var shelfNote: String?
     var target: String?
 
     var body: some View {
@@ -173,6 +180,16 @@ struct NotchRows: View {
                     .labelsHidden().pickerStyle(.segmented).fixedSize()
                 }
                 SettingToggle("Show battery when closed", id: "notch.battery", isOn: $showsBattery)
+            }
+            PageSection(title: "Files") {
+                SettingToggle(
+                    "File shelf",
+                    help: "Drag files to the notch and pick them up again later. skymac points to them and moves nothing. A file that has no place yet, as from Mail or Photos, is saved as skymac’s own copy.",
+                    id: "notch.shelf", isOn: hasShelf)
+                SettingRow("Clear the shelf", help: "Takes everything off. Your files stay; skymac’s own copies go to the Trash.", id: "notch.clearShelf") {
+                    Button("Clear", action: clearShelf).accessibilityLabel("Clear the shelf")
+                }
+                if let shelfNote { SettingNote(shelfNote) }
             }
             PageSection(title: "Clipboard") {
                 SettingToggle(
