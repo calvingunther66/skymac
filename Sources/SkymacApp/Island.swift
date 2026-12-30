@@ -81,9 +81,11 @@ struct Island: Equatable {
 
     /// `needsYou` is never drawn: the approval card is the question.
     enum Mood: CaseIterable { case listening, thinking, remembering, acting, needsYou, watching, speaking, done, stopped, failed }
+    /// Whose buttons the first tab shows, or whether macOS said no. Never a title: the words do not go in.
+    struct Player: Equatable { var app: MusicApp; var isRefused = false }
     enum Shape { case none, lip, rest, pill, peek, open }
     /// The notch as they have set it. Without one there is only the pill.
-    struct Notch: Equatable { var opensOnHover = true, isSmall = false, hasShelf = true }
+    struct Notch: Equatable { var opensOnHover = true, isSmall = false, hasShelf = true, showsPlaying = true }
     enum Tab { case power, clipboard, files, day }
     /// Pressed on the Day tab: the timer's buttons, "Show my next events", and an event's Join by its id. No words of an event.
     enum DayAction: Equatable { case start(Int), change(Int), pause, resume, addFive, cancel, showEvents, join(String) }
@@ -93,7 +95,7 @@ struct Island: Equatable {
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, shell, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String), tasks }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips, lookAtShelf, showFile(Int), removeFile(Int), clearShelf, airDrop, day(DayAction), dismissTimeUp, press(RecordingFacts.Button), talk }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips, lookAtShelf, showFile(Int), removeFile(Int), clearShelf, airDrop, day(DayAction), dismissTimeUp, press(RecordingFacts.Button), talk, playing(MusicCommand, MusicApp) }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -131,6 +133,8 @@ struct Island: Equatable {
         case showFile(Int), removeFile(Int), clearShelf, airDrop
         /// Whether the screen is recorded, with what is left of a pause. And the first tab's Pause or Resume, and Talk, pressed.
         case recorder(RecordingFacts), press(RecordingFacts.Button), talk
+        /// What the music row is for, or nil with nothing to show. And one of its three buttons, pressed.
+        case player(Player?), playing(MusicCommand, MusicApp)
         /// The timer has ended and was not clicked away, or no longer.
         case timeUp(Bool)
         /// Pressed on the Day tab. And what it shows got other buttons by itself.
@@ -170,6 +174,7 @@ struct Island: Equatable {
     private var isListening = false
     private(set) var isRecording = false
     private(set) var recorder = RecordingFacts()
+    private(set) var player: Player?
     /// Talk is left out also where nothing is said about why.
     private var hidesTalk = false
     /// When a pause's countdown is drawn next.
@@ -211,7 +216,7 @@ struct Island: Equatable {
     // MARK: Facts
 
     mutating func take(_ event: Event, at now: Date) -> [Effect] {
-        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id), tab: tab, mood: mood, list: showsClipboardList, shelf: showsShelf, record: showsRecording, button: recorder.button, talk: canTalk)
+        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id), tab: tab, mood: mood, list: showsClipboardList, shelf: showsShelf, record: showsRecording, button: recorder.button, talk: canTalk, music: showsMusic, player: player)
         // First what is due, so that nothing old comes back after it was hidden.
         var effects = expire(now)
         // Also when the clock alone brought the list back, so that this very press is not taken.
@@ -227,6 +232,9 @@ struct Island: Equatable {
         // What takes its place is not taken by the same click.
         case .press(let button): if showsRecording, recorder.button == button, mayPress(now) { (effects, buttonsSince) = (effects + [.press(button)], now) }
         case .talk: if showsRecording, canTalk, mayPress(now) { effects.append(.talk) }
+        case .player(let player): self.player = player
+        // Only the app that the button was drawn for, and only while macOS has not said no.
+        case .playing(let command, let app): if showsMusic, player == Player(app: app), mayPress(now) { effects.append(.playing(command, app)) }
         case .lesson(let lesson):
             if lesson != self.lesson { turned = nil }
             self.lesson = lesson
@@ -346,6 +354,8 @@ struct Island: Equatable {
         if tab != before.tab || target != before.target || away != before.away || access?.apps != before.apps || beside.map(\.id) != before.beside || isOpen && !before.isOpen || showsClipboardList && !before.list || showsShelf && !before.shelf { buttonsSince = now }
         // Pause turns into Resume, or they come back once a request is over.
         if showsRecording, !before.record || recorder.button != before.button || canTalk && !before.talk { buttonsSince = now }
+        // The row came, or its buttons are for another app.
+        if showsMusic, !before.music || player != before.player { buttonsSince = now }
         countTick = if showsRecording, case .paused(let left) = recorder.state, left > 0 { now + 1 } else { nil }
         return effects
     }
@@ -465,6 +475,8 @@ struct Island: Equatable {
 
     /// The first tab has its recording line and buttons. While skymac works it keeps to one line.
     var showsRecording: Bool { isAtTop && shape == .open && tab == .power && shown.mood == nil && shown.beside.isEmpty }
+    /// The music row: never while skymac works, shown or not.
+    var showsMusic: Bool { player != nil && isAtTop && shape == .open && tab == .power && mood == nil && beside.isEmpty && lesson == nil }
     /// Not while skymac works, listens or watches: Stop has that place.
     var canTalk: Bool { !hidesTalk && mood == nil && beside.isEmpty && lesson == nil }
 

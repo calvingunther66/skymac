@@ -117,6 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let clips = ClipWatcher()
     /// The files they put down at the notch. Nothing outside the notch and the Notch page reaches it.
     private let shelf = FileShelf(folder: Agent.support)
+    /// What Music and Spotify play. The one place that can send them anything, and only the notch's buttons ask it to.
+    private let music = MusicWatch(feed: SystemPlayerFeed(), running: SystemPlayerFeed.process, sender: MusicEvent.send)
     /// Reads and speaks.
     private lazy var voice = Voice(natural: .shared)
     /// The notch's timer and next events. The one place with the real calendar and the real sound.
@@ -183,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             endAccess: { [weak self] in self?.agent?.hands.endConsent() }, endTask: { [weak self] in self?.agent?.endTask($0) },
             showFiles: { [weak self] in self?.showCommandFiles() }, clips: clips, shelf: shelf, day: day,
             talk: { [weak self] in self?.choose(.talk) }, recording: .recorder,
-            battery: BatteryWatch(read: BatteryHealth.registry, hold: { await RecorderHost.shared.oldScreensHold() }))
+            battery: BatteryWatch(read: BatteryHealth.registry, hold: { await RecorderHost.shared.oldScreensHold() }), music: music)
         island?.send(.on(IslandPanel.isWanted))
         island?.send(.notch(NotchSettings.notch()))
         window = MainWindow(

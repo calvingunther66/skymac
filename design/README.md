@@ -76,9 +76,10 @@ The menu bar has one colour: an outline at rest, filled while Claude works.
 
 - Glide: ease in and out, 0.34 s plus 1.1 ms per point, at most 0.9 s, with a slight arc. The control gets its outline and name *before* the press.
 - Press: 0.16 s, then a dithered ring that is gone after about 0.4 s.
+- Notch: the outline grows from the closed notch in 0.36 s and shrinks in 0.26 s, ease out, no bounce, with the stepped corners at their size. New contents fade in behind it, old ones are gone before it shrinks. Turned round halfway, it goes on from where it is.
 - Shimmer steps every 0.1 s and the sky every 0.125 s. Low frame rates are part of the look, and cheap.
 - Nothing runs when nothing moves: no timeline when idle, off screen or hidden.
-- **Reduced motion:** the cursor jumps to its place, the ring is one still frame, shimmer and sky are still pictures, and nothing plays by itself. No information is lost.
+- **Reduced motion:** the cursor and the notch jump to their place, the ring is one still frame, shimmer and sky are still pictures, and nothing plays by itself. No information is lost.
 
 ## Voice
 
@@ -94,7 +95,7 @@ The Swift is in `../Sources/SkymacLook`: `Theme.swift`, `SkyCursor.swift`, `SkyS
 | `SkyCursor(state:cell:level:)` | Voice panel at 3, where its bars follow the voice; approval card at 3; the pointer over a control at 2 | `LevelBars` in the voice panel |
 | `SkyShimmer(isActive:)` | Under the status line while the speech model downloads | |
 | `IslandView` | The pill below the menu bar while something happens, with the cursor at 2. It has the quiet edge, opens under the pointer, and never asks | |
-| Notch (`IslandView`, `NotchView`, `SkyNotchShape`) | Hangs from the top edge: dark paper `#100D26` with dark ink in both looks, square top, stepped bottom corners. A quiet edge one cell wide at the sides and bottom while live or open (the text's colour with Increase Contrast, then also at rest). No shadow, material or motion. The cursor at 1. Beside it a 4-point cell: blue while the screen is recorded, only its outline in the quiet colour while recording is paused or has been turned off or stopped. A low battery is not orange. Open: capsule tabs in one row (`IslandButton`, the chosen one filled), 24-point clipboard and event rows with the age or time in the quiet colour, and `RealClickButton` for "Keep my clipboard", "Show my next events", "Join", "Pause 30 min", "Resume" and "Talk" | |
+| Notch (`IslandView`, `NotchView`, `SkyNotchShape`) | Hangs from the top edge: dark paper `#100D26` with dark ink in both looks, square top, stepped bottom corners. A quiet edge one cell wide at the sides and bottom while live or open (the text's colour with Increase Contrast, then also at rest). No shadow, material or motion. The cursor at 1. Beside it a 4-point cell: blue while the screen is recorded, only its outline in the quiet colour while recording is paused or has been turned off or stopped. A low battery is not orange. Open: capsule tabs in one row (`IslandButton`, the chosen one filled), 24-point clipboard and event rows with the age or time in the quiet colour, and `RealClickButton` for "Keep my clipboard", "Show my next events", "Join", "Pause 30 min", "Resume" and "Talk". On the first tab, while Music or Spotify has something: a row with a note in the quiet colour, title and artist on one line, and three `RealClickButton`s with SF Symbols over them for previous, play or pause and next; after macOS's no, one quiet line instead of the buttons | |
 | `.skyCard(.asking)` | Approval card. Keep `RealButton` as it is | `.voiceSurface()` there only |
 | `.skyCard(.learned)` | One skill in the skills window | |
 | `SkyDissolve()` | Top of the skills window | |

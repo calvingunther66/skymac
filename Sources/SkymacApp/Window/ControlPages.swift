@@ -132,6 +132,7 @@ struct NotchPage: View {
     @AppStorage(NotchSettings.opensOnClick) private var opensOnClick = false
     @AppStorage(NotchSettings.isSmall) private var isSmall = false
     @AppStorage(NotchSettings.battery) private var showsBattery = true
+    @AppStorage(NotchSettings.playing) private var showsPlaying = true
 
     var body: some View {
         NotchRows(
@@ -149,9 +150,9 @@ struct NotchPage: View {
                     let others = calendarsOff.split(separator: "\n").map(String.init).filter { $0 != id }
                     calendarsOff = (others + (on ? [] : [id])).joined(separator: "\n")
                 }),
-            target: target
+            showsPlaying: $showsPlaying, target: target
         )
-        .onChange(of: [shows, opensOnClick, isSmall, showsBattery, hasShelf]) { changed() }
+        .onChange(of: [shows, opensOnClick, isSmall, showsBattery, hasShelf, showsPlaying]) { changed() }
         .onChange(of: [calendarsOff, showsClosedEvent ? "closed" : ""]) { dayChanged() }
         .onAppear { look() }
         // The calendar can be switched on at the notch, answered there, or allowed in System Settings.
@@ -220,6 +221,7 @@ struct NotchRows: View {
     var clearShelf: () -> Void = {}
     var shelfNote: String?
     var day = DayRows()
+    var showsPlaying: Binding<Bool> = .constant(true)
     var target: String?
 
     var body: some View {
@@ -241,6 +243,10 @@ struct NotchRows: View {
                     .labelsHidden().pickerStyle(.segmented).fixedSize()
                 }
                 SettingToggle("Show battery when closed", id: "notch.battery", isOn: $showsBattery)
+                SettingToggle(
+                    "Show what is playing",
+                    help: "Music and Spotify: the title, the artist and three buttons on the notch’s first tab. macOS asks before skymac may control them.",
+                    id: "notch.playing", isOn: showsPlaying)
             }
             day
             PageSection(title: "Files") {

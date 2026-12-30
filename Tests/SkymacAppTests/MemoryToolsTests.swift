@@ -64,12 +64,14 @@ import Testing
 
     @Test func aRequestThatIsOverLeavesTheLesson() async throws {
         let tools = tools { _ in false }
+        // Far more than a busy Mac holds a test up.
+        tools.settles = 120
         tools.teacher.begin("sort mail")
         let start = ContinuousClock.now
         let reply = await tools.call("learn", ["finish": true]) { if start.duration(to: .now) > .milliseconds(300) { throw HandsError.over } }
         #expect(reply.text.contains("this request is over"))
-        // It does not hold up the next one either. Not stopped, it would wait for 6 seconds.
-        #expect(start.duration(to: .now) < .seconds(6))
+        // It does not hold up the next one either. Not stopped, it would wait for 2 minutes.
+        #expect(start.duration(to: .now) < .seconds(60))
         #expect(tools.teacher.lesson?.name == "sort mail")
     }
 

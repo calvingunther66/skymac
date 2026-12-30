@@ -35,6 +35,7 @@ struct NotchSurface: ViewModifier {
     /// Around what is live or open.
     var hasEdge = false
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.notchIsMoving) private var isMoving
 
     func body(content: Content) -> some View {
         let shape = isLip ? SkyNotchShape(cell: 2, steps: 1) : SkyNotchShape()
@@ -42,7 +43,7 @@ struct NotchSurface: ViewModifier {
             .foregroundStyle(SkyColor.ink, SkyColor.quiet)
             .background(SkyColor.night, in: shape)
             .overlay {
-                if (hasEdge || contrast == .increased) && !isLip {
+                if (hasEdge || contrast == .increased) && !isLip && !isMoving {
                     SkyNotchEdge().fill(contrast == .increased ? SkyColor.ink : SkyColor.line, style: FillStyle(eoFill: true))
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -166,6 +167,8 @@ struct PowerTab: View {
     var room = 8
     var press: (RecordingFacts.Button) -> Void = { _ in }
     var talk: () -> Void = {}
+    var playing: Playing?
+    var control: (MusicCommand) -> Void = { _ in }
 
     /// `above`: the top of the notch and what lies over the tabs. The rest of 300 points, in lines of 19.
     static func room(above: CGFloat) -> Int {
@@ -181,10 +184,14 @@ struct PowerTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !isBrief { record }
+            if !isBrief {
+                record
+                if let playing { PlayingRow(playing: playing, control: control) }
+            }
             Text(verbatim: power.headline).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             if !isBrief {
-                ForEach(Self.lines(power, more, room: room), id: \.self) { line in
+                // The music row takes the room of two lines.
+                ForEach(Self.lines(power, more, room: max(room - (playing == nil ? 0 : PlayingRow.lines), 0)), id: \.self) { line in
                     Text(verbatim: line).font(.system(size: 12)).foregroundStyle(line == more.oldScreens ? AnyShapeStyle(SkyColor.quiet) : AnyShapeStyle(.primary)).lineLimit(1)
                 }
             }

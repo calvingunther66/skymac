@@ -19,6 +19,8 @@ final class MemoryTools {
     private let approve: Hands.Approver
     /// The brain now knows something from the history.
     var onHistory: () -> Void = {}
+    /// The recorder writes every few seconds: how long after the end of a lesson all of it is there.
+    var settles: TimeInterval = 6
     /// A skill was read: its id. It only reports.
     var onSkill: (String) -> Void = { _ in }
 
@@ -98,8 +100,7 @@ final class MemoryTools {
         }
         if arguments["finish"] as? Bool == true {
             guard let (lesson, end) = teacher.shown else { return ToolReply("Nobody is showing you anything. Use from and to for something that was done before.", isError: true) }
-            // The recorder writes every few seconds.
-            while case let wait = 6 + end.timeIntervalSinceNow, wait > 0 {
+            while case let wait = settles + end.timeIntervalSinceNow, wait > 0 {
                 try await Task.sleep(for: .seconds(min(wait, 0.2)))
                 try check()
             }
