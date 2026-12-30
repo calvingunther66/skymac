@@ -9,6 +9,8 @@ public final class RecordingControl: ObservableObject {
     public static var shared: RecordingControl?
 
     @Published public private(set) var isRecording = false
+    /// They have started a recording before.
+    private(set) var hasRecorded = false
     /// Something that the menu shows has changed.
     var onChange: () -> Void = {}
 
@@ -36,6 +38,7 @@ public final class RecordingControl: ObservableObject {
     func setup() async {
         StandaloneCommentComposerWindowController.shared.configure(coordinator: coordinator)
         await reloadShortcutsNow()
+        hasRecorded = await preferences.hasRecorded
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now(), repeating: 2.0, leeway: .milliseconds(500))
         timer.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.syncWithCoordinator() } }
@@ -67,7 +70,7 @@ public final class RecordingControl: ObservableObject {
     }
 
     public func updateRecordingStatus(_ recording: Bool) {
-        if recording { isPausedByUser = false }
+        if recording { (isPausedByUser, hasRecorded) = (false, true) }
         if isRecording != recording { isRecording = recording }
         onChange()
     }

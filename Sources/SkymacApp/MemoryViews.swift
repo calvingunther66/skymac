@@ -18,7 +18,7 @@ struct HistoryView: View {
             Toggle("Let Claude look in the history", isOn: $usesHistory)
             row("Screen", isGood: recorder.isRecording && !recorder.isInterrupted, screen) {
                 if recorder.isRecording { Button("Open Timeline") { recorder.showTimeline() } }
-                else if recorder.state == .ready { Button("Start Recording") { recorder.startRecording() } }
+                else if recorder.state == .ready { Button("Start Recording") { RecordingSwitch.recorder.start() } }
             }
             row("Clicks and keys", isGood: recorder.clicksProblem(health) == nil, clicks) {
                 if recorder.state == .ready, !recorder.recordsClicks || !recorder.mayRecordClicks {

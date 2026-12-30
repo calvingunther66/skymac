@@ -94,15 +94,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func showRecording() {
         let recorder = RecorderHost.shared
         let isReady = recorder.state == .ready
-        recording.title =
-            switch recorder.state {
-            case .starting: "Opening the history"
-            case .failed: "Not recording: see History"
-            case .ready where recorder.isInterrupted: "Can’t save the recording. Trying again"
-            case .ready where recorder.isRecording: "Recording the screen"
-            case .ready:
-                recorder.pauseRemaining.map { "Paused for \(Duration.seconds($0).formatted(.time(pattern: .minuteSecond)))" } ?? "Not recording"
-            }
+        recording.title = RecordingSwitch.recorder.facts().words
         restarted.isHidden = recorder.restartedAfterFreeze == nil
         restarted.title = recorder.restartedAfterFreeze.map {
             "Froze, and restarted \($0.formatted(date: Calendar.current.isDateInToday($0) ? .omitted : .abbreviated, time: .shortened))"
@@ -116,7 +108,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func pauseRecording(_ entry: NSMenuItem) {
-        RecorderHost.shared.pauseRecording(for: entry.tag == 0 ? nil : TimeInterval(entry.tag * 60))
+        RecordingSwitch.recorder.pause(entry.tag == 0 ? nil : TimeInterval(entry.tag * 60))
     }
 
     @objc private func run(_ entry: NSMenuItem) { Choice(rawValue: entry.tag).map(choose) }

@@ -99,7 +99,9 @@ Shortcuts action of that name.
 A dark notch at the top of the screen shows the battery and, while skymac works, what it is doing. It opens when the pointer
 rests on it, or on a click, to four tabs:
 
-- **Power**: the charge, the time left or until full, the charger, Low Power Mode and heat.
+- **Power**: whether the screen is recorded, with **Pause 30 min** or **Resume**, and **Talk**, which opens the microphone as the
+  menu does (all take a real click). The charge, the time left or until full, the charger, Low Power Mode and heat, the
+  battery's health and cycles, and what flows into it. A paused recording shows as a small outline in the closed notch.
 - **Clipboard**: your last 20 text copies, after you choose **Keep my clipboard**. Click one to put it back, then press ⌘V.
   It is off until then. ✕ removes one copy, **Skip next copy** keeps the next one out, and the Notch page can hide the text
   until you point at it.

@@ -273,10 +273,14 @@ final class FenceTests {
         limits.processes = 5
         let many = await run("for i in {1..20}; do sleep 30 & done; wait", limits: limits)
         #expect(many.outcome.ending == .processes && many.outcome.seconds < 20)
-        limits = Fence.Limits()
-        limits.memory = 50_000_000
-        let memory = await run("/usr/bin/perl -e '$x = \"a\" x 200_000_000; sleep 30'", limits: limits)
-        #expect(memory.outcome.ending == .memory && memory.outcome.seconds < 20, "\(memory.outcome) \(memory.error)")
+        // Also while macOS warns about memory, which has a limit of its own.
+        for pressure in [1, 2] {
+            limits = Fence.Limits()
+            limits.memory = 50_000_000
+            limits.pressure = { pressure }
+            let memory = await run("/usr/bin/perl -e '$x = \"a\" x 200_000_000; sleep 30'", limits: limits)
+            #expect(memory.outcome.ending == .memory && memory.outcome.seconds < 20, "\(memory.outcome) \(memory.error)")
+        }
         limits = Fence.Limits()
         limits.pressure = { 4 }
         #expect(await run("sleep 30", limits: limits).outcome.ending == .memory)

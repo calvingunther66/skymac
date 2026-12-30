@@ -24,6 +24,10 @@ struct IslandView: View {
     /// The open notch's timer and events.
     var day = DayLook()
     var dayAction: (Island.DayAction) -> Void = { _ in }
+    /// The first tab's health, watts and wait, and its buttons.
+    var more = PowerMore()
+    var press: (RecordingFacts.Button) -> Void = { _ in }
+    var talk: () -> Void = {}
     var files: (Int?) -> [URL] = { _ in [] }
     var dragging: (Bool) -> Void = { _ in }
     var click: () -> Void = {}
@@ -46,7 +50,7 @@ struct IslandView: View {
 
     var body: some View {
         if let notch, island.shape == .rest || island.shape == .lip {
-            NotchView(isLip: island.shape == .lip, isRecording: island.isRecording, look: notch, click: click)
+            NotchView(isLip: island.shape == .lip, isRecording: island.isRecording, isPaused: island.recorder.isPaused, isOff: island.recorder.state == .off, look: notch, click: click)
         } else if notch != nil {
             content.modifier(NotchSurface(hasEdge: true)).onTapGesture(perform: click)
         } else {
@@ -182,7 +186,9 @@ struct IslandView: View {
             if !island.showsShelf, !island.showsDay, tasks.count <= 2 && island.subject != nil || tasks.isEmpty && island.line != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     if let subject = island.subject {
-                        Text(verbatim: subject).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(tasks.isEmpty ? 3 : 1)
+                        // With a real notch and both lines above, one line, so that it stays within 300 points.
+                        let isCrammed = (notch?.safeTop ?? 0) > 0 && island.awayLine != nil && island.accessLine != nil
+                        Text(verbatim: subject).font(.system(size: 13)).foregroundStyle(.primary).lineLimit(tasks.isEmpty && !isCrammed ? 3 : 1)
                     }
                     if tasks.isEmpty, let line = island.line { Text(verbatim: line).font(.system(size: 12)).foregroundStyle(quiet).lineLimit(2) }
                 }
@@ -210,7 +216,12 @@ struct IslandView: View {
                     // The shelf's rows are higher: with a real notch and a line above, both take room.
                     let shelfRows = notch.safeTop > 0 && (island.awayLine != nil || island.accessLine != nil) ? 2 : isTight ? 4 : 5
                     switch island.tab {
-                    case .power: PowerTab(power: notch.power, isBrief: island.mood != nil)
+                    case .power:
+                        // What is above the first tab, so that its lines stop before 300 points.
+                        let above = (notch.safeTop > 0 ? notch.safeTop : 12) + (island.awayLine != nil ? 36 : 0) + (island.accessLine != nil ? 38 : 0)
+                        PowerTab(
+                            power: notch.power, isBrief: island.mood != nil, recording: island.recorder, canTalk: island.canTalk, more: more,
+                            room: PowerTab.room(above: above), press: press, talk: talk)
                     case .files:
                         FilesTab(
                             look: shelf, isQuiet: !island.isOn, most: shelfRows, remove: removeFile, show: showFile, clear: clearShelf, airDrop: airDrop,

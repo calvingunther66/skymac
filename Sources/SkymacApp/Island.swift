@@ -93,7 +93,7 @@ struct Island: Equatable {
     enum Tool: Equatable { case look(String?), act, recall, study, skill, web, hub, say, listen, shell, other }
     /// What Stop and Finish act on.
     enum Target: Equatable { case microphone, lesson, request(String), tasks }
-    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips, lookAtShelf, showFile(Int), removeFile(Int), clearShelf, airDrop, day(DayAction), dismissTimeUp }
+    enum Effect: Equatable { case turnedHere, announce(String), stop(Target), finish, bring, endAccess, showFiles, endTask(String), keepClips, pickClip(Int), removeClip(Int), skipClip(Bool), clearClips, lookAtShelf, showFile(Int), removeFile(Int), clearShelf, airDrop, day(DayAction), dismissTimeUp, press(RecordingFacts.Button), talk }
 
     enum Event: Equatable {
         case on(Bool), covered(Bool), asking(Bool), microphone(Bool), recording(Bool), lesson(Teacher.Lesson?)
@@ -129,6 +129,8 @@ struct Island: Equatable {
         case shelfGrew
         /// Pressed on the Files tab: a row, its ✕, Clear and "AirDrop…".
         case showFile(Int), removeFile(Int), clearShelf, airDrop
+        /// Whether the screen is recorded, with what is left of a pause. And the first tab's Pause or Resume, and Talk, pressed.
+        case recorder(RecordingFacts), press(RecordingFacts.Button), talk
         /// The timer has ended and was not clicked away, or no longer.
         case timeUp(Bool)
         /// Pressed on the Day tab. And what it shows got other buttons by itself.
@@ -167,6 +169,11 @@ struct Island: Equatable {
     private var isAsking = false
     private var isListening = false
     private(set) var isRecording = false
+    private(set) var recorder = RecordingFacts()
+    /// Talk is left out also where nothing is said about why.
+    private var hidesTalk = false
+    /// When a pause's countdown is drawn next.
+    private var countTick: Date?
     private var lesson: Teacher.Lesson?
     private(set) var away: String?
     private(set) var beside: [Beside] = []
@@ -204,7 +211,7 @@ struct Island: Equatable {
     // MARK: Facts
 
     mutating func take(_ event: Event, at now: Date) -> [Effect] {
-        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id), tab: tab, mood: mood, list: showsClipboardList, shelf: showsShelf)
+        let before = (isOpen: isOpen, target: target, away: away, apps: access?.apps, beside: beside.map(\.id), tab: tab, mood: mood, list: showsClipboardList, shelf: showsShelf, record: showsRecording, button: recorder.button, talk: canTalk)
         // First what is due, so that nothing old comes back after it was hidden.
         var effects = expire(now)
         // Also when the clock alone brought the list back, so that this very press is not taken.
@@ -216,6 +223,10 @@ struct Island: Equatable {
         case .asking(let isAsking): self.isAsking = isAsking
         case .microphone(let isOpen): isListening = isOpen
         case .recording(let isRecording): self.isRecording = isRecording
+        case .recorder(let recorder): self.recorder = recorder
+        // What takes its place is not taken by the same click.
+        case .press(let button): if showsRecording, recorder.button == button, mayPress(now) { (effects, buttonsSince) = (effects + [.press(button)], now) }
+        case .talk: if showsRecording, canTalk, mayPress(now) { effects.append(.talk) }
         case .lesson(let lesson):
             if lesson != self.lesson { turned = nil }
             self.lesson = lesson
@@ -333,6 +344,9 @@ struct Island: Equatable {
         // It always opens on Power, and something new that runs goes back there.
         if !isOpen || mood != nil && before.mood == nil || tab == .files && notch?.hasShelf != true { tab = .power }
         if tab != before.tab || target != before.target || away != before.away || access?.apps != before.apps || beside.map(\.id) != before.beside || isOpen && !before.isOpen || showsClipboardList && !before.list || showsShelf && !before.shelf { buttonsSince = now }
+        // Pause turns into Resume, or they come back once a request is over.
+        if showsRecording, !before.record || recorder.button != before.button || canTalk && !before.talk { buttonsSince = now }
+        countTick = if showsRecording, case .paused(let left) = recorder.state, left > 0 { now + 1 } else { nil }
         return effects
     }
 
@@ -443,10 +457,16 @@ struct Island: Equatable {
         var quiet = Island()
         (quiet.isOn, quiet.notch, quiet.isCrowded, quiet.isCovered, quiet.isAsking) = (false, notch, isCrowded, isCovered, isAsking)
         (quiet.isRecording, quiet.isOpen, quiet.isPinned, quiet.tab) = (isRecording, isOpen, isPinned, tab)
+        (quiet.recorder, quiet.hidesTalk) = (recorder, !canTalk)
         // What it waits for is not in here, so it is asked now.
         quiet.isTimeUp = isTimeUp && isIdle
         return quiet
     }
+
+    /// The first tab has its recording line and buttons. While skymac works it keeps to one line.
+    var showsRecording: Bool { isAtTop && shape == .open && tab == .power && shown.mood == nil && shown.beside.isEmpty }
+    /// Not while skymac works, listens or watches: Stop has that place.
+    var canTalk: Bool { !hidesTalk && mood == nil && beside.isEmpty && lesson == nil }
 
     /// Never while anything runs, shown or not.
     var showsClipboardList: Bool { shape == .open && tab == .clipboard && mood == nil && beside.isEmpty && lesson == nil }
@@ -465,9 +485,9 @@ struct Island: Equatable {
     /// a request counts, so that nobody goes on looking for a change of Space after it.
     var wake: Date? {
         guard isOn || notch != nil, !isAsking else { return nil }
-        if isIdle { return isCovered ? nil : [opensAt, closesAt].compactMap(\.self).min() }
+        if isIdle { return isCovered ? nil : [opensAt, closesAt, countTick].compactMap(\.self).min() }
         let ends = [speech?.deadline, peekEnds]
-        return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt, accessTick] + beside.map(\.stepEnds)).compactMap(\.self).min()
+        return (isCovered ? ends : ends + [stepEnds, opensAt, closesAt, accessTick, countTick] + beside.map(\.stepEnds)).compactMap(\.self).min()
     }
 
     // MARK: Words

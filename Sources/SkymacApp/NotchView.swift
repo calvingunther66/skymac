@@ -59,6 +59,10 @@ struct NotchView: View {
 
     let isLip: Bool
     let isRecording: Bool
+    /// An outline where the cell was, so that a forgotten pause can be seen.
+    var isPaused = false
+    /// Off with no time set: they may have paused nothing, so it is not called a pause.
+    var isOff = false
     let look: NotchLook
     var click: () -> Void = {}
 
@@ -70,10 +74,12 @@ struct NotchView: View {
             .onTapGesture(perform: click)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("skymac notch")
-            .accessibilityValue([look.day?.spoken, look.power.spoken, isRecording ? "recording" : nil].compactMap(\.self).joined(separator: ", "))
+            .accessibilityValue(spoken)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, click)
     }
+
+    var spoken: String { [look.day?.spoken, look.power.spoken, isRecording ? "recording" : isPaused ? isOff ? "not recording" : "recording paused" : nil].compactMap(\.self).joined(separator: ", ") }
 
     @ViewBuilder private var content: some View {
         if isLip {
@@ -81,7 +87,7 @@ struct NotchView: View {
         } else {
             HStack(spacing: 4) {
                 SkyCursor(state: .idle, cell: 1)
-                if isRecording { Rectangle().fill(SkyColor.cellBlue).frame(width: 4, height: 4) }
+                if isRecording { Rectangle().fill(SkyColor.cellBlue).frame(width: 4, height: 4) } else if isPaused { Rectangle().strokeBorder(SkyColor.quiet, lineWidth: 1).frame(width: 4, height: 4) }
                 Spacer(minLength: 0)
                 // Beside a real notch there are 64 points: the battery gives way to the timer and the next event.
                 if look.showsBattery, look.safeTop == 0 || look.day == nil, let percent = look.power.percent {
@@ -148,19 +154,57 @@ struct NotchTabs: View {
     }
 }
 
+/// The first tab: the recording and Talk, then the power.
 struct PowerTab: View {
     let power: PowerFacts
     /// While skymac works there is room for one line.
     var isBrief = false
+    var recording = RecordingFacts()
+    var canTalk = true
+    var more = PowerMore()
+    /// The most lines below the headline.
+    var room = 8
+    var press: (RecordingFacts.Button) -> Void = { _ in }
+    var talk: () -> Void = {}
+
+    /// `above`: the top of the notch and what lies over the tabs. The rest of 300 points, in lines of 19.
+    static func room(above: CGFloat) -> Int {
+        // The band and its space 38, the tabs and theirs 36, the bottom edge 12, the recording row 34 and the headline 16.
+        max(Int((300 - above - 38 - 36 - 12 - 34 - 16) / 19), 0)
+    }
+
+    /// The last goes first when room is short: watts, then health, then the old screens.
+    static func lines(_ power: PowerFacts, _ more: PowerMore, room: Int) -> [String] {
+        let battery = power.percent == nil ? [] : [more.battery.healthLine, power.isOnAC ? more.battery.wattsLine : nil].compactMap(\.self)
+        return Array((power.lines + [more.oldScreens].compactMap(\.self) + battery).prefix(room))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if !isBrief { record }
             Text(verbatim: power.headline).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             if !isBrief {
-                ForEach(power.lines, id: \.self) { Text(verbatim: $0).font(.system(size: 12)).lineLimit(1) }
+                ForEach(Self.lines(power, more, room: room), id: \.self) { line in
+                    Text(verbatim: line).font(.system(size: 12)).foregroundStyle(line == more.oldScreens ? AnyShapeStyle(SkyColor.quiet) : AnyShapeStyle(.primary)).lineLimit(1)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Both buttons take only a real click: they change what is recorded, or open the microphone.
+    private var record: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: recording.words).font(.system(size: 12, weight: .medium)).monospacedDigit().lineLimit(2).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            if let button = recording.button {
+                // Made anew when it turns into the other one.
+                RealClickButton(title: button == .pause ? "Pause 30 min" : "Resume", label: button == .pause ? "Pause recording for 30 minutes" : "Resume recording") { press(button) }
+                    .frame(width: button == .pause ? 104 : 72, height: 28).id(button)
+            }
+            if canTalk { RealClickButton(title: "Talk", label: "Talk to Claude", action: talk).frame(width: 56, height: 28) }
+        }
+        // Two lines of words fit, for the trouble.
+        .frame(height: 30)
     }
 }
 
