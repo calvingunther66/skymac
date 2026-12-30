@@ -287,10 +287,10 @@ The file shelf, all of it only tried in tests with temporary folders, a pasteboa
 
 The timer and the next events, all of it only tried in tests with a pretend clock, calendar and sound, and in offscreen pictures:
 
-39. The four tabs, the timer's buttons and "Start" in the panel that is never key: not tried yet.
+39. The four tabs, the timer's buttons and "Start" in the panel that is never key: the person used the timer's buttons in the installed app on 29 December and said it works.
 40. The end of a timer: "Time is up", the one sound, its loudness, and the output it uses: not tried yet.
 41. No sound with the screen locked, "Time is up" still there after unlocking, and what a Mac that slept through the end shows at wake: not tried yet.
-42. The live time in the closed notch over a long timer, and Activity Monitor with a timer running and the tab shut: not tried yet.
+42. The live time in the closed notch over a long timer, and Activity Monitor with a timer running and the tab shut: the closed notch first showed only the time that was set. After the fix the live time has not been watched over a long timer.
 43. A timer over a quit and a start of skymac: not tried yet.
 44. "Show my next events" on a freshly signed build: macOS's question, its words, and both answers: not tried yet.
 45. A yes given later in System Settings shows events without a restart: not tried yet.
@@ -321,3 +321,9 @@ Apple event has been sent to Music or Spotify, and no real notification has been
 63. Quitting the app takes the row away, and nothing starts Music or Spotify: not tried yet.
 64. The title searched for in the screen history, recorded with the first tab open: not tried yet.
 65. A click on a button in the panel that is never key, and VoiceOver on the row: not tried yet.
+
+The motion between shut and open, only tried in tests with a window that is never shown, and in drawn moments:
+
+66. Opening, shutting and turning round halfway look smooth, without a jump at the start or the end: not tried yet.
+67. A click beside the shape while it moves goes to the app below: not tried yet.
+68. With Reduce Motion the notch is there at once: not tried yet.

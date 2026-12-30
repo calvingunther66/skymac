@@ -35,6 +35,7 @@ struct NotchSurface: ViewModifier {
     /// Around what is live or open.
     var hasEdge = false
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.notchIsMoving) private var isMoving
 
     func body(content: Content) -> some View {
         let shape = isLip ? SkyNotchShape(cell: 2, steps: 1) : SkyNotchShape()
@@ -42,7 +43,7 @@ struct NotchSurface: ViewModifier {
             .foregroundStyle(SkyColor.ink, SkyColor.quiet)
             .background(SkyColor.night, in: shape)
             .overlay {
-                if (hasEdge || contrast == .increased) && !isLip {
+                if (hasEdge || contrast == .increased) && !isLip && !isMoving {
                     SkyNotchEdge().fill(contrast == .increased ? SkyColor.ink : SkyColor.line, style: FillStyle(eoFill: true))
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }

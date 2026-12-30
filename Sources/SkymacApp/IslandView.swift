@@ -31,6 +31,8 @@ struct IslandView: View {
     /// What plays, on the first tab, and its buttons.
     var playing: Playing?
     var control: (MusicCommand) -> Void = { _ in }
+    /// On its way to another size.
+    var isMoving = false
     var files: (Int?) -> [URL] = { _ in [] }
     var dragging: (Bool) -> Void = { _ in }
     var click: () -> Void = {}
@@ -51,7 +53,9 @@ struct IslandView: View {
     static let failed = CGSize(width: 320, height: 40)
     static let openWidth: CGFloat = 360
 
-    var body: some View {
+    var body: some View { surface.environment(\.notchIsMoving, isMoving) }
+
+    @ViewBuilder private var surface: some View {
         if let notch, island.shape == .rest || island.shape == .lip {
             NotchView(isLip: island.shape == .lip, isRecording: island.isRecording, isPaused: island.recorder.isPaused, isOff: island.recorder.state == .off, look: notch, click: click)
         } else if notch != nil {

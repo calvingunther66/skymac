@@ -182,7 +182,7 @@ final class IslandHost: NSHostingView<IslandView> {
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         // A new size can end the tracking while the pointer is still on it.
-        if event.trackingArea === area, window.map({ IslandPlace.holds($0.frame, NSEvent.mouseLocation) }) != true { pointer(.left) }
+        if event.trackingArea === area, window.map({ IslandPlace.holds($0.convertToScreen(convert(bounds, to: nil)), NSEvent.mouseLocation) }) != true { pointer(.left) }
     }
 }
 
@@ -200,6 +200,11 @@ final class IslandPanel {
     private(set) var island = Island()
     private(set) var window: IslandWindow?
     private var host: IslandHost?
+    private var stage: NotchStage?
+    /// How it was last drawn: hanging from the top edge, and with an edge.
+    private var hung = false, hadEdge = false
+    /// Where it is, or is going.
+    private var place: CGRect? { stage?.target }
     private var timer: Task<Void, Never>?
     private var secondLook: Task<Void, Never>?
     private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
@@ -327,7 +332,7 @@ final class IslandPanel {
         if island.showsTimeUp, window != nil { day?.seen() }
         run(effects)
         // It may have shrunk away from under the pointer.
-        if island.isInside, let window, !IslandPlace.holds(window.frame, NSEvent.mouseLocation) { return send(.left) }
+        if island.isInside, let place, !IslandPlace.holds(place, NSEvent.mouseLocation) { return send(.left) }
         timer?.cancel()
         timer = island.wake.map { wake in
             Task { [weak self] in
@@ -446,8 +451,8 @@ final class IslandPanel {
     /// Over, or gone elsewhere. It shuts as usual from here.
     private func dragLeft() {
         send(.dragging(false))
-        guard let window else { return }
-        if IslandPlace.holds(window.frame, NSEvent.mouseLocation) {
+        guard let place else { return }
+        if IslandPlace.holds(place, NSEvent.mouseLocation) {
             send(.entered)
             host?.assumeInside()
         } else {
@@ -484,6 +489,7 @@ final class IslandPanel {
         view.dayAction = { [weak self] in self?.send(.day($0)) }
         view.files = { [weak self] id in self?.island.showsShelf == true ? self?.shelf?.urls(id) ?? [] : [] }
         view.dragging = { [weak self] isDragging in if isDragging { self?.send(.dragging(true)) } else { self?.dragLeft() } }
+        view.isMoving = stage?.isMoving == true
         let host = host ?? IslandHost(rootView: view)
         host.rootView = view
         var size = host.fittingSize
@@ -493,7 +499,10 @@ final class IslandPanel {
         let isNew = self.window == nil
         let window = self.window ?? IslandWindow()
         if isNew {
-            window.contentView = host
+            let stage = NotchStage(host)
+            stage.onEnd = { [weak host] in if host?.rootView.isMoving == true { host?.rootView.isMoving = false } }
+            window.contentView = stage
+            self.stage = stage
             host.pointer = { [weak self] in self?.send($0) }
             host.takesDrag = { [weak self] in self?.island.takesFiles == true }
             host.dragEntered = { [weak self] in self?.dragEntered() == true }
@@ -503,7 +512,12 @@ final class IslandPanel {
         }
         // Before anything is drawn or grows: the history paints over it. At rest and as a lip it has no words.
         mask?.words(in: island.hasWords ? frame : nil, window: window.windowNumber)
-        if window.frame != frame { window.setFrame(frame, display: true) }
+        let hasEdge = notch != nil && (island.shape != .rest && island.shape != .lip)
+        stage?.place(
+            frame, moves: !isNew && hung && island.isAtTop && window.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            edge: (hadEdge, hasEdge))
+        (hung, hadEdge) = (island.isAtTop, hasEdge)
+        if stage?.isMoving == true, !host.rootView.isMoving { host.rootView.isMoving = true }
         // Never the key window: the app in front keeps the keyboard.
         if isNew { window.orderFrontRegardless() }
         watchClicks()
@@ -513,7 +527,8 @@ final class IslandPanel {
         window?.orderOut(nil)
         window?.contentView = nil
         if let window { mask?.words(in: nil, window: window.windowNumber) }
-        (window, host, display, mask) = (nil, nil, nil, nil)
+        (window, host, stage, display, mask) = (nil, nil, nil, nil, nil)
+        (hung, hadEdge) = (false, false)
         (rows, isCopied) = (nil, false)
         watchClicks()
     }
