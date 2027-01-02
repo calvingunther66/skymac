@@ -890,9 +890,15 @@ public enum SemanticIndexQueries {
     /// Rows that only name the frames that got a copy of what Apple wrote. Nothing was sent for them.
     public static let appleCopyArm = "apple-cloud-copy"
 
-    /// Every request counts, also a cancelled one: the pictures may have gone.
+    /// Every request counts, also a cancelled one, except those that Apple surely did not answer (`AppleCloudError.kind`).
+    /// `AppleCloudPace` and `AppleDailyLimit` keep those few.
     public static func countAppleRequestsToday(db: OpaquePointer, utcDayStartMs: Int64) throws -> Int {
-        let sql = "SELECT COUNT(*) FROM semantic_index_requests WHERE requestedAt >= ? AND arm = 'apple-cloud';"
+        let sql = """
+            SELECT COUNT(*) FROM semantic_index_requests
+            WHERE requestedAt >= ? AND arm = 'apple-cloud'
+              AND NOT (status = 'failed' AND IFNULL(errorKind, '') IN ('timeout', 'could not start', 'daily limit'))
+              AND NOT (status = 'failed' AND IFNULL(errorKind, '') LIKE 'exit %');
+            """
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
