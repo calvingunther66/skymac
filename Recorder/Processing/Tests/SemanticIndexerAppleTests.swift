@@ -14,6 +14,7 @@ final class SemanticIndexerAppleTests: XCTestCase {
     private var suite: String!
     private let apple = PretendApple()
     private let keyReads = Count()
+    private let mac = PretendMac()
     private let shortcut = "0B6F1C2A-1111-4222-8333-444455556666"
     private let start = Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000
 
@@ -33,7 +34,8 @@ final class SemanticIndexerAppleTests: XCTestCase {
             entityMesh: NoMesh(), cognitiveSessionizer: NoSessions(), vectorEngine: NoVectors(),
             openRouterClient: OpenRouterClient(session: URLSession(configuration: configuration)),
             appleCloud: apple, settings: UserDefaults(suiteName: suite),
-            readKey: { reads.add(); return .key("invented") }
+            readKey: { reads.add(); return .key("invented") },
+            conditions: { [mac] in mac.work }, presence: { [mac] in mac.presence }, english: true
         )
         await indexer.useGate(modelURL: folder.appendingPathComponent("no-model.json"), mode: "off")
         await indexer.useFrameImages { _ in Data("picture".utf8) }
@@ -98,10 +100,10 @@ final class SemanticIndexerAppleTests: XCTestCase {
         XCTAssertEqual([applesToday, others, total], [1, 0, 0])
     }
 
-    func testAtMostTwoHundredADay() async throws {
+    func testAtMostTwentyADay() async throws {
         _ = try await frames(2)
         pickApple()
-        for _ in 0..<SemanticIndexer.dailyAppleBudget {
+        for _ in 0..<DescriptionProvider.usualAppleBudget {
             _ = try await database.recordSemanticIndexDispatch(
                 frameIDs: [1], lane: "fresh", requestedAtMs: Int64(Date().timeIntervalSince1970 * 1000), arm: SemanticIndexQueries.appleArm)
         }
@@ -237,6 +239,166 @@ final class SemanticIndexerAppleTests: XCTestCase {
         let pending = try await database.selectPendingSemanticFrames(limit: 10, freshCutoffMs: 0)
         XCTAssertEqual(Set(pending.map(\.frameID)), Set(ids), "still waiting, and none of them a try short")    }
 
+    func testNothingRunsWhileSomebodyIsThereAndGoesOnWhenTheyLeave() async throws {
+        _ = try await frames(7)
+        pickApple()
+        mac.presence = Presence(idleSeconds: 20)
+        _ = await cycle()
+        var calls = await apple.calls
+        var listed = await apple.listed
+        var message = await indexer.currentStatusMessage
+        var status = await indexer.currentStatus
+        XCTAssertEqual([calls, listed], [0, 0], "not even the list of shortcuts is asked for")
+        XCTAssertEqual(status, .waiting)
+        XCTAssertEqual(message, "Waits until you are away from the Mac.")
+
+        mac.presence = Presence(idleSeconds: 3_600)
+        _ = await cycle()
+        calls = await apple.calls
+        XCTAssertEqual(calls, 1)
+
+        // Back again: the next one does not go.
+        mac.presence = Presence(idleSeconds: 1)
+        _ = await cycle()
+        calls = await apple.calls
+        XCTAssertEqual(calls, 1)
+
+        // A locked screen is away, a film is not.
+        mac.presence = Presence(idleSeconds: 3_600, keptAwake: true)
+        _ = await cycle()
+        calls = await apple.calls
+        XCTAssertEqual(calls, 1)
+        mac.presence = Presence(idleSeconds: 2, locked: true, keptAwake: true)
+        mac.work = WorkConditions(onPower: false, idleSeconds: 2, battery: 0.9)
+        _ = await cycle()
+        calls = await apple.calls
+        XCTAssertEqual(calls, 2)
+
+        // What background work waits for anyway.
+        mac.work = WorkConditions(onPower: true, idleSeconds: 3_600, lowPowerMode: true)
+        _ = try await frames(2, from: 500)
+        _ = await cycle()
+        calls = await apple.calls
+        message = await indexer.currentStatusMessage
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(message, "Waits while Low Power Mode is on.")
+        listed = await apple.listed
+        status = await indexer.currentStatus
+        XCTAssertEqual(listed, 2)
+        XCTAssertEqual(status, .waiting)
+    }
+
+    func testSwitchedOffItSendsWhileTheyAreThere() async throws {
+        _ = try await frames(2)
+        pickApple()
+        settings.set(false, forKey: DescriptionProvider.appleAwayOnlyKey)
+        mac.presence = Presence(idleSeconds: 1)
+        _ = await cycle()
+        let calls = await apple.calls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testATouchDuringTheWaitForATurnSendsAndCountsNothing() async throws {
+        _ = try await frames(2)
+        pickApple()
+        let mac = self.mac
+        await apple.whileWaiting { mac.presence = Presence(idleSeconds: 0) }
+        _ = await cycle()
+        let calls = await apple.calls
+        let counted = try await database.countAppleSemanticRequestsToday(utcDayStartMs: 0)
+        XCTAssertEqual([calls, counted], [0, 0])
+    }
+
+    func testTheChosenNumberADay() async throws {
+        _ = try await frames(2)
+        pickApple()
+        settings.set(10, forKey: DescriptionProvider.appleBudgetKey)
+        for _ in 0..<10 {
+            _ = try await database.recordSemanticIndexDispatch(
+                frameIDs: [1], lane: "fresh", requestedAtMs: Int64(Date().timeIntervalSince1970 * 1000), arm: SemanticIndexQueries.appleArm)
+        }
+        _ = await cycle()
+        let calls = await apple.calls
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testApplesDailyLimitStopsUntilAfterMidnightAndNoOtherChoiceLiftsIt() async throws {
+        let ids = try await frames(2)
+        pickApple()
+        await apple.fail(.dailyLimit)
+        _ = await cycle()
+        var calls = await apple.calls
+        var status = await indexer.currentStatus
+        var message = await indexer.currentStatusMessage
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(status, .waiting, "not an error")
+        XCTAssertEqual(message, AppleDailyLimit.message)
+        let limit = try XCTUnwrap(AppleDailyLimit.stored(in: settings))
+        let next = Date(timeIntervalSince1970: Double(limit.untilMs) / 1000)
+        XCTAssertEqual(next.timeIntervalSince(Calendar.current.startOfDay(for: next)), 900, accuracy: 1)
+
+        // Another service and back, another shortcut, Restart Describing.
+        await apple.fail(nil)
+        settings.set(DescriptionProvider.openRouter.rawValue, forKey: DescriptionProvider.defaultsKey)
+        pickApple()
+        settings.removeObject(forKey: AppleCloudPace.defaultsKey)
+        _ = await indexer.forceRestart()
+        await indexer.stop()
+        _ = await cycle()
+        calls = await apple.calls
+        status = await indexer.currentStatus
+        message = await indexer.currentStatusMessage
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(message, AppleDailyLimit.message)
+        XCTAssertEqual(status, .waiting)
+        let pending = try await database.selectPendingSemanticFrames(limit: 10, freshCutoffMs: 0)
+        XCTAssertEqual(Set(pending.map(\.frameID)), Set(ids), "no screen paid for it")
+
+        // Over: it goes on, and an answer forgets the limit.
+        AppleDailyLimit.store(AppleDailyLimit(untilMs: 1, retries: 0), in: settings)
+        _ = await cycle()
+        calls = await apple.calls
+        XCTAssertEqual(calls, 2)
+        XCTAssertNil(AppleDailyLimit.stored(in: settings))
+    }
+
+    func testInAnotherLanguageTwoErrorsRightAfterAnAnswerCountAsTheLimit() async throws {
+        let other = SemanticIndexer(
+            database: database, storage: StorageManager(storageRoot: folder),
+            entityMesh: NoMesh(), cognitiveSessionizer: NoSessions(), vectorEngine: NoVectors(),
+            appleCloud: apple, settings: UserDefaults(suiteName: suite),
+            conditions: { [mac] in mac.work }, presence: { [mac] in mac.presence }, english: false)
+        await other.useGate(modelURL: folder.appendingPathComponent("no-model.json"), mode: "off")
+        await other.useFrameImages { _ in Data("picture".utf8) }
+        await other.updateAppFilterPolicy(.allowAll)
+        _ = try await frames(12)
+        pickApple()
+        _ = await other.describeInTheCloud(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        await apple.fail(.failed(exit: 1, said: "made up"))
+        _ = await other.describeInTheCloud(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        XCTAssertNil(AppleDailyLimit.stored(in: settings))
+        _ = await other.describeInTheCloud(nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        XCTAssertNotNil(AppleDailyLimit.stored(in: settings))
+        let message = await other.currentStatusMessage
+        XCTAssertEqual(message, AppleDailyLimit.message)
+    }
+
+    func testRecentScreensAreSpreadAndThoseWithHardlyAnythingWait() async throws {
+        let burst = try await frames(8, apart: 2)
+        let alone = try await frames(1, bundleID: "com.example.other", from: 3)
+        let thin = try await frames(1, bundleID: "com.example.blank", text: "ok", from: 100)
+        pickApple()
+        _ = await cycle()
+        let sent = await apple.sent
+        XCTAssertEqual(sent.first?.count, 5)
+        XCTAssertTrue(sent.first?.contains(alone[0]) == true, "nothing of it is described yet")
+        XCTAssertTrue(sent.first?.contains(burst[7]) == true)
+        XCTAssertFalse(sent.first?.contains(thin[0]) == true)
+        for _ in 0..<3 { _ = await cycle() }
+        let all = await apple.sent
+        XCTAssertEqual(all.last, thin, "alone once no other waits")
+    }
+
     func testThreeSuchHoursWaitUntilTheNextDay() {
         var pace = AppleCloudPace()
         let now: Int64 = 1_800_000_000_000
@@ -296,7 +458,7 @@ private actor PretendApple: AppleCloudDescribing {
     var calls: Int { sent.count }
 
     func lose() { gone = true }
-    func fail(_ error: AppleCloudError) { failure = error }
+    func fail(_ error: AppleCloudError?) { failure = error }
     func refuse(_ frameID: Int64) { refused = frameID }
     func whileWaiting(_ change: @escaping @Sendable () -> Void) { meanwhile = change }
 
@@ -320,6 +482,20 @@ private actor PretendApple: AppleCloudDescribing {
     }
 
     func removeLeftovers() async {}
+}
+
+/// Nobody there, on power, until a test says otherwise.
+final class PretendMac: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state = (work: WorkConditions(onPower: true, idleSeconds: 3_600), presence: Presence(idleSeconds: 3_600))
+    var work: WorkConditions {
+        get { lock.withLock { state.work } }
+        set { lock.withLock { state.work = newValue } }
+    }
+    var presence: Presence {
+        get { lock.withLock { state.presence } }
+        set { lock.withLock { state.presence = newValue } }
+    }
 }
 
 private final class Count: @unchecked Sendable {

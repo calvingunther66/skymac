@@ -282,7 +282,7 @@ The file shelf, all of it only tried in tests with temporary folders, a pasteboa
 34. A click on a row, ✕ and Clear in the panel that is never key: not tried yet.
 35. "AirDrop…" opens its window in front, and what comes to the front with it: not tried yet.
 36. After a restart, what macOS asks about a file in Desktop, Documents or Downloads, and when: not tried yet.
-37. The names on the shelf searched for in the screen history, recorded with the tab open: not tried yet.
+37. The names on the shelf searched for in the screen history, recorded with the tab open: tried on 30 December. Two made-up files were put on the shelf and shown for 40 s; 13 pictures of that time were read and none had a word of their names, while an ordinary test window was read in 2 pictures.
 38. VoiceOver on a row: name, size, "Show in Finder", "Remove": not tried yet.
 
 The timer and the next events, all of it only tried in tests with a pretend clock, calendar and sound, and in offscreen pictures:

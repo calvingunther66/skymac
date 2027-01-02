@@ -266,12 +266,12 @@ struct SemanticIndexGate: Sendable {
 
     // MARK: - Settings
 
-    /// Defaults key: "off", "shadow" or "on". Not set means shadow, and nothing ever runs without a valid model file.
+    /// Defaults key: "off", "shadow" or "on". Not set means on where Apple describes and shadow elsewhere, and nothing ever runs without a valid model file.
     static let modeDefaultsKey = "semanticIndexGateMode"
 
-    static func mode(stored: String?, hasModel: Bool) -> Mode {
+    static func mode(stored: String?, hasModel: Bool, onByDefault: Bool = false) -> Mode {
         guard hasModel else { return .off }
-        guard let stored else { return .shadow }
+        guard let stored else { return onByDefault ? .on : .shadow }
         return Mode(rawValue: stored) ?? .off
     }
 

@@ -95,6 +95,17 @@ final class AppleCloudShortcutTests: XCTestCase {
         XCTAssertEqual(leftovers(), [])
     }
 
+    func testApplesDailyLimitIsToldFromOtherFailures() async throws {
+        do {
+            _ = try await runner("echo 'Error: Your family has reached the daily limit for workflows and automations.' >&2; exit 1")
+                .describe(frames(1), shortcut: id)
+            XCTFail("no error")
+        } catch {
+            XCTAssertEqual(error as? AppleCloudError, .dailyLimit)
+            XCTAssertEqual((error as? AppleCloudError)?.kind, "daily limit")
+        }
+    }
+
     func testWhatACrashLeftIsDeleted() async throws {
         let left = runs.appending(path: "old-run")
         try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)

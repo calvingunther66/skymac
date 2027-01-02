@@ -48,9 +48,9 @@ Weights cannot contradict common sense: more new text can never make reuse more 
 
 ## Data and label
 
-Only frames that the cloud model described itself count. Frames on the owner's deny-list and copies are left out. A copy is recognised by its
-absence from `semantic_index_requests`. Reuse leaves the same trace, so a reused description is never mistaken for a real one, and
-no database change was needed.
+Only frames that the cloud model described itself count. Frames on the owner's deny-list and copies are left out. A copy is recognised by having
+no `frame.semanticIndexedAt` and by its absence from `semantic_index_requests` (copies written before 30 December 2026 only by the
+latter). Reuse leaves the same trace, so a reused description is never mistaken for a real one, and no database change was needed.
 
 Descriptions by Apple's Cloud Pro are never used, as a label or to compare with: macOS's license does not let what Apple's model
 writes train another model. The app marks their requests, and the frames that got a copy, in `semantic_index_requests.arm`.
@@ -78,6 +78,23 @@ The numbers come from one person's screen, so they are not published. `report.js
   if batches stay full.
 - With the gate on, reused frames get no cloud description, so later training sees fewer easy cases and `shadow` has
   nothing to compare. Go back to shadow for a week or two before retraining.
+
+## The mode
+
+`semanticIndexGateMode` in the app's defaults. A stored value wins.
+
+| Mode | What the recorder does | Used when nothing is stored |
+|---|---|---|
+| `off` | Sends as if there were no gate | There is no valid model file |
+| `shadow` | Sends the same, and records what it would have reused | OpenRouter describes |
+| `on` | Reuses, before a request and in a sweep that sends nothing | Apple describes |
+
+With Apple the gate reuses Apple's descriptions; every copy keeps its mark, so all of it stays out of the training data. A shadow run on Apple's
+descriptions must not be used to choose a number either. What it saves or gets wrong there is not measured.
+
+On 30 December 2026 it was tried whether a picture signature (grey grids, Vision's feature print) helps: as a veto, on validation and test weeks, it
+was no better than a higher threshold. A rule for screens the gate never judges was tried on validation weeks only, in effect only for Claude's desktop
+app, and stayed above the cloud's own noise (0.27 against 0.23 wrong at best). So the recorder compares no picture.
 
 ## Input events
 

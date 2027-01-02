@@ -15,6 +15,9 @@ Processing/
 ├── FailedBacklogRetryPolicy.swift # Per-session retry cap and backoff for requeuing `.failed` frames
 ├── SemanticIndexer.swift          # Cloud-vision deep indexing actor (OpenRouter); budget, lanes, dispatch, telemetry
 ├── SemanticFrameGrouper.swift     # Pure near-duplicate frame grouping (one request slot per unchanged screen) + SemanticFailureBackoff (retry spacing during outages)
+├── SemanticIndexer+Sweep.swift    # Reuse for waiting screens without sending anything
+├── AppleSpread.swift              # Pure order for Apple's few requests a day
+├── AppleCloudPace.swift           # Waits after failures; the guess at Apple's limit in other languages
 ├── SemanticIndexGate.swift        # Pure model that decides when an earlier cloud description can be reused; runs after the grouper (see "Description Reuse")
 ├── SemanticBatchController.swift  # Pure batch-size controller + outcome policy + UTC-midnight helper (see file header for the safety model)
 ├── URLExtractor.swift             # URL extraction from OCR text
@@ -378,12 +381,13 @@ After grouping, `SemanticIndexer.applyGate` may reuse a description the cloud mo
 same app. The model comes from `ml/index-gate` in the skymac repository and is read from
 `~/Library/Application Support/io.github.calvingunther66.skymac/index-gate/model.json`.
 
-- Mode: `semanticIndexGateMode` in the `io.github.calvingunther66.skymac` defaults: `off`, `shadow` or `on`. Not set means `shadow` when a
-  valid model exists. Without one, or with a file that fails validation, the indexer behaves as if there were no gate.
+- Mode: `semanticIndexGateMode` in the `io.github.calvingunther66.skymac` defaults: `off`, `shadow` or `on`. Not set means `on` when Apple
+  describes and `shadow` otherwise, if a valid model exists. `SemanticIndexer+Sweep` reuses without sending anything while the mode is `on`. Without one, or with a file that fails validation, the indexer behaves as if there were no gate.
 - `shadow` sends the same frames as before and records `semantic_index_gate` rows (ids and numbers only).
-- A reused description has `semanticStatus = 2` like any other, but its frame is in no answered
-  `semantic_index_requests` row. `selectDescribedFrames` and the training code both rely on that to never reuse or learn
-  from a copy. Do not add reused frames to that table.
+- A reused description (a sibling's too) has `semanticStatus = 2` like any other, but no `semanticIndexedAt`, and normally its
+  frame is in no answered `semantic_index_requests` row (a screen left out of a partial answer is in one).
+  `selectDescribedFrames` and the training code rely on both to never reuse or learn from a copy: write copies with
+  `isCopy: true`.
 - `features(of:against:)` must match `index_gate/features.py`. Change both, then regenerate the fixture.
 
 ### 6. Frame Labels (`FrameClassifier`)

@@ -47,13 +47,20 @@ public enum SemanticIndexQueries {
         public let browserUrl: String?
     }
 
+    /// When and where a described screen was, without its words.
+    public struct DescribedContext: Sendable, Equatable {
+        public let createdAtMs: Int64
+        public let bundleID: String?
+        public let windowName: String?
+        public let browserUrl: String?
+    }
+
     // MARK: - Selection
 
-    /// Selects up to `limit` pending/retryable frames: never-tried (status 0), then handed back
-    /// (5), then failed (3); within each, fresh (recently captured) frames first, then fewest
-    /// retries, newest first (deliberate recency bias for a memory tool: when the daily backfill
-    /// budget runs out mid-lane, we'd rather have indexed the screens closest to "now" than the
-    /// oldest ones in the backlog). Excludes non-finalized (WAL-only) and redacted frames.
+    /// Selects up to `limit` pending/retryable frames, never-tried (status 0) and handed back (5) ones first:
+    /// those of the last days (status 0, then 5), then the older ones (status 0, then 5), then the retries (3),
+    /// recent before older. Within a tier fewest retries first, newest first: when the day's requests run out,
+    /// the screens closest to now are the ones to have. Excludes non-finalized (WAL-only) and redacted frames.
     ///
     /// The priority order is walked one tier at a time, each an ordered index seek
     /// (`idx_frame_semantic_queue`). As a single `ORDER BY CASE …` it read and sorted the whole
@@ -63,6 +70,19 @@ public enum SemanticIndexQueries {
         limit: Int,
         freshCutoffMs: Int64
     ) throws -> [PendingFrame] {
+        try selectTiers(
+            db: db, limit: limit, freshCutoffMs: freshCutoffMs,
+            tiers: [(0, true), (5, true), (0, false), (5, false), (3, true), (3, false)])
+    }
+
+    /// The never-tried and handed-back frames of the last days alone, in the same order.
+    public static func selectRecentPending(db: OpaquePointer, limit: Int, freshCutoffMs: Int64) throws -> [PendingFrame] {
+        try selectTiers(db: db, limit: limit, freshCutoffMs: freshCutoffMs, tiers: [(0, true), (5, true)])
+    }
+
+    private static func selectTiers(
+        db: OpaquePointer, limit: Int, freshCutoffMs: Int64, tiers: [(status: Int32, fresh: Bool)]
+    ) throws -> [PendingFrame] {
         var results: [PendingFrame] = []
         guard limit > 0 else { return results }
 
@@ -71,17 +91,16 @@ public enum SemanticIndexQueries {
         let older = try prepare(db, pendingTierSQL(createdAtComparison: "<"))
         defer { sqlite3_finalize(older) }
 
-        for status in [0, 5, 3] as [Int32] {
-            for statement in [fresh, older] {
-                for retryCount in 0..<maxSelectableRetryCount {
-                    sqlite3_reset(statement)
-                    sqlite3_bind_int(statement, 1, status)
-                    sqlite3_bind_int(statement, 2, retryCount)
-                    sqlite3_bind_int64(statement, 3, freshCutoffMs)
-                    sqlite3_bind_int(statement, 4, Int32(limit - results.count))
-                    try appendRows(of: statement, db: db, to: &results)
-                    if results.count >= limit { return results }
-                }
+        for tier in tiers {
+            let statement = tier.fresh ? fresh : older
+            for retryCount in 0..<maxSelectableRetryCount {
+                sqlite3_reset(statement)
+                sqlite3_bind_int(statement, 1, tier.status)
+                sqlite3_bind_int(statement, 2, retryCount)
+                sqlite3_bind_int64(statement, 3, freshCutoffMs)
+                sqlite3_bind_int(statement, 4, Int32(limit - results.count))
+                try appendRows(of: statement, db: db, to: &results)
+                if results.count >= limit { return results }
             }
         }
         return results
@@ -327,11 +346,12 @@ public enum SemanticIndexQueries {
         db: OpaquePointer,
         frameID: Int64,
         description: String,
-        indexedAtMs: Int64
+        indexedAtMs: Int64,
+        isCopy: Bool = false
     ) throws {
         try execute(db: db, sql: "BEGIN IMMEDIATE TRANSACTION;", int64Params: [])
         do {
-            try writeDescriptionUnguarded(db: db, frameID: frameID, description: description, indexedAtMs: indexedAtMs)
+            try writeDescriptionUnguarded(db: db, frameID: frameID, description: description, indexedAtMs: indexedAtMs, isCopy: isCopy)
             try execute(db: db, sql: "COMMIT;", int64Params: [])
         } catch {
             try? execute(db: db, sql: "ROLLBACK;", int64Params: [])
@@ -343,7 +363,8 @@ public enum SemanticIndexQueries {
         db: OpaquePointer,
         frameID: Int64,
         description: String,
-        indexedAtMs: Int64
+        indexedAtMs: Int64,
+        isCopy: Bool
     ) throws {
         try deleteDescriptions(db: db, frameIDs: [frameID])
 
@@ -377,6 +398,7 @@ public enum SemanticIndexQueries {
             throw DatabaseError.queryFailed(query: linkSQL, underlying: String(cString: sqlite3_errmsg(db)))
         }
 
+        // A copy has no time of its own: that is what keeps it from being copied again, or taken for a label.
         let updateSQL = "UPDATE frame SET semanticStatus = 2, semanticIndexedAt = ? WHERE id = ?;"
         var updateStatement: OpaquePointer?
         defer { sqlite3_finalize(updateStatement) }
@@ -384,11 +406,15 @@ public enum SemanticIndexQueries {
         guard sqlite3_prepare_v2(db, updateSQL, -1, &updateStatement, nil) == SQLITE_OK else {
             throw DatabaseError.queryFailed(query: updateSQL, underlying: String(cString: sqlite3_errmsg(db)))
         }
-        sqlite3_bind_int64(updateStatement, 1, indexedAtMs)
+        if isCopy { sqlite3_bind_null(updateStatement, 1) } else { sqlite3_bind_int64(updateStatement, 1, indexedAtMs) }
         sqlite3_bind_int64(updateStatement, 2, frameID)
 
         guard sqlite3_step(updateStatement) == SQLITE_DONE else {
             throw DatabaseError.queryFailed(query: updateSQL, underlying: String(cString: sqlite3_errmsg(db)))
+        }
+        // Deleted while the words were being made: keep none of them.
+        guard sqlite3_changes(db) > 0 else {
+            throw DatabaseError.queryFailed(query: updateSQL, underlying: "The frame is gone")
         }
     }
 
@@ -497,28 +523,27 @@ public enum SemanticIndexQueries {
     /// Frames of one app that the cloud model described itself, nearest in time to `aroundMs`.
     ///
     /// Status 2 alone does not prove that: near-identical siblings and reused descriptions are copies with the same
-    /// status. The proof is an answered request that carried the frame, sent within the minutes before the description
-    /// was written. Only such frames may be reused, so a copy is never copied again.
+    /// status. The proof is the time of its own description and an answered request that carried the frame, sent within
+    /// the minutes before it. Copies have no time, and are left out before the limit: they must not crowd out the
+    /// screens they were copied from.
     static let describedFramesSQL = """
-        SELECT id, createdAt, segmentId, windowName, browserUrl FROM (
-            SELECT f.id, f.createdAt, f.segmentId, s.windowName, s.browserUrl, f.semanticIndexedAt AS indexedAt
-            FROM segment s
-            JOIN frame f ON f.segmentId = s.id
-            WHERE s.bundleID = ?1
-              AND s.startDate BETWEEN ?2 - ?3 - 86400000 AND ?2 + ?3
-              AND f.createdAt BETWEEN ?2 - ?3 AND ?2 + ?3
-              AND f.semanticStatus = 2
-              AND f.redactionReason IS NULL
-            ORDER BY ABS(f.createdAt - ?2)
-            LIMIT ?4 * 2
-        ) AS described
-        WHERE EXISTS (
-            SELECT 1 FROM semantic_index_requests r
-            WHERE r.requestedAt BETWEEN described.indexedAt - 600000 AND described.indexedAt
-              AND r.status IN ('success', 'partial')
-              AND r.lane != 'search'
-              AND INSTR(',' || TRIM(r.frameIds, '[]') || ',', ',' || described.id || ',') > 0
-        )
+        SELECT f.id, f.createdAt, f.segmentId, s.windowName, s.browserUrl
+        FROM segment s
+        JOIN frame f ON f.segmentId = s.id
+        WHERE s.bundleID = ?1
+          AND s.startDate BETWEEN ?2 - ?3 - 86400000 AND ?2 + ?3
+          AND f.createdAt BETWEEN ?2 - ?3 AND ?2 + ?3
+          AND f.semanticStatus = 2
+          AND f.redactionReason IS NULL
+          AND f.semanticIndexedAt IS NOT NULL
+          AND EXISTS (
+              SELECT 1 FROM semantic_index_requests r
+              WHERE r.requestedAt BETWEEN f.semanticIndexedAt - 600000 AND f.semanticIndexedAt
+                AND r.status IN ('success', 'partial')
+                AND r.lane != 'search'
+                AND INSTR(',' || TRIM(r.frameIds, '[]') || ',', ',' || f.id || ',') > 0
+          )
+        ORDER BY ABS(f.createdAt - ?2)
         LIMIT ?4;
         """
 
@@ -745,6 +770,117 @@ public enum SemanticIndexQueries {
             throw DatabaseError.queryFailed(query: sql, underlying: "No result row")
         }
         return Int(sqlite3_column_int64(statement, 0))
+    }
+
+    // MARK: - Spreading and the sweep
+
+    static let describedSinceSQL = """
+        SELECT f.createdAt, s.bundleID, s.windowName, s.browserUrl
+        FROM frame f
+        JOIN segment s ON f.segmentId = s.id
+        WHERE f.semanticStatus = 2 AND f.semanticRetryCount IN (0, 1, 2) AND f.createdAt >= ?1;
+        """
+
+    /// Every screen since `sinceMs` that has a cloud description, its own or a copy.
+    public static func describedContexts(db: OpaquePointer, sinceMs: Int64) throws -> [DescribedContext] {
+        let statement = try prepare(db, describedSinceSQL)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, sinceMs)
+        var results: [DescribedContext] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            results.append(DescribedContext(
+                createdAtMs: sqlite3_column_int64(statement, 0), bundleID: getTextOrNil(statement, 1),
+                windowName: getTextOrNil(statement, 2), browserUrl: getTextOrNil(statement, 3)))
+        }
+        return results
+    }
+
+    /// Answered requests after row `after` (oldest first), or before row `before` (newest first), with their frames.
+    public static func answeredRequests(
+        db: OpaquePointer, after: Int64?, before: Int64?, limit: Int
+    ) throws -> [(row: Int64, frameIDs: [Int64])] {
+        let statement = try prepare(db, """
+            SELECT id, frameIds FROM semantic_index_requests
+            WHERE id \(after == nil ? "<" : ">") ?1 AND status IN ('success', 'partial') AND lane != 'search'
+            ORDER BY id \(after == nil ? "DESC" : "ASC") LIMIT ?2;
+            """)
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_int64(statement, 1, after ?? before ?? Int64.max)
+        sqlite3_bind_int(statement, 2, Int32(limit))
+        var rows: [(row: Int64, frameIDs: [Int64])] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let ids = getTextOrEmpty(statement, 1).split { !$0.isNumber }.compactMap { Int64($0) }
+            rows.append((sqlite3_column_int64(statement, 0), ids))
+        }
+        return rows
+    }
+
+    /// App and time of those of these frames that have a description.
+    public static func describedTimes(db: OpaquePointer, frameIDs: [Int64]) throws -> [(bundleID: String, createdAtMs: Int64)] {
+        guard !frameIDs.isEmpty else { return [] }
+        let statement = try prepare(db, """
+            SELECT s.bundleID, f.createdAt FROM frame f JOIN segment s ON f.segmentId = s.id
+            WHERE f.semanticStatus = 2 AND f.id IN (\(frameIDs.map(String.init).joined(separator: ",")));
+            """)
+        defer { sqlite3_finalize(statement) }
+        var results: [(bundleID: String, createdAtMs: Int64)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            results.append((getTextOrEmpty(statement, 0), sqlite3_column_int64(statement, 1)))
+        }
+        return results
+    }
+
+    static let waitingNearSQL = """
+        SELECT f.id, f.videoId, f.videoFrameIndex, f.createdAt, s.bundleID, s.windowName, s.browserUrl, f.segmentId
+        FROM segment s
+        JOIN frame f ON f.segmentId = s.id
+        WHERE s.bundleID = ?1
+          AND s.startDate BETWEEN ?2 - 86400000 AND ?3
+          AND f.createdAt BETWEEN ?2 AND ?3
+          AND (f.createdAt, f.id) < (?4, ?5)
+          AND f.semanticStatus IN (0, 3, 5)
+          AND f.semanticRetryCount < 3
+          AND f.encodedAt IS NOT NULL
+          AND f.redactionReason IS NULL
+        ORDER BY f.createdAt DESC, f.id DESC
+        LIMIT ?6;
+        """
+
+    /// Waiting frames of one app between two times, newest first, after the one at `before`.
+    public static func selectWaiting(
+        db: OpaquePointer, bundleID: String, fromMs: Int64, toMs: Int64, before: (createdAtMs: Int64, frameID: Int64), limit: Int
+    ) throws -> [PendingFrame] {
+        let statement = try prepare(db, waitingNearSQL)
+        defer { sqlite3_finalize(statement) }
+        let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(statement, 1, bundleID, -1, SQLITE_TRANSIENT)
+        for (index, value) in [fromMs, toMs, before.createdAtMs, before.frameID, Int64(limit)].enumerated() {
+            sqlite3_bind_int64(statement, Int32(2 + index), value)
+        }
+        var results: [PendingFrame] = []
+        try appendRows(of: statement, db: db, to: &results)
+        return results
+    }
+
+    /// A request that sent nothing after all, so that it does not count against the day.
+    public static func deleteRequest(db: OpaquePointer, requestRowID: Int64) throws {
+        try execute(db: db, sql: "DELETE FROM semantic_index_requests WHERE id = ?;", int64Params: [requestRowID])
+    }
+
+    /// Screens sent to be described and screens that got an earlier description, since `sinceMs`.
+    public static func sentAndReused(db: OpaquePointer, sinceMs: Int64) throws -> (sent: Int, reused: Int) {
+        func sum(_ sql: String) throws -> Int {
+            let statement = try prepare(db, sql)
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, sinceMs)
+            guard sqlite3_step(statement) == SQLITE_ROW else {
+                throw DatabaseError.queryFailed(query: sql, underlying: String(cString: sqlite3_errmsg(db)))
+            }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
+        return (
+            try sum("SELECT IFNULL(SUM(frameCount), 0) FROM semantic_index_requests WHERE requestedAt >= ?1 AND lane NOT IN ('search', 'copy') AND status != 'cancelled';"),
+            try sum("SELECT IFNULL(SUM(json_extract(metadata, '$.frames')), 0) FROM daily_metrics WHERE metricType = 'semantic_index_reused' AND timestamp >= ?1;"))
     }
 
     // MARK: - Apple's cloud

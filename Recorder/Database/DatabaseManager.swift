@@ -3737,6 +3737,57 @@ public actor DatabaseManager: DatabaseProtocol {
         return try SemanticIndexQueries.selectPending(db: db, limit: limit, freshCutoffMs: freshCutoffMs)
     }
 
+    public func selectRecentPendingSemanticFrames(limit: Int, freshCutoffMs: Int64) async throws -> [SemanticIndexQueries.PendingFrame] {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.selectRecentPending(db: db, limit: limit, freshCutoffMs: freshCutoffMs)
+    }
+
+    public func describedSemanticContexts(sinceMs: Int64) async throws -> [SemanticIndexQueries.DescribedContext] {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.describedContexts(db: db, sinceMs: sinceMs)
+    }
+
+    public func answeredSemanticRequests(after: Int64?, before: Int64?, limit: Int) async throws -> [(row: Int64, frameIDs: [Int64])] {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.answeredRequests(db: db, after: after, before: before, limit: limit)
+    }
+
+    public func describedSemanticTimes(frameIDs: [Int64]) async throws -> [(bundleID: String, createdAtMs: Int64)] {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.describedTimes(db: db, frameIDs: frameIDs)
+    }
+
+    public func selectWaitingSemanticFrames(
+        bundleID: String, fromMs: Int64, toMs: Int64, before: (createdAtMs: Int64, frameID: Int64), limit: Int
+    ) async throws -> [SemanticIndexQueries.PendingFrame] {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.selectWaiting(db: db, bundleID: bundleID, fromMs: fromMs, toMs: toMs, before: before, limit: limit)
+    }
+
+    public func deleteSemanticRequest(requestRowID: Int64) async throws {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        try SemanticIndexQueries.deleteRequest(db: db, requestRowID: requestRowID)
+    }
+
+    public func semanticSentAndReused(sinceMs: Int64) async throws -> (sent: Int, reused: Int) {
+        guard let db = db else {
+            throw DatabaseError.connectionFailed(underlying: "Database not initialized")
+        }
+        return try SemanticIndexQueries.sentAndReused(db: db, sinceMs: sinceMs)
+    }
+
     public func markSemanticFramesSkipped(_ frameIDs: [Int64]) async throws {
         guard let db = db else {
             throw DatabaseError.connectionFailed(underlying: "Database not initialized")
@@ -3765,11 +3816,11 @@ public actor DatabaseManager: DatabaseProtocol {
         try SemanticIndexQueries.markRetryPending(db: db, frameIDs: frameIDs)
     }
 
-    public func writeSemanticDescription(frameID: Int64, description: String, indexedAtMs: Int64) async throws {
+    public func writeSemanticDescription(frameID: Int64, description: String, indexedAtMs: Int64, isCopy: Bool = false) async throws {
         guard let db = db else {
             throw DatabaseError.connectionFailed(underlying: "Database not initialized")
         }
-        try SemanticIndexQueries.writeDescription(db: db, frameID: frameID, description: description, indexedAtMs: indexedAtMs)
+        try SemanticIndexQueries.writeDescription(db: db, frameID: frameID, description: description, indexedAtMs: indexedAtMs, isCopy: isCopy)
     }
 
     public func deleteSemanticDescriptions(frameIDs: [Int64]) async throws {

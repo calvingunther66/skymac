@@ -49,6 +49,8 @@ final class SettingsPagesTests: XCTestCase {
             ("openRouterTemperature", OpenRouterConfig.default.temperature, 0.2, "UI/ViewModels/SearchViewModel.swift", #""openRouterTemperature") as? Double) ?? 0.2"#),
             ("semanticIndexingEnabled", false, false, "Processing/SemanticIndexer.swift", #"bool(forKey: OpenRouterCredentialsManager.semanticIndexingEnabledDefaultsKey)"#),
             (DescriptionProvider.defaultsKey, DescriptionProvider.openRouter.rawValue, "openRouter", "Shared/DescriptionProvider.swift", #"flatMap(DescriptionProvider.init(rawValue:)) ?? .openRouter"#),
+            (DescriptionProvider.appleAwayOnlyKey, true, true, "Shared/DescriptionProvider.swift", #"object(forKey: appleAwayOnlyKey) as? Bool ?? true"#),
+            (DescriptionProvider.appleBudgetKey, DescriptionProvider.usualAppleBudget, 20, "Shared/DescriptionProvider.swift", #"appleBudgets.contains(stored) ? stored : usualAppleBudget"#),
             ("openRouterIndexingModel", OpenRouterCredentialsManager.defaultIndexingModel, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free", "Processing/SemanticIndexer.swift", #"return OpenRouterCredentialsManager.defaultIndexingModel"#),
             ("theme", SettingsDefaults.theme.rawValue, "Auto", "UI/Components/AppTheme.swift", #"default: NSApp.appearance = nil"#),
             ("recorderFontStyle", SettingsDefaults.fontStyle.rawValue, "sans", "UI/Components/AppTheme.swift", #"return .sans"#),

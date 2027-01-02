@@ -17,7 +17,8 @@ DAY = 86_400_000
 
 SCHEMA = """
     CREATE TABLE segment (id INTEGER PRIMARY KEY, bundleID TEXT, windowName TEXT, browserUrl TEXT);
-    CREATE TABLE frame (id INTEGER PRIMARY KEY, createdAt INTEGER, segmentId INTEGER, redactionReason TEXT, semanticStatus INTEGER);
+    CREATE TABLE frame (id INTEGER PRIMARY KEY, createdAt INTEGER, segmentId INTEGER, redactionReason TEXT, semanticStatus INTEGER,
+                        semanticIndexedAt INTEGER);
     CREATE TABLE doc_segment (docid INTEGER, segmentId INTEGER, frameId INTEGER);
     CREATE TABLE searchRanking_content (id INTEGER PRIMARY KEY, c0, c1, c2);
     CREATE TABLE semantic_doc_frame (docid INTEGER PRIMARY KEY, frameId INTEGER, createdAt INTEGER);
@@ -52,7 +53,8 @@ exclude_window_patterns = ["Sign in"]
             row = {"app": APP, "title": "Notes", "url": None, "redaction": None, "status": 2, "sent": True,
                    "description": "Some words here.", **row}
             con.execute("INSERT INTO segment VALUES (?,?,?,?)", (i, row["app"], row["title"], row["url"]))
-            con.execute("INSERT INTO frame VALUES (?,?,?,?,?)", (i, row["ms"], i, row["redaction"], row["status"]))
+            con.execute("INSERT INTO frame VALUES (?,?,?,?,?,?)",
+                        (i, row["ms"], i, row["redaction"], row["status"], None if row.get("reused") else row["ms"]))
             con.execute("INSERT INTO doc_segment VALUES (?,?,?)", (i, i, i))
             con.execute("INSERT INTO searchRanking_content VALUES (?,?,NULL,?)", (i, row["text"], row["title"]))
             con.execute("INSERT INTO semantic_doc_frame VALUES (?,?,?)", (i, i, row["ms"]))
@@ -84,6 +86,7 @@ def test_only_descriptions_from_the_cloud_model_become_labels(make):
         dict(ms=DAY + 5000, text=words(0, 20), title="Sign in now"),
         dict(ms=DAY + 6000, text="rtx1.abcdef"),
         dict(ms=DAY + 7000, text=words(0, 20), status=5),
+        dict(ms=DAY + 8000, text=words(0, 20), reused=True),  # asked about, left out of the answer, given a copy
     ])
     assert data.a["frame"].tolist() == [1]
     assert data.dropped == {"copies": 1, "redacted": 1, "denied": 3, "no_text": 0, "encrypted": 1}

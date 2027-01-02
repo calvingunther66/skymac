@@ -23,3 +23,21 @@ struct AppleCloudPace: Codable, Equatable {
         }
     }
 }
+
+/// In another language than English the words for Apple's daily limit are not known: two errors of the command in a
+/// row right after an answered request count as it.
+struct AppleLimitGuess {
+    /// Errors since the last answered request; nil when none was answered or something else went wrong since.
+    private var errors: Int?
+
+    mutating func answered() { errors = 0 }
+
+    mutating func failed(exitError: Bool, english: Bool) -> Bool {
+        guard exitError, let before = errors else {
+            errors = nil
+            return false
+        }
+        errors = before + 1
+        return !english && before == 1
+    }
+}

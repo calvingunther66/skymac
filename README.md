@@ -147,7 +147,7 @@ left out. Add your own in `history.toml` in the folder above `skills/`, in the f
 opening an address that carries text asks first.
 
 Under **Settings…**, AI & Models, screenshots can also be described by a cloud model of your choice, through OpenRouter with your own key. Without a key, all indexing stays
-on the Mac. Instead of OpenRouter, Apple's Cloud Pro can describe them through a shortcut of yours: see [docs/apple-cloud.md](docs/apple-cloud.md).
+on the Mac. Instead of OpenRouter, Apple's Cloud Pro can describe them through a shortcut of yours, a few requests a day and by default only while you are away: see [docs/apple-cloud.md](docs/apple-cloud.md).
 
 **Coming from Retrace.** Skymac uses the history where it is, in `~/Library/Application Support/Retrace`, and takes over your settings at its first
 launch. Quit Retrace first: only one program may record to a history.
