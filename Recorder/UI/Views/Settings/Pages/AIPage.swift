@@ -59,7 +59,7 @@ struct AIPage: View {
             SettingToggle(
                 "Describe pictures in the cloud",
                 help: usesApple
-                    ? "Sends screenshots to Apple’s cloud. Each is first read on this Mac, and at most \(appleBudget.wrappedValue) requests of 5 are then sent a day. Apps whose text is not read are never sent."
+                    ? "Sends screenshots to Apple’s cloud. Each is first read on this Mac, and at most \(appleBudget.wrappedValue) requests of 5 are then sent a day, not counting those without an answer. Apps whose text is not read are never sent."
                     : "Sends screenshots to OpenRouter. Each is first read on this Mac, and at most 600 a day are then sent, plus up to 100 for searches in the timeline. Apps whose text is not read are never sent.",
                 id: "ai.indexing", isOn: $describes)
             // Shown with the switch off too, so that the choice can be made before anything is sent.

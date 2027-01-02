@@ -50,14 +50,14 @@ Apple's terms let it restrict automated or excessive use ([terms](https://suppor
 requests (141 pictures) in six minutes used up a day. Whether Apple counts requests or pictures is not known; a request has 5 pictures.
 
 So skymac sends **at most 20 requests a day** (**At most a day**: 10, 20 or 30), days from local midnight, counted apart from OpenRouter's, at
-least 10 s apart, one at a time, 60 s each. **Test** is not counted here.
+least 10 s apart, one at a time, 60 s each. **Test** is not counted here, and neither is a request that got no answer.
 
 When Apple says the limit is reached, skymac stops until 15 minutes after the next local midnight, however you choose afterwards: another service,
 another shortcut, Restart Describing and Reset All do not lift it, a Test that works does. If the first request after that still meets the limit, it
 waits 3 hours, at most twice, then until the next midnight. No screen loses a try. The limit is told by the command's words, "daily" and "limit",
 in English; in another language, two errors in a row right after an answered request count as it. The words are not logged or stored.
 
-After three other failures in a row it waits an hour, and after three such hours until the next day. A failed request costs no screen one of its
+After a request without an answer within 60 s it waits an hour, each time. After three other failures in a row it waits an hour, and after three such hours until the next day. A failed request costs no screen one of its
 tries. After an answer with nothing usable in it, other screens are asked first and those of that request later one at a time; one that fails alone
 is left until skymac restarts.
 

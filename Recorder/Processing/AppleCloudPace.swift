@@ -1,6 +1,7 @@
 import Foundation
 
 /// After three failures in a row Apple is left alone for an hour; after three such hours, until the next day.
+/// A request without an answer in time is one that the next ones are likely to share, so it alone costs an hour, each time.
 struct AppleCloudPace: Codable, Equatable {
     static let defaultsKey = "semanticAppleCloudPace"
     var failures = 0
@@ -8,6 +9,11 @@ struct AppleCloudPace: Codable, Equatable {
     var waitUntilMs: Int64 = 0
 
     mutating func succeeded() { self = AppleCloudPace() }
+
+    mutating func timedOut(nowMs: Int64) {
+        failures = 0
+        waitUntilMs = nowMs + 3_600_000
+    }
 
     mutating func failed(nowMs: Int64) {
         failures += 1

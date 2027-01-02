@@ -351,7 +351,7 @@ public actor SemanticIndexer {
             guard nowMs >= until else {
                 currentStatus = .waiting
                 let time = Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened)
-                currentStatusMessage = "Apple Cloud Pro failed three times in a row. Waiting until \(time)."
+                currentStatusMessage = "Apple Cloud Pro did not describe the last screens. Waiting until \(time)."
                 return .waiting
             }
             describer = .apple(shortcut: shortcut)
@@ -1055,7 +1055,7 @@ public actor SemanticIndexer {
                     Log.warning("[SemanticIndexer] Apple's cloud failed: \(appleKind)", category: .processing)
                     return .waiting
                 }
-                applePace.failed(nowMs: failedAtMs)
+                if appleError == .timedOut { applePace.timedOut(nowMs: failedAtMs) } else { applePace.failed(nowMs: failedAtMs) }
                 currentStatus = .error
                 currentStatusMessage = "Apple Cloud Pro did not describe the screens (\(appleKind)). It is tried again."
                 Log.warning("[SemanticIndexer] Apple's cloud failed: \(appleKind)", category: .processing)

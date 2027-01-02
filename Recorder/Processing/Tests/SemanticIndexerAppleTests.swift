@@ -399,6 +399,41 @@ final class SemanticIndexerAppleTests: XCTestCase {
         XCTAssertEqual(all.last, thin, "alone once no other waits")
     }
 
+    func testOneTimeoutWaitsAnHourAndCostsNoneOfTheDaysRequests() async throws {
+        _ = try await frames(2)
+        pickApple()
+        await apple.fail(.timedOut)
+        for _ in 0..<3 { _ = await cycle() }
+        var calls = await apple.calls
+        var counted = try await database.countAppleSemanticRequestsToday(utcDayStartMs: 0)
+        XCTAssertEqual([calls, counted], [1, 0], "one try, then the wait")
+
+        // An answer that cannot be used is an answer.
+        settings.removeObject(forKey: AppleCloudPace.defaultsKey)
+        await apple.fail(.unusableAnswer)
+        _ = await cycle()
+        calls = await apple.calls
+        counted = try await database.countAppleSemanticRequestsToday(utcDayStartMs: 0)
+        XCTAssertEqual([calls, counted], [2, 1])
+
+        settings.removeObject(forKey: AppleCloudPace.defaultsKey)
+        await apple.fail(.failed(exit: 1, said: "made up"))
+        _ = await cycle()
+        calls = await apple.calls
+        counted = try await database.countAppleSemanticRequestsToday(utcDayStartMs: 0)
+        XCTAssertEqual([calls, counted], [3, 1])
+    }
+
+    func testEveryTimeoutWaitsOneHourHoweverManyThereWere() {
+        var pace = AppleCloudPace()
+        for hour in 0..<8 as Range<Int64> {
+            let now = 1_800_000_000_000 + hour * 3_600_000
+            pace.timedOut(nowMs: now)
+            XCTAssertEqual(pace.waitUntilMs, now + 3_600_000)
+        }
+        XCTAssertEqual(pace.hoursWaited, 0)
+    }
+
     func testThreeSuchHoursWaitUntilTheNextDay() {
         var pace = AppleCloudPace()
         let now: Int64 = 1_800_000_000_000
